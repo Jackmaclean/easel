@@ -1,0 +1,171 @@
+package io.github.xororz.localdream.data
+
+import android.content.Context
+import android.util.Log
+import io.github.xororz.localdream.service.EaselImport
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/**
+ * Easel offline AI prompt enhancer: a small instruction LLM (Qwen2.5 0.5B,
+ * MNN format, ~540 MB) run by the bundled libeasel_llm.so executable.
+ * It only rewrites when the user has the enhancer switched on.
+ */
+object EaselLlm {
+    private const val TAG = "EaselLlm"
+    // Qwen2.5 1.5B Instruct, MNN export that matches the bundled MNN 3.6.1 engine.
+    private const val REPO = "https://huggingface.co/taobao-mnn/Qwen2.5-1.5B-Instruct-MNN/resolve/4ed860971cc9268355e31e26e6034e2d28e3dc7a/"
+    private val FILES = listOf("config.json", "llm_config.json", "llm.mnn", "tokenizer.txt", "llm.mnn.weight")
+    const val SIZE_MB = 875
+
+    private const val SYSTEM = "You improve prompts for the Stable Diffusion 1.5 image model. Rewrite the user's " +
+        "prompt as one line of short comma-separated keyword tags, most important first, at most 40 words. Keep " +
+        "every subject and detail the user wrote. Never add a new subject, person, animal, object, clothing or " +
+        "story. Never change the framing or how much of the subject is shown: no portrait, close-up, " +
+        "headshot, full body, bokeh or depth of field unless the user wrote it. Only add quality, lighting, " +
+        "color and art-medium words. Output only the tags.\n\n" +
+        "Example input: a red fox in a forest\n" +
+        "Example output: red fox, forest, detailed fur, soft natural light, sharp focus, high quality"
+
+    /** Words an added tag may use (besides the user's own words). Anything else is cut. */
+    private val ALLOWED = (
+        "masterpiece best quality high highly detailed detail details intricate sharp focus crisp clean 4k 8k hd uhd " +
+            "resolution professional award winning beautiful stunning elegant aesthetic " +
+            "light lighting lit soft hard warm cool cold natural dramatic cinematic volumetric rim back golden hour " +
+            "sunlight moonlight ambient studio glow glowing bright dim low-light low key high-key contrast shadows " +
+            "shadow highlights highlight vibrant vivid saturated muted pastel colors colorful color palette tones " +
+            "mood moody atmosphere atmospheric serene peaceful calm cozy epic " +
+            // No framing words (portrait, close-up, 85mm, bokeh, depth of field, full body...):
+            // they change how much of a person shows. The user's own words still pass.
+            "focus dslr photo photograph " +
+            "photography photorealistic realistic hyperrealistic texture textures textured " +
+            "illustration painting painted oil watercolor digital art artwork concept render rendered 3d octane unreal " +
+            "engine clay flat vector minimal minimalist simple style stylized anime cartoon icon game ui sticker " +
+            "line lines lineart outline bold smooth glossy matte polished isometric pixel trending artstation " +
+            "of and with the a in on at by"
+        ).split(' ').toSet()
+
+    private val WEAK = setOf("of", "and", "with", "the", "a", "in", "on", "at", "by", "camera", "style", "view", "shot", "art")
+
+    /**
+     * Keeps every user tag, then adds only model tags made of allowed words or
+     * the user's own words. This enforces "add nothing I didn't ask for".
+     */
+    fun guard(original: String, enhanced: String): String {
+        val userTags = original.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val userWords = original.lowercase().split(Regex("[^a-z0-9-]+")).filter { it.isNotEmpty() }.toSet()
+        val seen = userTags.map { it.lowercase() }.toMutableSet()
+        val extra = ArrayList<String>()
+        for (raw in enhanced.split(',', '\t', ';')) {
+            val t = raw.trim().trim('.', '"').lowercase()
+            if (t.isEmpty() || t.length > 40 || !seen.add(t)) continue
+            val words = t.split(Regex("[^a-z0-9-]+")).filter { it.isNotEmpty() }
+            if (words.isEmpty()) continue
+            val adds = words.any { it in ALLOWED && it !in userWords && it !in WEAK }
+            if (adds && words.all { it in ALLOWED || it in userWords }) extra.add(t)
+            if (extra.size >= 10) break
+        }
+        return (userTags + extra).joinToString(", ")
+    }
+
+    fun dir(c: Context) = File(c.filesDir, "easel/llm")
+    fun installed(c: Context) = FILES.all { File(dir(c), it).let { f -> f.exists() && f.length() > 0 } } || smartInstalled(c)
+
+    // ---- Smart helper: Qwen2.5 3B Instruct (MNN, same format the engine reads). Better plans, ~2.4 GB.
+    private const val REPO3 = "https://huggingface.co/taobao-mnn/Qwen2.5-3B-Instruct-MNN/resolve/main/"
+    private val FILES3 = listOf("config.json", "llm_config.json", "llm.mnn", "llm.mnn.json", "tokenizer.txt", "embeddings_bf16.bin", "llm.mnn.weight")
+    const val SMART_MB = 2400
+    fun dir3(c: Context) = File(c.filesDir, "easel/llm3b")
+    fun smartInstalled(c: Context) = FILES3.all { File(dir3(c), it).let { f -> f.exists() && f.length() > 0 } }
+    fun fastInstalled(c: Context) = FILES.all { File(dir(c), it).let { f -> f.exists() && f.length() > 0 } }
+    /** Downloads the smart helper. progress: 0..100 */
+    fun downloadSmart(c: Context, progress: (Int) -> Unit) {
+        val d = dir3(c).apply { mkdirs() }
+        FILES3.forEachIndexed { i, f ->
+            val target = File(d, f)
+            if (!target.exists() || target.length() == 0L) EaselImport.download(REPO3 + f, target) { mb ->
+                if (f == "llm.mnn.weight") progress((40 + mb * 60 / 1700).toInt().coerceAtMost(99))
+                else if (f == "embeddings_bf16.bin") progress((5 + mb * 35 / 622).toInt().coerceAtMost(40))
+            }
+            progress(((i + 1) * 100) / FILES3.size)
+        }
+    }
+    fun deleteSmart(c: Context) = dir3(c).deleteRecursively()
+    /** The folder of the best installed helper (smart first). */
+    private fun bestDir(c: Context): File = if (smartInstalled(c)) dir3(c) else dir(c)
+
+    private fun prefs(c: Context) = c.getSharedPreferences("easel_styles", Context.MODE_PRIVATE)
+    fun enabled(c: Context) = prefs(c).getBoolean("ai_enhance", false)
+    fun setEnabled(c: Context, on: Boolean) = prefs(c).edit().putBoolean("ai_enhance", on).apply()
+
+    /** Downloads the model files (user-started). progress: 0..100 */
+    fun download(c: Context, progress: (Int) -> Unit) {
+        val d = dir(c).apply { mkdirs() }
+        FILES.forEachIndexed { i, f ->
+            val target = File(d, f)
+            if (!target.exists() || target.length() == 0L) EaselImport.download(REPO + f, target)
+            progress(((i + 1) * 100) / FILES.size)
+        }
+    }
+
+    fun delete(c: Context) = dir(c).deleteRecursively()
+
+    /** Runs the model once with any system prompt; returns its raw text, or null when unavailable. */
+    fun chat(c: Context, system: String, user: String, maxTokens: Int = 200, timeoutSec: Long = 180, greedy: Boolean = true): String? {
+        if (!installed(c) || user.isBlank()) return null
+        val exe = File(c.applicationInfo.nativeLibraryDir, "libeasel_llm.so")
+        if (!exe.exists()) return null
+        val d = bestDir(c)
+        return try {
+            val p = ProcessBuilder(exe.absolutePath, File(d, "config.json").absolutePath)
+                .directory(d)
+                .redirectError(File(c.cacheDir, "easel_llm.log"))
+                .start()
+            val req = JSONObject().put("system", system).put("user", user).put("max_tokens", maxTokens)
+            // plans want the single most likely answer: no word penalty (JSON repeats its keys)
+            if (greedy) req.put("penalty", 1.0).put("top_k", 1).put("temperature", 0.0)
+            // the 3B helper reads its weights from storage instead of copying them into memory, so the picture model can stay loaded
+            if (d == dir3(c)) req.put("use_mmap", true)
+            p.outputStream.use { it.write(req.toString().toByteArray()) }
+            val out = p.inputStream.bufferedReader().readText()
+            if (!p.waitFor(timeoutSec, TimeUnit.SECONDS)) { p.destroyForcibly(); return null }
+            out.replace(Regex("<think>.*?</think>", RegexOption.DOT_MATCHES_ALL), "")
+                .lineSequence().filter { !it.startsWith("The device supports") }.joinToString("\n").trim()
+        } catch (e: Exception) {
+            Log.w(TAG, "chat failed", e); null
+        }
+    }
+
+    /** Returns the rewritten prompt, or null if the enhancer is unavailable or fails. */
+    fun enhance(c: Context, prompt: String, timeoutSec: Long = 90): String? {
+        if (!installed(c) || prompt.isBlank()) return null
+        val exe = File(c.applicationInfo.nativeLibraryDir, "libeasel_llm.so")
+        if (!exe.exists()) return null
+        return try {
+            val p = ProcessBuilder(exe.absolutePath, File(bestDir(c), "config.json").absolutePath)
+                .directory(bestDir(c))
+                .redirectError(File(c.cacheDir, "easel_llm.log"))
+                .start()
+            p.outputStream.use {
+                it.write(JSONObject().put("system", SYSTEM).put("user", prompt).put("max_tokens", 110).toString().toByteArray())
+            }
+            val out = p.inputStream.bufferedReader().readText()
+            if (!p.waitFor(timeoutSec, TimeUnit.SECONDS)) {
+                p.destroyForcibly()
+                return null
+            }
+            clean(out).takeIf { it.length >= 3 }?.let { guard(prompt, it) }
+        } catch (e: Exception) {
+            Log.w(TAG, "enhance failed", e)
+            null
+        }
+    }
+
+    private fun clean(s: String): String =
+        s.replace(Regex("<think>.*?</think>", RegexOption.DOT_MATCHES_ALL), "")
+            .lineSequence().map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("The device supports") }
+            .firstOrNull().orEmpty()
+            .removePrefix("Prompt:").removePrefix("Tags:").trim().trim('"')
+}

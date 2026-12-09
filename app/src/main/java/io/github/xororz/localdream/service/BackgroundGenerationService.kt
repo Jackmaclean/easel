@@ -31,6 +31,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class BackgroundGenerationService : Service() {
+    @Volatile private var livePreviewOverride: Boolean? = null
+    @Volatile private var softInpaint = false  // Easel
+    @Volatile private var fastLcm = false  // Easel: Fast mode adds the LCM LoRA
+    @Volatile private var controlDir: String? = null  // Easel: ControlNet folder (control picture in control.png)
+    @Volatile private var controlScale = 1.0f
+
     private val serviceScope = CoroutineScope(Dispatchers.IO + Job())
     private val notificationManager by lazy { getSystemService(NOTIFICATION_SERVICE) as NotificationManager }
     private var lastProgressNotifyAt = 0L
@@ -150,6 +156,10 @@ class BackgroundGenerationService : Service() {
         val effectiveWidth = intent.getIntExtra("effective_width", width)
         val effectiveHeight = intent.getIntExtra("effective_height", height)
         val denoiseStrength = intent.getFloatExtra("denoise_strength", 0.6f)
+        softInpaint = intent.getBooleanExtra("soft_inpaint", false)
+        fastLcm = intent.getBooleanExtra("fast", false)
+        controlDir = intent.getStringExtra("control_dir")
+        controlScale = intent.getFloatExtra("control_scale", 1.0f)
         val useOpenCL = intent.getBooleanExtra("use_opencl", false)
         val scheduler = intent.getStringExtra("scheduler") ?: "dpm"
         val aspectRatio = intent.getStringExtra("aspect_ratio") ?: "1:1"
@@ -160,6 +170,8 @@ class BackgroundGenerationService : Service() {
         // Backend to talk to: the local backend by default, or a remote host's
         // generation port when running in connected-device mode.
         val backendHost = intent.getStringExtra("backend_host") ?: LOCAL_BACKEND_HOST
+        // Easel studio always asks for the live preview.
+        livePreviewOverride = if (intent.hasExtra("live_preview")) intent.getBooleanExtra("live_preview", true) else null
 
         val image = if (ultrafix) {
             try {
@@ -285,12 +297,59 @@ class BackgroundGenerationService : Service() {
 
             val preferences =
                 applicationContext.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
-            val showProcess = preferences.getBoolean("show_diffusion_process", false)
+            val showProcess = livePreviewOverride ?: preferences.getBoolean("show_diffusion_process", false)
             val showStride = preferences.getInt("show_diffusion_stride", 1)
 
+            // Easel: active style + optional basic enhancer (off = prompt sent as typed).
+            val easelStyle = io.github.xororz.localdream.data.EaselStyles.active(applicationContext)
+                ?.let { io.github.xororz.localdream.data.EaselStyles.get(applicationContext, it) }
+            val easelLocal = backendHost.startsWith("127.0.0.1") || backendHost.startsWith("localhost")
+            val easelLoras = if (easelLocal) {
+                val sel = io.github.xororz.localdream.data.LoraLibrary.selection(applicationContext).toMutableMap()
+                if (fastLcm) io.github.xororz.localdream.data.LoraLibrary.list(applicationContext)
+                    .firstOrNull { it.nameWithoutExtension.lowercase().contains("lcm") }
+                    ?.let { sel[it.nameWithoutExtension] = 1.0f }
+                easelStyle?.optJSONArray("loras")?.let { a ->
+                    for (i in 0 until a.length()) a.optJSONObject(i)?.let { o ->
+                        if (!sel.containsKey(o.optString("name"))) sel[o.optString("name")] = o.optDouble("weight", 0.8).toFloat()
+                    }
+                }
+                // Enhancer on: also pick library LoRAs whose name or trained tags match the prompt.
+                if (io.github.xororz.localdream.data.EaselStyles.enhance(applicationContext)) {
+                    val pl = prompt.lowercase()
+                    for (f in io.github.xororz.localdream.data.LoraLibrary.list(applicationContext)) {
+                        val n = f.nameWithoutExtension
+                        if (sel.containsKey(n)) continue
+                        val words = n.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length > 3 && it !in setOf("lora", "loras", "style", "model", "v1_5", "sd15", "final", "best") }
+                        val tags = EaselTools.loraCard(f).optJSONArray("top_tags")
+                        val tagHit = tags != null && (0 until minOf(3, tags.length())).any { i ->
+                            tags.optString(i).lowercase().let { t -> t.length > 3 && pl.contains(t) }
+                        }
+                        if (tagHit || words.any { pl.contains(it) }) sel[n] = 0.7f
+                    }
+                }
+                sel
+            } else emptyMap()
+            var finalPrompt = io.github.xororz.localdream.data.EaselStyles.wrap(prompt, easelStyle)
+            if (io.github.xororz.localdream.data.EaselStyles.enhance(applicationContext)) {
+                if (io.github.xororz.localdream.data.EaselLlm.enabled(applicationContext)) {
+                    io.github.xororz.localdream.data.EaselLlm.enhance(applicationContext, finalPrompt)?.let { finalPrompt = it }
+                }
+                val triggers = easelLoras.keys.mapNotNull { n ->
+                    io.github.xororz.localdream.data.LoraLibrary.resolve(applicationContext, n)?.let { f ->
+                        EaselTools.loraCard(f).optJSONArray("top_tags")?.optString(0)
+                    }
+                }
+                finalPrompt = io.github.xororz.localdream.data.EaselStyles.enhancePrompt(finalPrompt, triggers)
+            }
+            var finalNegative = io.github.xororz.localdream.data.EaselStyles.negative(negativePrompt, easelStyle)
+            if (io.github.xororz.localdream.data.EaselStyles.enhance(applicationContext)) {
+                // Enhance also guards against common SD 1.5 faults for the prompt's topics (negative only).
+                finalNegative = io.github.xororz.localdream.data.EaselStyles.guardNegatives(prompt, finalNegative)
+            }
             val jsonObject = JSONObject().apply {
-                put("prompt", prompt)
-                put("negative_prompt", negativePrompt)
+                put("prompt", finalPrompt)
+                put("negative_prompt", finalNegative)
                 put("steps", steps)
                 put("cfg", cfg)
                 // Per-step previews come back as base64 JPEG (tiny) instead of
@@ -299,6 +358,7 @@ class BackgroundGenerationService : Service() {
                 put("width", width)
                 put("height", height)
                 put("denoise_strength", denoiseStrength)
+                if (softInpaint) put("soft_inpaint", true)
                 put("use_opencl", useOpenCL)
                 put("scheduler", scheduler)
                 // Ultrafix never streams previews: each one would tile-decode
@@ -318,7 +378,25 @@ class BackgroundGenerationService : Service() {
                 seed?.let { put("seed", it) }
                 image?.let { put("image", it) }
                 mask?.let { put("mask", it) }
+                controlDir?.let { dir ->
+                    val f = File(applicationContext.filesDir, "control.png")
+                    if (f.exists()) {
+                        put("control_image", android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP))
+                        put("control_dir", dir)
+                        put("control_scale", controlScale.toDouble())
+                    }
+                }
                 referenceImages?.let { put("reference_images", it) }
+                // Easel: LoRAs from the library (local backend only; a remote
+                // host cannot see this device's files).
+                if (easelLocal && easelLoras.isNotEmpty()) {
+                    val arr = org.json.JSONArray()
+                    easelLoras.forEach { (n, w) ->
+                        val f = io.github.xororz.localdream.data.LoraLibrary.resolve(applicationContext, n)
+                        if (f != null && w != 0f) arr.put(JSONObject().put("path", f.absolutePath).put("weight", w.toDouble()))
+                    }
+                    if (arr.length() > 0) put("loras", arr)
+                }
             }
 
             val request = Request.Builder()

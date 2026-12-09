@@ -75,6 +75,12 @@ class SafeTensorReader {
   }
 
  public:
+  // Easel: shape of a tensor, or empty when it is missing.
+  std::vector<int> shapeOf(const std::string &name) const {
+    auto it = tensor_map_.find(name);
+    return it == tensor_map_.end() ? std::vector<int>{} : it->second.shape;
+  }
+
   std::vector<float> data;
   std::vector<uint16_t> fp16_data;
 

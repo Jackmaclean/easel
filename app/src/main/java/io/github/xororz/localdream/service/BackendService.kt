@@ -58,6 +58,11 @@ class BackendService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + backendDispatcher)
 
     companion object {
+        /** Last engine output lines (for Claude's status report; helps diagnose GPU problems). */
+        private val logTail = ArrayDeque<String>()
+        fun engineLog(n: Int = 60): List<String> = synchronized(logTail) { logTail.toList().takeLast(n) }
+        fun addLog(line: String) = synchronized(logTail) { logTail.addLast(line.take(300)); while (logTail.size > 200) logTail.removeFirst() }
+
         private const val TAG = "BackendService"
         private const val EXECUTABLE_NAME = "libstable_diffusion_core.so"
         const val RUNTIME_DIR = "runtime_libs"
@@ -479,6 +484,7 @@ class BackendService : Service() {
         // crash reporting for the process we are about to start.
         stopping = false
         updateState(BackendState.Starting)
+        killStaleBackends()
 
         try {
             val nativeDir = applicationInfo.nativeLibraryDir
@@ -683,6 +689,7 @@ class BackendService : Service() {
                     var line: String?
                     while (reader.readLine().also { line = it } != null) {
                         Log.i(TAG, "Backend: $line")
+                        line?.let { addLog(it) }
                     }
                 }
                 proc.waitFor()
@@ -726,6 +733,30 @@ class BackendService : Service() {
             idleStopJob?.cancel()
             stopBackend()
             backendDispatcher.close()
+        }
+    }
+
+    /**
+     * Easel: a backend process left over from an earlier app process (crash, update, studio)
+     * keeps port 8081. New backends then fail to bind and every request goes to the old one,
+     * with an old config and no log. Kill any of our engine servers that we do not own.
+     * Model conversions (--convert) are left alone.
+     */
+    private fun killStaleBackends() {
+        val myUid = android.os.Process.myUid()
+        val exe = EXECUTABLE_NAME
+        File("/proc").listFiles()?.forEach { d ->
+            val pid = d.name.toIntOrNull() ?: return@forEach
+            if (pid == android.os.Process.myPid()) return@forEach
+            val cmd = runCatching { File(d, "cmdline").readText().replace('\u0000', ' ') }.getOrNull() ?: return@forEach
+            if (!cmd.contains(exe) || cmd.contains("--convert")) return@forEach
+            val uid = runCatching {
+                File(d, "status").readLines().firstOrNull { it.startsWith("Uid:") }?.split(Regex("\\s+"))?.getOrNull(1)?.toInt()
+            }.getOrNull()
+            if (uid != myUid) return@forEach
+            Log.w(TAG, "killing stale engine process $pid: ${cmd.take(120)}")
+            addLog("Easel: stopped a stale engine process ($pid) that was holding the port")
+            android.os.Process.killProcess(pid)
         }
     }
 

@@ -1,0 +1,769 @@
+package io.github.xororz.localdream.ui.screens
+
+import android.graphics.BitmapFactory
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.navigation.NavController
+import io.github.xororz.localdream.R
+import io.github.xororz.localdream.data.EaselHandoff
+import io.github.xororz.localdream.data.EaselStyles
+import io.github.xororz.localdream.data.LoraLibrary
+import io.github.xororz.localdream.data.ModelRepository
+import io.github.xororz.localdream.navigation.Screen
+import io.github.xororz.localdream.service.EaselImport
+import io.github.xororz.localdream.service.EaselTools
+import io.github.xororz.localdream.service.RelayBridgeService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+// Easel palette (from the approved mockups).
+private val Cream = Color(0xFFFAF4EA)
+private val Ink = Color(0xFF1A1410)
+private val InkSoft = Color(0xFF4A3F35)
+private val Line = Color(0xFFD6C8B3)
+private val Teal = Color(0xFF145F74)
+private val TealDark = Color(0xFF0E4A5B)
+private val TealTint = Color(0xFFE3F0F3)
+private val Card = Color(0xFFFFFFFF)
+private val Chip = Color(0xFFF1E8DA)
+private val OkTint = Color(0xFFE2F1E8)
+private val Ok = Color(0xFF2E7D4F)
+private val OkText = Color(0xFF1B5E3A)
+
+/** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
+private const val WHATS_NEW_VERSION = "1.27"
+private val WHATS_NEW = listOf(
+    "New in 1.27" to "Guide cut-outs follow the guide line exactly by default (no grey rim).",
+    "New in 1.26" to "Claude's game art can be cut out along its own guide drawing: exact shapes, nothing lost, nothing extra.",
+    "New in 1.23" to "ControlNet uses much less memory (its 8-bit weights stay 8-bit on the GPU), so Android no longer closes Easel when ControlNet starts.",
+    "New in 1.22" to "Claude jobs can no longer hang: if the engine or Easel stops mid-job, the job ends with an error and the reason Android gave.",
+    "New in 1.21" to "Fixed a hidden old engine process that could hold the engine port, so new settings (like ControlNet) were ignored or jobs hung.",
+    "New in 1.20" to "For Claude's game art: ControlNet installs from the link, drawn line guides keep their exact shape, sprite sheets can cut out and crop each picture, cut-outs lose the white halo, and fake signatures in corners can be removed.",
+    "New in 1.19" to "Fixed \"Easel keeps stopping\" when the Claude link ran for many hours in the background. If Easel ever crashes, the Claude tab now shows the reason with a Copy button.",
+    "New in 1.18" to "Face fix only describes a face now (no more bodies painted inside faces), sharpens small faces with the upscaler first, and changes the face more gently.",
+    "New in 1.17" to "Face fix blends in: only an oval around the face is repainted, its colours are matched to the picture, and it fades out before the edge, so no more pasted-on look or straight seams.",
+    "New in 1.16" to "Better faces on full-body people: Auto paints them tall (512×768), and Face fix now repaints the head even when the face came out too broken to recognise.",
+    "New in 1.15" to "Auto switches models properly: pictures of people are realistic unless you say painting, anime or 2.5D; the loaded model no longer wins ties; the helper never adds look words like \"painting\".",
+    "New in 1.14" to "Auto now gives the look you ask for the most weight: say realistic, photo, anime or painting and it picks a model made for that look.",
+    "New in 1.13" to "Easel now does what the phone does best: it makes pictures, and the Fix tab repairs spots on them (Fix or remove, Fix face, Fix hands, Ask Easel for spot changes, Upscale). Video, Restyle, photo editing, Background, Expand, Detail ×2 and Keep layout were removed. Models > Add-ons can delete their downloads to free space.",
+    "New in 1.12" to "One prompt box in Create: type, tap Paint. The Auto plan lets you change the model and LoRAs, and Easel learns from your changes and from 👍 / 👎 under each picture. Ask Easel lives in Edit for changes to a picture. Claude installs without asking (Claude tab). Clean-up embeddings. Fixed the false \"GPU failed\" error when the engine was still starting.",
+    "New in 1.11" to "Smart helper for Ask Easel (2.4 GB, much better plans; get it from the Ask Easel box). Your own subjects in Auto cards (Card > New subject). Claude can now read and write cards over the link, so new models and LoRAs get set up for you. Auto adds the hands LoRA for pictures of people.",
+    "New in 1.10" to "Ask Easel: type what you want in plain English (\"make her shirt a bikini and put her on a beach at sunset\"). Easel shows a plan of steps; check it, change the words, then Go. Works offline. The optional language helper (875 MB) understands harder requests.",
+    "New in 1.9" to "Edit with words sits right under the picture, shows the area in red before it paints, and keeps faces the same. Undo and Redo in Edit. Repairs use an inpainting model when you have one. New tools: Fix face, Fix hands, Background. Auto picks the model, LoRAs and settings for you (Create > Advanced). Models no longer show an example picture.",
+    "Your own image studio" to "Paint pictures from words with your own models and LoRAs. Everything runs on this phone, offline.",
+    "Fix any spot" to "Brush or tap a part of the picture, say what should be there, and Easel repaints only that part. Remove takes things out cleanly.",
+    "Edit with words" to "Type \"make her dress red\" or \"remove the man on the right\" under a finished picture.",
+    "Make it better" to "Upscale ×4, Detail ×2, More like this, Expand past the edges, and Describe it, all in More tools.",
+    "Control" to "Keep the shapes of a picture or sketch and paint a new style over them (install Canny in Control).",
+    "Kits and characters" to "UI kits for apps and games, and character sheets with the same person in many poses.",
+    "Claude works with you" to "Connect in the Claude tab and Claude can paint and fix pictures here. Your jobs and Claude's jobs wait in line.",
+)
+
+@Composable
+fun EaselHomeScreen(navController: NavController) {
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    // ---- What's new (once per version)
+    val ctxNews = LocalContext.current
+    val homePrefs = remember { ctxNews.getSharedPreferences("easel_home", android.content.Context.MODE_PRIVATE) }
+    var showNews by remember { mutableStateOf(homePrefs.getString("seen_news", null) != WHATS_NEW_VERSION) }
+    if (showNews) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = {},
+            containerColor = Color.White,
+            title = { Text("Easel $WHATS_NEW_VERSION", fontWeight = FontWeight.Bold, color = Ink) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    WHATS_NEW.forEach { (head, body) ->
+                        Text(head, fontWeight = FontWeight.SemiBold, color = Ink, fontSize = 15.sp)
+                        Text(body, color = InkSoft, fontSize = 13.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    homePrefs.edit().putString("seen_news", WHATS_NEW_VERSION).apply(); showNews = false
+                }) { Text("Let's paint", color = Teal, fontWeight = FontWeight.Bold) }
+            },
+        )
+    }
+    // Requests from Claude (model installs) also show here, in case notifications are off.
+    val claudeAsk by RelayBridgeService.ask.collectAsState()
+    claudeAsk?.let { a ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = {},
+            title = { Text(a.title) },
+            text = { Text(a.text) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { RelayBridgeService.answer(a.rid, true) }) { Text("Install") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { RelayBridgeService.answer(a.rid, false) }) { Text("No") } },
+        )
+    }
+    val ctx = LocalContext.current
+    val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(Unit) {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
+    Scaffold(
+        containerColor = Cream,
+        bottomBar = {
+            NavigationBar(containerColor = Color(0xFFFFFFFF)) {
+                val items = listOf(
+                    Triple("Create", Icons.Default.Add, 0),
+                    Triple("Fix", Icons.Default.Edit, 1),
+                    Triple("Gallery", Icons.Default.Image, 3),
+                    Triple("Models", Icons.Default.GridView, 4),
+                    Triple("Claude", Icons.Default.Link, 5),
+                )
+                items.forEach { (label, icon, idx) ->
+                    NavigationBarItem(
+                        selected = tab == idx, onClick = { tab = idx },
+                        icon = { Icon(icon, contentDescription = null) },
+                        label = { Text(label, fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                        alwaysShowLabel = true,
+                    )
+                }
+            }
+        },
+    ) { pad ->
+        Box(Modifier.padding(pad).fillMaxSize().background(Cream)) {
+            // The studio stays alive behind the other tabs, so the picture and the loaded model survive a visit to Library.
+            // One shared studio for Create / Edit / Video, kept alive behind the other tabs.
+            Box(if (tab <= 1) Modifier.fillMaxSize() else Modifier.size(0.dp)) {
+                CreateTab(
+                    navController, goLibrary = { tab = 4 }, openClaude = { tab = 5 },
+                    mode = if (tab == 1) EaselMode.EDIT else EaselMode.CREATE,
+                    onGoTab = { m -> tab = if (m == EaselMode.EDIT) 1 else 0 },
+                )
+            }
+            when (tab) {
+                3 -> GalleryTab(navController)
+                4 -> LibraryTab(navController) { tab = 0 }
+                5 -> ClaudeTab(navController)
+                else -> {}
+            }
+        }
+    }
+}
+
+@Composable
+private fun Header(title: String, trailing: @Composable () -> Unit = {}) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
+    ) {
+        Image(
+            painter = painterResource(R.drawable.ic_launcher_foreground),
+            contentDescription = "Easel logo",
+            modifier = Modifier.size(44.dp),
+        )
+        Text(title, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
+        trailing()
+    }
+}
+
+/** Small Claude status dot for the top bar (tap = Claude tab). */
+@Composable
+private fun ClaudeDot(onClick: () -> Unit) {
+    val state by RelayBridgeService.state.collectAsState()
+    val online = state.startsWith("Online") || state.startsWith("Job")
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp),
+    ) {
+        Box(Modifier.size(9.dp).clip(CircleShape).background(if (online) Ok else Color(0xFFB9A992)))
+        Text("Claude", fontSize = 12.sp, color = if (online) OkText else InkSoft)
+    }
+}
+
+@Composable
+private fun ClaudePill(onClick: () -> Unit) {
+    val state by RelayBridgeService.state.collectAsState()
+    val online = state.startsWith("Online") || state.startsWith("Job")
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(if (online) OkTint else Chip)
+            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(if (online) Ok else InkSoft))
+        Text(if (online) "Claude online" else "Claude off", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (online) OkText else InkSoft)
+    }
+}
+
+@Composable
+private fun SectionCard(content: @Composable () -> Unit) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Card).padding(16.dp),
+    ) { content() }
+}
+
+// ---------------------------------------------------------------- Create
+
+/** The one place to make pictures: the studio for the current model. */
+object EaselCurrent {
+    private const val P = "easel_home"
+    fun get(c: android.content.Context): String? = c.getSharedPreferences(P, android.content.Context.MODE_PRIVATE).getString("model", null)
+    fun set(c: android.content.Context, id: String) {
+        if (get(c) != id) EaselStudioFlags.switching = get(c) != null
+        c.getSharedPreferences(P, android.content.Context.MODE_PRIVATE).edit().putString("model", id).apply()
+        _id.value = id
+    }
+    val _id = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun CreateTab(navController: NavController, goLibrary: () -> Unit, openClaude: () -> Unit, mode: EaselMode = EaselMode.CREATE, onGoTab: (EaselMode) -> Unit = {}) {
+    val context = LocalContext.current
+    val repo = remember { ModelRepository.getInstance(context) }
+    LaunchedEffect(Unit) { repo.ensureLoaded(); if (EaselCurrent._id.value == null) EaselCurrent._id.value = EaselCurrent.get(context) }
+    val hiddenIds = remember(repo.models.size) { io.github.xororz.localdream.data.EaselModels.hidden(context) }
+    val models = repo.models.filter { it.isDownloaded && it.id !in hiddenIds }
+    val savedId by EaselCurrent._id.collectAsState()
+    val current = models.firstOrNull { it.id == savedId }
+        ?: models.firstOrNull { it.id.startsWith("DreamShaper8") }
+        ?: models.firstOrNull { !io.github.xororz.localdream.data.EaselModels.isInpaint(context, it.id) }
+        ?: models.firstOrNull()
+    var picking by remember { mutableStateOf(false) }
+
+    if (current == null) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            Header("Easel") { ClaudeDot(openClaude) }
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(20.dp)) {
+                ImportPanel(compact = true)
+                SectionCard {
+                    Text("No models yet", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Ink)
+                    Text("Add a model in Models/LoRAs. Then you make pictures here.", color = InkSoft)
+                    Button(onClick = goLibrary, colors = ButtonDefaults.buttonColors(containerColor = Teal), modifier = Modifier.fillMaxWidth()) {
+                        Text("Open Models/LoRAs")
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        ImportPanel(compact = true)
+        androidx.compose.runtime.key(current.id) {
+            EaselStudioScreen(
+                modelId = current.id,
+                navController = navController,
+                embedded = true,
+                onPickModel = { picking = true },
+                trailing = { ClaudeDot(openClaude) },
+                mode = mode,
+                onGoTab = onGoTab,
+            )
+        }
+    }
+
+    if (picking) {
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { picking = false }, containerColor = Cream) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState()),
+            ) {
+                Text("Choose a model", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Ink)
+                models.forEach { m ->
+                    val thumb = remember(m.id) { io.github.xororz.localdream.data.EaselModels.thumb(context, m.id) }
+                    LibraryRow(
+                        m.name,
+                        if (m.runOnCpu) "GPU / CPU" else "NPU",
+                        if (m.id == current.id) null else "Use",
+                        thumb = thumb,
+                        badge = if (m.id == current.id) "In use" else null,
+                    ) { picking = false; EaselCurrent.set(context, m.id) }
+                }
+                OutlinedButton(onClick = { picking = false; goLibrary() }, modifier = Modifier.fillMaxWidth()) { Text("Manage models in Models/LoRAs") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentStrip() {
+    val context = LocalContext.current
+    val thumbs by produceThumbs(context)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Recent from Claude", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Ink)
+        if (thumbs.isEmpty()) {
+            Text("Images Claude makes show here and in Pictures/Easel/Claude.", fontSize = 12.sp, color = InkSoft)
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                thumbs.forEach { b ->
+                    Image(
+                        bitmap = b.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(76.dp).clip(RoundedCornerShape(12.dp)).background(Chip),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun produceThumbs(context: android.content.Context) =
+    androidx.compose.runtime.produceState(initialValue = emptyList<android.graphics.Bitmap>()) {
+        value = withContext(Dispatchers.IO) {
+            EaselTools.cacheDir(context).listFiles()?.sortedByDescending { it.lastModified() }?.take(8)?.mapNotNull { f ->
+                val o = BitmapFactory.Options().apply { inSampleSize = 4 }
+                BitmapFactory.decodeFile(f.absolutePath, o)
+            } ?: emptyList()
+        }
+    }
+
+// ---------------------------------------------------------------- Library
+
+@Composable
+private fun LibraryTab(navController: NavController, goCreate: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var section by rememberSaveable { mutableIntStateOf(0) }
+    val repo = remember { ModelRepository.getInstance(context) }
+    LaunchedEffect(Unit) { repo.ensureLoaded() }
+    val importCount by EaselImport.imports.collectAsState()
+    LaunchedEffect(importCount.size) { repo.refreshAllModels() }
+    var loras by remember { mutableStateOf(LoraLibrary.list(context)) }
+    var styles by remember { mutableStateOf(EaselStyles.names(context)) }
+    var activeStyle by remember { mutableStateOf(EaselStyles.active(context)) }
+    var watch by remember { mutableStateOf(EaselImport.watchTree(context)?.lastPathSegment?.substringAfter(':')) }
+    var busy by remember { mutableStateOf(false) }
+    var showHidden by remember { mutableStateOf(false) }
+    var hiddenTick by remember { mutableIntStateOf(0) }
+    var deleteTarget by remember { mutableStateOf<io.github.xororz.localdream.data.Model?>(null) }
+
+    deleteTarget?.let { m ->
+        val isHidden = m.id in io.github.xororz.localdream.data.EaselModels.hidden(context)
+        val sizeMb = remember(m.id) { io.github.xororz.localdream.data.EaselModels.sizeBytes(context, m.id) / 1_000_000 }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Remove ${m.name}?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Remove from list: hides it in Easel. Files stay, and you can show it again later.")
+                    Text("Delete files: deletes Easel's copy ($sizeMb MB) and the original file in your watch folder, if it is there. This cannot be undone.")
+                }
+            },
+            confirmButton = {
+                Column(horizontalAlignment = Alignment.End) {
+                    androidx.compose.material3.TextButton(onClick = {
+                        if (isHidden) io.github.xororz.localdream.data.EaselModels.unhide(context, m.id)
+                        else io.github.xororz.localdream.data.EaselModels.hide(context, m.id)
+                        hiddenTick++
+                        deleteTarget = null
+                    }) { Text(if (isHidden) "Show in list again" else "Remove from list") }
+                    androidx.compose.material3.TextButton(onClick = {
+                        deleteTarget = null
+                        scope.launch {
+                            val r = withContext(Dispatchers.IO) { io.github.xororz.localdream.data.EaselModels.deleteFiles(context, m) }
+                            repo.refreshAllModels()
+                            hiddenTick++
+                            Toast.makeText(context, r, Toast.LENGTH_LONG).show()
+                        }
+                    }) { Text("Delete files", color = Color(0xFFB3261E)) }
+                    androidx.compose.material3.TextButton(onClick = { deleteTarget = null }) { Text("Cancel") }
+                }
+            },
+        )
+    }
+
+    var showMix by remember { mutableStateOf(false) }
+    var cardTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    var cardTick by remember { mutableIntStateOf(0) }
+    cardTarget?.let { (k, id, t) -> EaselCardDialog(k, id, t) { cardTarget = null; cardTick++ } }
+    val loraPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                runCatching { "Added ${LoraLibrary.import(context, uri).nameWithoutExtension}" }.getOrElse { "Could not add: ${it.message}" }
+            }
+            loras = LoraLibrary.list(context)
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+    val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val msg = withContext(Dispatchers.IO) { EaselImport.importPicked(context, uri) }
+            loras = LoraLibrary.list(context)
+            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+    val treePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            EaselImport.setWatchTree(context, uri)
+            watch = uri.lastPathSegment?.substringAfter(':')
+        }
+    }
+    fun scan() {
+        busy = true
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { EaselImport.scanWatchFolder(context) }.getOrElse { it.message ?: "failed" } }
+            busy = false
+            loras = LoraLibrary.list(context)
+            repo.refreshAllModels()
+            Toast.makeText(context, "Watch folder: $r", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Header("Models")
+        Row(
+            modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFFF1E8DA)).padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf("Models", "LoRAs", "Styles", "Add-ons").forEachIndexed { i, label ->
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(9.dp))
+                        .background(if (section == i) Card else Color.Transparent).clickable { section = i },
+                ) { Text(label, fontWeight = if (section == i) FontWeight.SemiBold else FontWeight.Normal, color = if (section == i) Ink else InkSoft) }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(20.dp)) {
+            when (section) {
+                0 -> {
+                    ImportPanel()
+                    val hidden = remember(hiddenTick) { io.github.xororz.localdream.data.EaselModels.hidden(context) }
+                    val currentId by EaselCurrent._id.collectAsState()
+                    val visible = repo.models.filter { it.isDownloaded && (showHidden || it.id !in hidden) }
+                    val inUse = currentId ?: EaselCurrent.get(context) ?: visible.firstOrNull { it.id !in hidden }?.id
+                    if (visible.isNotEmpty()) Text("Tap Use to make pictures with a model in Create.", fontSize = 12.sp, color = InkSoft)
+                    visible.forEach { m ->
+                        val thumb = remember(m.id, hiddenTick) { io.github.xororz.localdream.data.EaselModels.thumb(context, m.id) }
+                        val isHidden = m.id in hidden
+                        LibraryRow(
+                            m.name,
+                            (if (isHidden) "Hidden · " else "") +
+                                (if (io.github.xororz.localdream.data.EaselModels.isInpaint(context, m.id)) "Inpainting · " else "") +
+                                (if (m.runOnCpu) "GPU / CPU" else "NPU"),
+                            if (m.id == inUse || isHidden) null else "Use",
+                            thumb = thumb,
+                            badge = if (m.id == inUse && !isHidden) "In use" else null,
+                            onDelete = { deleteTarget = m },
+                            onCard = if (io.github.xororz.localdream.data.EaselModels.isInpaint(context, m.id)) null else ({ cardTarget = Triple("model", m.id, m.name) }),
+                        ) { EaselCurrent.set(context, m.id); goCreate() }
+                    }
+                    if (hidden.isNotEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Show hidden models (${hidden.size})", color = InkSoft, modifier = Modifier.weight(1f))
+                            Switch(checked = showHidden, onCheckedChange = { showHidden = it })
+                        }
+                    }
+                    Button(
+                        onClick = { modelPicker.launch(arrayOf("*/*")) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Teal),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Add model file") }
+                    OutlinedButton(onClick = { showMix = true }, modifier = Modifier.fillMaxWidth()) { Text("Mix models", color = Teal) }
+                    Text("Or ask Claude to find and install a model for you.", fontSize = 12.sp, color = InkSoft)
+                    if (showMix) EaselMixDialog(onClose = { showMix = false })
+                }
+                1 -> {
+                    if (loras.isEmpty()) Text("No LoRAs yet.", color = InkSoft)
+                    loras.forEach { f ->
+                        val tags = remember(f) { EaselTools.loraCard(f).optJSONArray("top_tags")?.let { a -> (0 until minOf(3, a.length())).joinToString(", ") { a.getString(it) } } }
+                        val lc = remember(f, cardTick) { io.github.xororz.localdream.data.EaselCards.lora(context, f.nameWithoutExtension) }
+                        LibraryRow(f.nameWithoutExtension,
+                            (if (lc.cats.isEmpty()) "Auto: no card yet · " else "Auto: " + lc.cats.joinToString(", ") + " · ") + (tags?.ifBlank { null } ?: "${f.length() / 1_000_000} MB"),
+                            null, onDelete = {
+                            LoraLibrary.delete(context, f.nameWithoutExtension)
+                            loras = LoraLibrary.list(context)
+                        }, onCard = { cardTarget = Triple("lora", f.nameWithoutExtension, f.nameWithoutExtension) })
+                    }
+                    OutlinedButton(onClick = { loraPicker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("Add LoRA file") }
+                }
+                3 -> EaselAddOns()
+                else -> {
+                    if (styles.isEmpty()) Text("No styles yet. Save one in Style & LoRAs, or ask Claude.", color = InkSoft)
+                    styles.forEach { s ->
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card).padding(horizontal = 8.dp)) {
+                            RadioButton(selected = activeStyle == s, onClick = {
+                                val next = if (activeStyle == s) null else s
+                                activeStyle = next
+                                EaselStyles.setActive(context, next)
+                            })
+                            Text(s, modifier = Modifier.weight(1f), color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            IconButton(onClick = { EaselStyles.delete(context, s); styles = EaselStyles.names(context); activeStyle = EaselStyles.active(context) }) {
+                                Icon(Icons.Default.Delete, contentDescription = "delete style $s")
+                            }
+                        }
+                    }
+                }
+            }
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, Color(0xFFD6C8B3), RoundedCornerShape(14.dp)).padding(14.dp),
+            ) {
+                Text("Watch folder: ${watch ?: "not set"}", fontWeight = FontWeight.SemiBold, color = Ink)
+                Text("Put .safetensors models and LoRAs anywhere in it. Easel tells them apart and imports them by itself.", fontSize = 12.sp, color = InkSoft)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { scan() }, enabled = watch != null && !busy) { Text(if (busy) "Scanning…" else "Scan now") }
+                    OutlinedButton(onClick = { treePicker.launch(null) }) { Text(if (watch == null) "Choose folder" else "Change folder") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImportPanel(compact: Boolean = false) {
+    val items by EaselImport.imports.collectAsState()
+    if (items.isEmpty()) return
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(items) {
+        while (true) { kotlinx.coroutines.delay(1000); now = System.currentTimeMillis() }
+    }
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFFFF4DD)).padding(14.dp),
+    ) {
+        val active = items.count { it.state != "failed" }
+        Text(
+            if (active > 0) "Importing models ($active)" else "Import problem",
+            fontWeight = FontWeight.SemiBold, color = Ink,
+        )
+        if (!compact) {
+            items.forEach { it ->
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(it.id, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val label = when (it.state) {
+                            "importing" -> "${(now - it.startedAt) / 1000 / 60}:${"%02d".format(((now - it.startedAt) / 1000) % 60)}"
+                            "queued" -> "Waiting"
+                            else -> "Failed"
+                        }
+                        Text(label, fontSize = 12.sp, color = if (it.state == "failed") Color(0xFFB3261E) else InkSoft)
+                    }
+                    when (it.state) {
+                        "importing" -> androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Teal)
+                        "queued" -> androidx.compose.material3.LinearProgressIndicator(progress = { 0f }, modifier = Modifier.fillMaxWidth(), color = Teal)
+                        else -> {}
+                    }
+                    Text(it.message, fontSize = 12.sp, color = InkSoft, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (items.any { it.state == "failed" }) {
+                OutlinedButton(onClick = { EaselImport.dismissFailed() }) { Text("Dismiss failed") }
+            }
+            Text("Each model takes a few minutes. You can leave this screen; a notification shows progress too.", fontSize = 11.sp, color = InkSoft)
+        } else {
+            val cur = items.firstOrNull { it.state == "importing" }
+            Text(cur?.let { "${it.id}: ${it.message}" } ?: "Waiting…", fontSize = 12.sp, color = InkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Teal)
+        }
+    }
+}
+
+@Composable
+private fun LibraryRow(
+    title: String,
+    sub: String,
+    action: String?,
+    thumb: android.graphics.Bitmap? = null,
+    badge: String? = null,
+    onDelete: (() -> Unit)? = null,
+    onCard: (() -> Unit)? = null,
+    onAction: () -> Unit = {},
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card).padding(12.dp),
+    ) {
+        if (thumb != null) {
+            Image(
+                bitmap = thumb.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)),
+            )
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sub, fontSize = 12.sp, color = InkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (badge != null) {
+            Text(badge, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TealDark,
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(TealTint).padding(horizontal = 10.dp, vertical = 6.dp))
+        }
+        if (action != null) {
+            Button(onClick = onAction, colors = ButtonDefaults.buttonColors(containerColor = TealTint, contentColor = TealDark)) { Text(action) }
+        }
+        if (onCard != null) {
+            androidx.compose.material3.TextButton(onClick = onCard) { Text("Card", color = Teal) }
+        }
+        if (onDelete != null) {
+            IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = "delete $title") }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Claude
+
+@Composable
+private fun ClaudeTab(navController: NavController) {
+    val context = LocalContext.current
+    val state by RelayBridgeService.state.collectAsState()
+    val online = state.startsWith("Online") || state.startsWith("Job")
+    val enabled = remember(state) {
+        context.getSharedPreferences(RelayBridgeService.PREFS, android.content.Context.MODE_PRIVATE)
+            .getString(RelayBridgeService.KEY_TOKEN, "").isNullOrBlank().not()
+    }
+    val saved = remember(state) { EaselTools.cacheDir(context).listFiles()?.size ?: 0 }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Header("Claude link")
+        Text(
+            "Easel ${io.github.xororz.localdream.BuildConfig.VERSION_NAME} (build ${io.github.xororz.localdream.BuildConfig.VERSION_CODE})",
+            fontSize = 13.sp, color = InkSoft, modifier = Modifier.padding(horizontal = 20.dp),
+        )
+        run {
+            val hp = remember { context.getSharedPreferences("easel_home", android.content.Context.MODE_PRIVATE) }
+            var autoInstall by remember { mutableStateOf(hp.getBoolean("claude_install_auto", true)) }
+            var learned by remember { mutableIntStateOf(io.github.xororz.localdream.data.EaselLearn.count(context)) }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text("Claude installs without asking", fontWeight = FontWeight.SemiBold, color = Ink)
+                    Text("Models, LoRAs and embeddings Claude sends are installed straight away.", fontSize = 12.sp, color = InkSoft)
+                }
+                androidx.compose.material3.Switch(checked = autoInstall, onCheckedChange = { autoInstall = it; hp.edit().putBoolean("claude_install_auto", it).apply() })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth()) {
+                Text("Easel has learned $learned thing${if (learned == 1) "" else "s"} from your corrections.", fontSize = 12.sp, color = InkSoft, modifier = Modifier.weight(1f))
+                if (learned > 0) androidx.compose.material3.TextButton(onClick = { io.github.xororz.localdream.data.EaselLearn.reset(context); learned = 0 }) { Text("Reset", color = Teal) }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(horizontal = 20.dp)) {
+            SectionCard {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.size(12.dp).clip(CircleShape).background(if (online) Ok else InkSoft))
+                    Column(Modifier.weight(1f)) {
+                        Text(if (online) "Online" else "Off", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+                        Text(state, fontSize = 12.sp, color = InkSoft, maxLines = 2)
+                    }
+                    if (online) {
+                        OutlinedButton(onClick = { RelayBridgeService.stop(context) }) { Text("Disconnect") }
+                    } else {
+                        Button(
+                            onClick = { RelayBridgeService.start(context) },
+                            enabled = enabled,
+                            colors = ButtonDefaults.buttonColors(containerColor = Teal),
+                        ) { Text("Connect") }
+                    }
+                }
+            }
+            run {
+                val crashFile = remember { java.io.File(context.filesDir, "easel_crash.txt") }
+                var crash by remember { mutableStateOf(if (crashFile.exists()) crashFile.readText() else "") }
+                if (crash.isNotBlank()) SectionCard {
+                    Text("Last crash", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+                    Text(crash.lineSequence().take(6).joinToString("\n"), fontSize = 11.sp, color = InkSoft)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("Easel crash", crash))
+                        }) { Text("Copy for Claude") }
+                        androidx.compose.material3.TextButton(onClick = { crashFile.delete(); crash = "" }) { Text("Clear", color = Teal) }
+                    }
+                }
+            }
+            Text("Claude may", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Ink)
+            PermRow("Make and fix images", "On")
+            PermRow("Install models and LoRAs", if (context.getSharedPreferences("easel_home", android.content.Context.MODE_PRIVATE).getBoolean("claude_install_auto", true)) "Without asking" else "Asks you each time")
+            PermRow("Save results to Pictures/Easel/Claude", "On")
+            Text("$saved recent Claude results on this phone", fontSize = 13.sp, color = InkSoft)
+            OutlinedButton(onClick = { navController.navigate(Screen.RemoteLink.route) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Connection settings")
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun PermRow(label: String, value: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card).padding(14.dp),
+    ) {
+        Text(label, fontSize = 14.sp, color = Ink, modifier = Modifier.weight(1f))
+        Text(value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (value == "On") OkText else InkSoft)
+    }
+}
+
+
+/** Gallery: pictures and videos, inside the app (the bottom bar stays). */
+@Composable
+private fun GalleryTab(navController: NavController) {
+    // pictures only (video was removed in 1.13)
+    Box(Modifier.fillMaxSize()) { HistoryScreen(navController, embedded = true) }
+}

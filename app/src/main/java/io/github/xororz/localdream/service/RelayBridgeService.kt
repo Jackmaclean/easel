@@ -1,0 +1,948 @@
+package io.github.xororz.localdream.service
+
+import android.app.Notification
+import android.graphics.Bitmap
+import io.github.xororz.localdream.data.LoraLibrary
+import kotlinx.coroutines.sync.withLock
+import java.io.File
+import kotlin.math.max
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.IBinder
+import android.os.PowerManager
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import io.github.xororz.localdream.MainActivity
+import io.github.xororz.localdream.R
+import io.github.xororz.localdream.remote.RemoteProtocol
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+/**
+ * Easel "Claude link": pulls generation jobs from the relay (a small web
+ * service Claude talks to) and runs them on this phone through the existing
+ * host-mode control API (127.0.0.1:8808) and native backend (127.0.0.1:8081).
+ * The phone only makes outgoing connections; nothing is opened to the internet.
+ */
+class RelayBridgeService : Service() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var loopJob: Job? = null
+    private var watchJob: Job? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    private val jsonType = "application/json".toMediaType()
+    private val relayClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(70, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .build()
+    private val localClient = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.MINUTES)
+        .build()
+
+    private val control = "http://127.0.0.1:${RemoteProtocol.CONTROL_PORT}"
+    private val backend = "http://127.0.0.1:${RemoteProtocol.GENERATION_PORT}"
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "Claude link", NotificationManager.IMPORTANCE_LOW),
+        )
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_APPROVE || intent?.action == ACTION_DENY) {
+            val rid = intent.getIntExtra(EXTRA_RID, -1)
+            pending[rid]?.complete(intent.action == ACTION_APPROVE)
+            if (loopJob?.isActive == true) return START_STICKY
+        }
+        if (intent?.action == ACTION_STOP) {
+            getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ENABLED, false).apply()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        try {
+            startForeground(
+                NOTIFICATION_ID,
+                notification("Connecting to Claude…"),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
+        } catch (e: Exception) {
+            // Never crash the app over this: stop quietly, the app restarts the link when opened.
+            Log.e(TAG, "startForeground rejected", e)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        // Host mode provides the local control API the bridge drives.
+        try {
+            RemoteHostService.start(this)
+        } catch (e: Exception) {
+            Log.e(TAG, "could not start host mode", e)
+        }
+        if (wakeLock == null) {
+            wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "easel:relay").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+        }
+        if (loopJob?.isActive != true) loopJob = scope.launch { runLoop() }
+        return START_STICKY
+    }
+
+    // Android may cap foreground time. If it ever does, stop cleanly instead of crashing.
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "foreground time limit reached (type=$fgsType)")
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        _state.value = "Off"
+        loopJob?.cancel()
+        scope.cancel()
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        super.onDestroy()
+    }
+
+    // ------------------------------------------------------------------ loop
+
+    private suspend fun runLoop() {
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val base = prefs.getString(KEY_URL, "")!!.trimEnd('/')
+        val token = prefs.getString(KEY_TOKEN, "")!!.trim()
+        if (base.isEmpty() || token.isEmpty()) {
+            setState("Missing relay address or token")
+            stopSelf()
+            return
+        }
+        val relay = "$base/p/$token"
+        var lastHello = 0L
+        var failures = 0
+        // Give host mode a moment to open its control port.
+        delay(1500)
+        // A job that was running when Easel died must end with an error, never hang.
+        EaselDiag.takeOrphanJob(this)?.let { orphan ->
+            val why = EaselDiag.exitHistory(this, 1).optJSONObject(0)
+            val msg = "Easel restarted while this job was running" +
+                (why?.let { " (last exit: ${it.optString("reason")}, ${it.optString("time")}, pss ${it.optInt("pss_mb")} MB)" } ?: "") +
+                ". Engine log before the restart: " + EaselDiag.savedEngineLog(this).takeLast(12).joinToString(" | ")
+            runCatching { post("$relay/result/$orphan", JSONObject().put("error", msg.take(1900))) }
+        }
+        // Status report on its own timer, so Claude still sees progress and the engine log
+        // while a long job runs (the job loop below is busy then).
+        scope.launch {
+            while (isActive) {
+                runCatching { sendHello(relay) }
+                delay(30_000)
+            }
+        }
+        while (scope.isActive) {
+            try {
+                if (System.currentTimeMillis() - lastHello > 60_000) {
+                    lastHello = System.currentTimeMillis()
+                    if (EaselImport.watchTree(this@RelayBridgeService) != null && watchJob?.isActive != true) {
+                        watchJob = scope.launch {
+                            runCatching { EaselImport.scanWatchFolder(this@RelayBridgeService) }
+                                .onFailure { Log.w(TAG, "watch scan failed", it) }
+                        }
+                    }
+                }
+                setState("Online — waiting for Claude")
+                val req = Request.Builder().url("$relay/next?wait=25").get().build()
+                val job: JSONObject? = relayClient.newCall(req).execute().use { resp ->
+                    when (resp.code) {
+                        204 -> null
+                        404 -> throw IllegalStateException("Relay rejected the token")
+                        200 -> JSONObject(resp.body!!.string())
+                        else -> throw RuntimeException("Relay HTTP ${resp.code}")
+                    }
+                }
+                failures = 0
+                if (job != null) runJob(relay, job)
+            } catch (e: IllegalStateException) {
+                prefs.edit().putBoolean(KEY_ENABLED, false).apply()
+                setState(e.message ?: "Stopped")
+                stopSelf()
+                return
+            } catch (e: Exception) {
+                failures++
+                Log.w(TAG, "relay loop error", e)
+                setState("Reconnecting… (${e.javaClass.simpleName})")
+                delay((5_000L * failures).coerceAtMost(60_000L))
+            }
+        }
+    }
+
+    private fun sendHello(relay: String) {
+        val catalog = try {
+            getJson("$control${RemoteProtocol.PATH_MODELS}")
+        } catch (e: Exception) {
+            JSONObject().put("error", "host mode not ready: ${e.message}")
+        }
+        val status = try {
+            getJson("$control${RemoteProtocol.PATH_STATUS}")
+        } catch (e: Exception) {
+            JSONObject()
+        }
+        val models = JSONArray()
+        catalog.optJSONArray("models")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val m = arr.getJSONObject(i)
+                val mid = m.optString("id")
+                models.put(
+                    JSONObject()
+                        .put("id", mid)
+                        .put("name", m.optString("name"))
+                        .put("custom", m.optBoolean("is_custom"))
+                        .put("gpu_cpu", m.optBoolean("run_on_cpu"))
+                        .put("inpaint", io.github.xororz.localdream.data.EaselModels.isInpaint(this, mid))
+                        .put("size", m.optInt("generation_size", 512))
+                        .put("note", EaselTools.modelNote(this, mid) ?: JSONObject.NULL)
+                        .put("defaults", m.optJSONObject("defaults")),
+                )
+            }
+        }
+        val upscalers = JSONArray().put("easel")
+        for (uid in listOf("upscaler_anime", "upscaler_realistic")) {
+            if (io.github.xororz.localdream.data.Model.isUpscalerDownloaded(this, uid)) upscalers.put(uid)
+        }
+        val body = JSONObject()
+            .put("app", "Easel ${io.github.xororz.localdream.BuildConfig.VERSION_NAME}")
+            .put("models", models)
+            .put("img2img", catalog.optBoolean("use_img2img", true))
+            .put("controlnets", JSONArray(io.github.xororz.localdream.data.EaselControl.types.filter { io.github.xororz.localdream.data.EaselControl.installed(this, it.id) }.map { it.id }))
+            .put("loaded", status)
+            .put("engine_log", org.json.JSONArray(BackendService.engineLog(60)))
+            .put("exit_history", EaselDiag.exitHistory(this, 5))
+            .put("engine_log_before_restart", org.json.JSONArray(EaselDiag.savedEngineLog(this)))
+            .put("schedulers", JSONArray(SCHEDULERS))
+            .put("loras", EaselTools.loraCards(this))
+            .put("upscalers", upscalers)
+            .put("styles", io.github.xororz.localdream.data.EaselStyles.styleJsonForCatalog(this))
+            .put("tools", JSONArray(EaselToolSchemas.JSON))
+            .put(
+                "note",
+                "loras: pass [{name, weight}] using names above; top_tags are the LoRA's trained tags (use the " +
+                    "first ones as trigger words). Changing the LoRA set adds ~30-40 s once. Every result is also " +
+                    "saved on the phone in Pictures/Easel/Claude.",
+            )
+        post("$relay/hello", body)
+    }
+
+    // ------------------------------------------------------------------ jobs
+
+    private suspend fun runJob(relay: String, job: JSONObject) {
+        val id = job.getString("id")
+        val kind = job.optString("kind")
+        val p = job.getJSONObject("params")
+        val started = System.currentTimeMillis()
+        EaselDiag.markJob(this, id)
+        EaselDiag.saveEngineLog(this)
+        try {
+            val (image, meta) = when (kind) {
+                "install_lora", "install_model", "install_embedding" -> installJob(relay, id, kind, p)
+                "install_controlnet" -> installControlJob(relay, id, p)
+                "save_style" -> saveStyleJob(p)
+                "get_cards" -> null to io.github.xororz.localdream.data.EaselCards.dump(this)
+                "set_card" -> null to io.github.xororz.localdream.data.EaselCards.setFromJson(this, p)
+                else -> {
+                    // engine jobs wait their turn if the studio is painting
+                    if (EaselEngine.owner.value != null) setState("Job $id: waiting for the studio to finish")
+                    EaselEngine.use(EaselEngine.CLAUDE) {
+                        when (kind) {
+                            "postprocess" -> postprocessJob(id, p)
+                            "make_sheet" -> sheetJob(id, p)
+                            else -> generateJob(relay, id, p, started)
+                        }
+                    }
+                }
+            }
+            meta.put("total_time_s", (System.currentTimeMillis() - started) / 1000.0)
+            val result = JSONObject().put("meta", meta)
+            image?.let { result.put("png_b64", it) }
+            post("$relay/result/$id", result)
+            setState("Job $id: done")
+        } catch (e: Exception) {
+            Log.e(TAG, "job $id failed", e)
+            runCatching { post("$relay/result/$id", JSONObject().put("error", e.message ?: e.toString())) }
+            setState("Job $id failed: ${e.message}")
+        } finally {
+            EaselDiag.markJob(this, null)
+        }
+    }
+
+    private fun sourceImage(p: JSONObject, w: Int, h: Int): Bitmap? {
+        p.optString("init_svg").takeIf { it.isNotBlank() }?.let { return EaselTools.renderSvg(it, w, h) }
+        p.optString("init_url").takeIf { it.isNotBlank() }?.let { return EaselTools.fit(EaselTools.fetchImage(it), w, h) }
+        p.optString("source_job_id").takeIf { it.isNotBlank() }?.let { sid ->
+            return EaselTools.fit(
+                EaselTools.cachedResult(this, sid) ?: throw IllegalArgumentException("unknown source_job_id $sid"), w, h,
+            )
+        }
+        p.optString("init_image_b64").takeIf { it.isNotBlank() }?.let { return EaselTools.fit(EaselTools.decodeB64(it), w, h) }
+        return null
+    }
+
+    /** Applies a saved style: explicit job params win; LoRAs are merged by name. */
+    private fun applyStyle(pIn: JSONObject): JSONObject {
+        val name = pIn.optString("style").takeIf { it.isNotBlank() } ?: return pIn
+        val st = io.github.xororz.localdream.data.EaselStyles.get(this, name)
+            ?: throw IllegalArgumentException("unknown style '$name' (have: ${io.github.xororz.localdream.data.EaselStyles.names(this)})")
+        val p = JSONObject(pIn.toString())
+        for (k in listOf("model", "steps", "cfg", "scheduler", "width", "height", "seed")) {
+            if (!p.has(k) && st.has(k)) p.put(k, st.get(k))
+        }
+        p.put("prompt", io.github.xororz.localdream.data.EaselStyles.wrap(p.getString("prompt"), st))
+        p.put("negative_prompt", io.github.xororz.localdream.data.EaselStyles.negative(p.optString("negative_prompt"), st))
+        val merged = LinkedHashMap<String, JSONObject>()
+        st.optJSONArray("loras")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { merged[it.optString("name").lowercase()] = it } }
+        val own = when (val v = p.opt("loras")) { is JSONArray -> v; is String -> if (v.isBlank()) null else JSONArray(v); else -> null }
+        own?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { merged[it.optString("name").lowercase()] = it } }
+        if (merged.isNotEmpty()) p.put("loras", JSONArray(merged.values.toList()))
+        return p
+    }
+
+    private fun saveStyleJob(p: JSONObject): Pair<String?, JSONObject> {
+        val name = p.getString("name").trim()
+        require(name.isNotEmpty()) { "style needs a name" }
+        if (p.optBoolean("delete")) {
+            io.github.xororz.localdream.data.EaselStyles.delete(this, name)
+            return null to JSONObject().put("deleted", name)
+        }
+        val st = JSONObject()
+        for (k in listOf("prefix", "suffix", "negative", "model", "steps", "cfg", "scheduler", "width", "height", "seed", "loras", "notes")) {
+            if (p.has(k)) st.put(k, p.get(k))
+        }
+        io.github.xororz.localdream.data.EaselStyles.save(this, name, st)
+        return null to JSONObject().put("saved", name).put("style", st)
+    }
+
+    private suspend fun generateJob(relay: String, id: String, pIn: JSONObject, started: Long): Pair<String?, JSONObject> {
+        val p = applyStyle(pIn)
+        val width = p.optInt("width", 512)
+        val height = p.optInt("height", 512)
+        val status = getJson("$control${RemoteProtocol.PATH_STATUS}")
+        val serving = status.optString("serving_model_id").takeIf {
+            it.isNotEmpty() && !status.isNull("serving_model_id")
+        }
+        val model = p.optString("model").takeIf { it.isNotEmpty() }
+            ?: serving
+            ?: firstModelId()
+            ?: throw RuntimeException("No models installed on the phone")
+        // Inpainting model with words only: paint the whole of a blank grey canvas (the proven Fix path)
+        val src0 = sourceImage(p, width, height)
+        val blankInpaint = io.github.xororz.localdream.data.EaselModels.isInpaint(this, model) && src0 == null
+        if (blankInpaint) p.put("denoise_strength", 1.0)
+        val init = if (blankInpaint) Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.rgb(128, 128, 128)) }
+            else src0
+        val mask = if (blankInpaint) Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.WHITE) }
+            else p.optString("mask_svg").takeIf { it.isNotBlank() }
+            ?.let { EaselTools.renderSvg(it, width, height, android.graphics.Color.BLACK) }
+        val loras = parseLoras(p)
+        var usedControlMode: String? = null
+        // ControlNet: the source picture becomes the control picture (and only that, unless asked)
+        val ctrlType = p.optString("control_type").takeIf { it.isNotBlank() }
+        val ctrlPng = if (ctrlType != null && init != null) {
+            if (!io.github.xororz.localdream.data.EaselControl.installed(this, ctrlType)) throw RuntimeException("Control '$ctrlType' is not installed in Easel (Control chip > Install)")
+            io.github.xororz.localdream.data.EaselControl.ensureUnetCn(this, model)
+            // A drawn line guide (init_svg, little dark ink) goes in as lines directly; edge-finding a
+            // drawing would double every stroke. Photos and painted pictures still use edge finding.
+            val mode = p.optString("control_mode", "auto").lowercase()
+            val asLines = ctrlType in setOf("lineart", "scribble", "softedge") && when (mode) {
+                "lines" -> true
+                "edges" -> false
+                else -> p.optString("init_svg").isNotBlank() && EaselTools.isLineGuide(init)
+            }
+            usedControlMode = if (ctrlType == "tile") "picture" else if (asLines) "lines" else "edges"
+            EaselTools.pngB64(
+                if (asLines) EaselTools.linesControl(init, if (ctrlType == "scribble") 2 else 0)
+                else io.github.xororz.localdream.data.EaselControl.controlFrom(ctrlType, init),
+            )
+        } else null
+        val initForGen = if (ctrlPng != null && !p.optBoolean("control_also_img2img", false)) null else init
+        setState("Job $id: loading $model")
+        EaselImport.heavy.withLock {
+            ensureModel(model, width, height, status)
+        }
+
+        val batch = p.optInt("batch_count", 1).coerceIn(1, 9)
+        val baseSeed = if (p.has("seed") && !p.isNull("seed")) p.getLong("seed") else (Math.random() * 2e9).toLong()
+        val images = ArrayList<Bitmap>()
+        val seeds = ArrayList<Long>()
+        val saved = ArrayList<String>()
+        val notes = JSONArray()
+        var genSeconds = 0.0
+        for (i in 0 until batch) {
+            val seed = baseSeed + i
+            setState("Job $id: image ${i + 1}/$batch")
+            val gen = baseRequest(p, width, height, seed, loras).apply {
+                initForGen?.let { put("image", EaselTools.pngB64(it)) }
+                (mask?.let { EaselTools.pngB64(it) } ?: p.optString("mask_b64").takeIf { it.isNotEmpty() }?.substringAfter("base64,"))
+                    ?.let { if (initForGen != null) put("mask", it) }
+                if (ctrlPng != null) {
+                    put("control_image", ctrlPng)
+                    put("control_dir", io.github.xororz.localdream.data.EaselControl.dir(this@RelayBridgeService, ctrlType!!).absolutePath)
+                    put("control_scale", p.optDouble("control_scale", 1.0))
+                    for (k in listOf("cn_low_memory", "unet_low_memory", "cn_cpu", "cn_split")) if (p.has(k)) put(k, p.optBoolean(k))
+                    for (k in listOf("cn_winograd", "unet_winograd")) if (p.has(k)) put(k, p.optInt(k))
+                }
+            }
+            val r = backendGenerate(relay, id, gen, started, "image ${i + 1}/$batch")
+            genSeconds += r.optLong("generation_time_ms") / 1000.0
+            var img = EaselTools.decodeB64(r.getString("image"))
+            img = afterGenerate(relay, id, p, img, seed, loras, notes, started)
+            images.add(img)
+            seeds.add(r.optLong("seed", seed))
+            val name = "easel_${id}_${i + 1}"
+            EaselTools.cacheResult(this, if (batch == 1) id else "${id}_${i + 1}", img)
+            p.optString("init_svg").takeIf { it.isNotBlank() }?.let { EaselTools.cacheGuide(this, if (batch == 1) id else "${id}_${i + 1}", it) }
+            if ((init == null || blankInpaint) && i == 0) {
+                io.github.xororz.localdream.data.EaselModels.saveThumb(this, model, img, force = p.optBoolean("set_thumbnail"))
+            }
+            EaselTools.saveToGallery(this, img, name)?.let { saved.add(it) }
+        }
+        val meta = JSONObject()
+            .put("model", model)
+            .apply { if (ctrlType != null) put("control", JSONObject().put("type", ctrlType).put("mode", usedControlMode ?: JSONObject.NULL).put("scale", p.optDouble("control_scale", 1.0))) }
+            .put("seed", seeds.first())
+            .put("width", images.first().width)
+            .put("height", images.first().height)
+            .put("steps", p.optInt("steps", 25))
+            .put("cfg", p.optDouble("cfg", 7.0))
+            .put("scheduler", p.optString("scheduler", "dpm_karras").ifEmpty { "dpm_karras" })
+            .put("loras", p.opt("loras") ?: JSONArray())
+            .put("generation_time_s", genSeconds)
+            .put("saved_on_phone", JSONArray(saved))
+        if (notes.length() > 0) meta.put("notes", notes)
+        p.optString("style").takeIf { it.isNotBlank() }?.let { meta.put("style", it).put("final_prompt", p.getString("prompt")) }
+        if (batch > 1) {
+            meta.put("seeds", JSONArray(seeds))
+            meta.put(
+                "batch_note",
+                "Contact sheet of $batch images, labelled by seed. Each one is cached as source_job_id " +
+                    "'${id}_N' (N = 1..$batch) for postprocess or img2img, or re-run a seed at full settings.",
+            )
+            val sheet = EaselTools.contactSheet(images, seeds.mapIndexed { i, s -> "${i + 1}: $s" })
+            return EaselTools.pngB64(sheet) to meta
+        }
+        return EaselTools.pngB64(images.first()) to meta
+    }
+
+    private fun parseLoras(p: JSONObject): JSONArray? {
+        val jl = when (val v = p.opt("loras")) {
+            is JSONArray -> v
+            is String -> if (v.isBlank()) null else JSONArray(v)
+            else -> null
+        }
+        return if (jl != null && jl.length() > 0) LoraLibrary.requestJsonFor(this, jl) else null
+    }
+
+    private fun baseRequest(p: JSONObject, w: Int, h: Int, seed: Long, loras: JSONArray?) = JSONObject().apply {
+        put("prompt", p.getString("prompt"))
+        put("negative_prompt", p.optString("negative_prompt", ""))
+        put("steps", p.optInt("steps", 25))
+        put("cfg", p.optDouble("cfg", 7.0))
+        put("scheduler", p.optString("scheduler", "dpm_karras").ifEmpty { "dpm_karras" })
+        put("width", w)
+        put("height", h)
+        put("use_opencl", p.optBoolean("use_gpu", true))
+        put("denoise_strength", p.optDouble("denoise_strength", 0.6))
+        put("output_format", "png")
+        put("preview_format", "jpeg")
+        put("show_diffusion_process", false)
+        put("seed", seed)
+        loras?.let { put("loras", it) }
+    }
+
+    /** Face fix, seamless tiling, then the shared post-processing steps. */
+    private fun afterGenerate(
+        relay: String, id: String, p: JSONObject, input: Bitmap, seed: Long, loras: JSONArray?,
+        notes: JSONArray, started: Long,
+    ): Bitmap {
+        var img = input
+        val w = img.width
+        val h = img.height
+        if (p.optBoolean("seamless")) {
+            setState("Job $id: making it tile")
+            val rolled = EaselTools.rollHalf(img)
+            // Soft-edged cross mask and a fresh seed (same seed re-made the seams).
+            val mask = EaselTools.softMask(EaselTools.crossMask(w, h, max(24, w / 8)))
+            val gen = baseRequest(p, w, h, seed + 7919, loras).apply {
+                put("image", EaselTools.pngB64(rolled))
+                put("mask", EaselTools.pngB64(mask))
+                put("denoise_strength", p.optDouble("seamless_denoise", 0.85))
+            }
+            img = EaselTools.decodeB64(backendGenerate(relay, id, gen, started, "seamless pass").getString("image"))
+            val changed = EaselTools.meanDiff(rolled, img, w / 2 - 8, 0, 16, h)
+            if (changed < 2.0) notes.put("seamless: WARNING centre seam barely changed (diff ${"%.1f".format(changed)})")
+            notes.put("seamless: tiled pass done (image is shifted by half so its edges wrap)")
+        }
+        if (p.optBoolean("face_fix")) {
+            if (w != h) {
+                notes.put("face_fix skipped: needs a square image")
+            } else {
+                val faces = EaselTools.findFaces(img)
+                if (faces.isEmpty()) notes.put("face_fix: no face found")
+                for (f in faces.take(3)) {
+                    val box = EaselTools.faceBox(f, w, h)
+                    if (box.width() > w * 0.7f) {
+                        notes.put("face_fix: face already large, skipped")
+                        continue
+                    }
+                    setState("Job $id: fixing a face")
+                    val crop = Bitmap.createScaledBitmap(
+                        Bitmap.createBitmap(img, box.left, box.top, box.width(), box.height()), w, h, true,
+                    )
+                    val gen = baseRequest(p, w, h, seed, loras).apply {
+                        put("prompt", p.optString("face_prompt").ifBlank { p.getString("prompt") + ", detailed face, sharp eyes" })
+                        put("image", EaselTools.pngB64(crop))
+                        put("denoise_strength", p.optDouble("face_denoise", 0.55))
+                    }
+                    val fixed = EaselTools.decodeB64(backendGenerate(relay, id, gen, started, "face fix").getString("image"))
+                    img = EaselTools.pasteFace(img, fixed, box)
+                    notes.put("face_fix: repainted face at ${box.left},${box.top} size ${box.width()}")
+                }
+            }
+        }
+        return postprocess(p, img, notes, p.optString("init_svg").takeIf { it.isNotBlank() })
+    }
+
+    /** Background removal by mode: ai (cut-out model), guide (the guide's outline) or both (keep what both agree on). */
+    private fun cutOut(img0: Bitmap, mode: String, guide: String?, defringe: Boolean, notes: JSONArray?): Bitmap {
+        var img = img0
+        val m = if (mode in setOf("guide", "both") && guide == null) {
+            notes?.put("cutout $mode: no guide drawing for this picture, used the AI cut-out")
+            "ai"
+        } else mode
+        val bg = EaselTools.backgroundColor(img)
+        if (m == "ai" || m == "both") img = EaselTools.removeBackground(this, backend, img)
+        if (m == "guide" || m == "both") img = EaselTools.guideCut(img, guide!!, p0grow)
+        if (defringe) img = EaselTools.defringe(img, bg)
+        return img
+    }
+    private var p0grow = 0
+
+    /** Shared post steps: upscale, transparent, trim, exact size, palette. */
+    private fun postprocess(p: JSONObject, input: Bitmap, notes: JSONArray, guide: String? = null): Bitmap {
+        var img = input
+        p0grow = p.optInt("cutout_grow", 0).coerceIn(0, 32)
+        val cutMode = p.optString("cutout", "").lowercase().ifBlank { if (p.optBoolean("transparent")) "ai" else "" }
+        p.optString("upscale").takeIf { it.isNotBlank() && it != "false" }?.let { u ->
+            val uid = if (u == "true" || u == "easel") null else u
+            if (uid != null && io.github.xororz.localdream.data.Model.isUpscalerDownloaded(this, uid)) {
+                img = kotlinx.coroutines.runBlocking {
+                    io.github.xororz.localdream.utils.performUpscale(this@RelayBridgeService, img, uid)
+                }
+                notes.put("upscaled with $uid to ${img.width}x${img.height}")
+            } else {
+                img = EaselTools.upscale(this, backend, img)
+                notes.put("upscaled with Easel's built-in upscaler to ${img.width}x${img.height}")
+            }
+        }
+        if (p.optBoolean("clean_corners")) {
+            val (c, n) = EaselTools.cleanCorners(img); img = c
+            notes.put(if (n > 0) "clean_corners: removed $n small corner mark(s)" else "clean_corners: nothing removed (no detached corner marks, or the background is busy)")
+        }
+        if (cutMode in setOf("ai", "guide", "both")) {
+            img = cutOut(img, cutMode, guide, p.optBoolean("defringe", true), notes)
+            if (p.optBoolean("clean_corners")) img = EaselTools.cleanCorners(img).first
+        }
+        if (p.optBoolean("trim")) img = EaselTools.trim(img)
+        val ow = p.optInt("out_width", 0)
+        val oh = p.optInt("out_height", 0)
+        if (ow > 0 || oh > 0) {
+            img = EaselTools.fitInto(
+                img, if (ow > 0) ow else oh, if (oh > 0) oh else ow,
+                p.optDouble("pad", 0.0).toFloat().coerceIn(0f, 0.45f), p.optBoolean("pixel"),
+            )
+        }
+        p.optJSONArray("palette")?.let { arr ->
+            img = EaselTools.palette(img, (0 until arr.length()).map { arr.getString(it) })
+        }
+        p.optJSONArray("nine_patch")?.let { a ->
+            if (a.length() == 4) {
+                img = EaselTools.ninePatch(img, a.getInt(0), a.getInt(1), a.getInt(2), a.getInt(3))
+                notes.put("nine_patch: 1 px marker border added; save the file as name.9.png")
+            }
+        }
+        return img
+    }
+
+    private suspend fun postprocessJob(id: String, p: JSONObject): Pair<String?, JSONObject> {
+        val src = p.optString("source_job_id").takeIf { it.isNotBlank() }?.let { EaselTools.cachedResult(this, it) }
+            ?: p.optString("image_url").takeIf { it.isNotBlank() }?.let { EaselTools.fetchImage(it) }
+            ?: p.optString("image_b64").takeIf { it.isNotBlank() }?.let { EaselTools.decodeB64(it) }
+            ?: throw IllegalArgumentException("need source_job_id, image_url or image_b64")
+        if (p.optBoolean("transparent") || p.optString("cutout").lowercase() in setOf("ai", "both")) {
+            // remove_bg runs in the generation backend: make sure one is up.
+            val st = getJson("$control${RemoteProtocol.PATH_STATUS}")
+            if (st.optString("state") != RemoteProtocol.STATE_RUNNING) {
+                val m = firstModelId() ?: throw RuntimeException("No models installed")
+                EaselImport.heavy.withLock { ensureModel(m, 512, 512, st) }
+            }
+        }
+        val notes = JSONArray()
+        val srcId = p.optString("source_job_id")
+        val guide = p.optString("guide_svg").takeIf { it.isNotBlank() }
+            ?: srcId.takeIf { it.isNotBlank() }?.let { EaselTools.cachedGuide(this, it) }
+        val out = postprocess(p, src, notes, guide)
+        EaselTools.cacheResult(this, id, out)
+        guide?.let { EaselTools.cacheGuide(this, id, it) }
+        val saved = EaselTools.saveToGallery(this, out, "easel_$id")
+        val meta = JSONObject().put("width", out.width).put("height", out.height)
+            .put("saved_on_phone", saved ?: JSONObject.NULL)
+        if (notes.length() > 0) meta.put("notes", notes)
+        return EaselTools.pngB64(out) to meta
+    }
+
+    private suspend fun sheetJob(id: String, p: JSONObject): Pair<String?, JSONObject> {
+        val ids = p.getJSONArray("job_ids")
+        val cutMode = p.optString("cutout", "").lowercase().ifBlank { if (p.optBoolean("transparent")) "ai" else "" }
+        val transparent = cutMode in setOf("ai", "guide", "both")
+        p0grow = p.optInt("cutout_grow", 0).coerceIn(0, 32)
+        val trim = p.optBoolean("trim")
+        if (cutMode == "ai" || cutMode == "both") {
+            val st = getJson("$control${RemoteProtocol.PATH_STATUS}")
+            if (st.optString("state") != RemoteProtocol.STATE_RUNNING) {
+                val m = firstModelId() ?: throw RuntimeException("No models installed")
+                EaselImport.heavy.withLock { ensureModel(m, 512, 512, st) }
+            }
+        }
+        val imgs = (0 until ids.length()).map { i ->
+            val jid = ids.getString(i)
+            var b = EaselTools.cachedResult(this, jid) ?: throw IllegalArgumentException("unknown job id $jid (not on the phone)")
+            if (p.optBoolean("clean_corners")) b = EaselTools.cleanCorners(b).first
+            if (transparent && !EaselTools.isCutOut(b)) {
+                setState("Job $id: cutting out ${i + 1}/${ids.length()}")
+                b = cutOut(b, cutMode, EaselTools.cachedGuide(this, jid), p.optBoolean("defringe", true), null)
+            }
+            if (trim) b = EaselTools.trim(b)
+            jid to b
+        }
+        val names = p.optJSONArray("names")
+        val named = imgs.mapIndexed { i, (jid, b) -> (names?.optString(i)?.takeIf { it.isNotBlank() } ?: jid) to b }
+        val (sheet, map) = EaselTools.spriteSheet(
+            named, p.optInt("columns", Math.ceil(Math.sqrt(named.size.toDouble())).toInt()),
+            p.optInt("cell", 128), p.optInt("padding", 0),
+        )
+        EaselTools.cacheResult(this, id, sheet)
+        val saved = EaselTools.saveToGallery(this, sheet, "easel_sheet_$id")
+        return EaselTools.pngB64(sheet) to JSONObject().put("width", sheet.width).put("height", sheet.height)
+            .put("atlas", map).put("saved_on_phone", saved ?: JSONObject.NULL)
+    }
+
+    // ------------------------------------------------------- installs (ask first)
+
+    private suspend fun installJob(relay: String, id: String, kind: String, p: JSONObject): Pair<String?, JSONObject> {
+        val url = p.getString("url")
+        val isLora = kind == "install_lora"
+        val isEmb = kind == "install_embedding"
+        var name = p.optString("name").ifBlank { url.substringAfterLast('/').substringBefore('?') }
+        if (!name.endsWith(".safetensors", true)) name += ".safetensors"
+        name = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val what = if (isLora) "LoRA" else if (isEmb) "embedding" else "model"
+        // Geoffrey's setting: installs from Claude go ahead without asking (on by default, his choice 2026-12-07)
+        if (!getSharedPreferences("easel_home", MODE_PRIVATE).getBoolean("claude_install_auto", true)) {
+            setState("Job $id: waiting for your OK")
+            val ok = askUser(
+                "Claude wants to install a $what",
+                "$name\nfrom ${url.take(120)}" + (if (isLora || isEmb) "" else "\nModels use about 2 GB and take a few minutes to import."),
+            )
+            if (!ok) return null to JSONObject().put("installed", false).put("reason", "declined on phone (or no answer in 10 min)")
+        }
+        setState("Job $id: Claude is installing the $what $name")
+        val target = when {
+            isLora -> File(LoraLibrary.dir(this), name)
+            isEmb -> File(io.github.xororz.localdream.data.ModelStorage.embeddingsDir(this).apply { mkdirs() }, name)
+            else -> File(cacheDir, "easel_dl/$name")
+        }
+        EaselImport.download(url, target) { mb ->
+            runCatching { post("$relay/progress/$id", JSONObject().put("downloaded_mb", mb)) }
+        }
+        if (isLora) {
+            return null to JSONObject().put("installed", true).put("lora", target.nameWithoutExtension)
+                .put("card", EaselTools.loraCard(target))
+        }
+        if (isEmb) {
+            // the engine loads embeddings when a model starts: restart it so the new word works now
+            return null to JSONObject().put("installed", true).put("embedding", target.nameWithoutExtension)
+                .put("use", "write ${target.nameWithoutExtension} in the negative prompt (or prompt); takes effect after the next model load")
+        }
+        setState("Job $id: importing $name")
+        val r = EaselImport.heavy.withLock {
+            EaselImport.convertModel(this, name, android.net.Uri.fromFile(target), p.optInt("clip_skip", 1))
+        }
+        target.delete()
+        return null to JSONObject().put("installed", r.isSuccess).put("model_id", r.getOrNull() ?: JSONObject.NULL)
+            .put("error", r.exceptionOrNull()?.message ?: JSONObject.NULL)
+    }
+
+    /** Installs ControlNet types on the phone (download ~720 MB each, converted to ~400 MB 8-bit MNN). */
+    private suspend fun installControlJob(relay: String, id: String, p: JSONObject): Pair<String?, JSONObject> {
+        val wanted = (p.optJSONArray("types")?.let { a -> (0 until a.length()).map { a.getString(it) } }
+            ?: listOf(p.optString("type"))).map { it.trim().lowercase() }.filter { it.isNotBlank() }
+        val all = io.github.xororz.localdream.data.EaselControl.types
+        if (wanted.isEmpty()) throw IllegalArgumentException("give types, e.g. [\"lineart\", \"scribble\"]. Known: ${all.joinToString { it.id }}")
+        val out = JSONObject()
+        for (w in wanted) {
+            val t = all.firstOrNull { it.id == w } ?: run { out.put(w, "unknown type (known: ${all.joinToString { it.id }})"); null } ?: continue
+            if (io.github.xororz.localdream.data.EaselControl.installed(this, t.id)) { out.put(t.id, "already installed"); continue }
+            val t0 = System.currentTimeMillis()
+            try {
+                EaselImport.heavy.withLock {
+                    io.github.xororz.localdream.data.EaselControl.install(this, t) { line ->
+                        setState("Job $id: $line")
+                        runCatching { post("$relay/progress/$id", JSONObject().put("status", line)) }
+                    }
+                }
+                val mb = io.github.xororz.localdream.data.EaselControl.dir(this, t.id).listFiles()?.sumOf { it.length() }?.div(1_000_000) ?: 0
+                out.put(t.id, "installed (${mb} MB on phone, ${(System.currentTimeMillis() - t0) / 1000} s)")
+            } catch (e: Exception) {
+                out.put(t.id, "failed: ${e.message?.take(200)}")
+            }
+        }
+        val installed = JSONArray(all.filter { io.github.xororz.localdream.data.EaselControl.installed(this, it.id) }.map { it.id })
+        return null to JSONObject().put("results", out).put("installed_controlnets", installed)
+    }
+
+    private suspend fun askUser(title: String, text: String): Boolean {
+        val rid = (System.currentTimeMillis() and 0xFFFFFF).toInt()
+        val deferred = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        pending[rid] = deferred
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(ASK_CHANNEL, "Claude requests", NotificationManager.IMPORTANCE_HIGH))
+        fun action(ok: Boolean) = PendingIntent.getService(
+            this, rid * 2 + (if (ok) 1 else 0),
+            Intent(this, RelayBridgeService::class.java).setAction(if (ok) ACTION_APPROVE else ACTION_DENY).putExtra(EXTRA_RID, rid),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        nm.notify(
+            rid,
+            NotificationCompat.Builder(this, ASK_CHANNEL)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(title)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setContentText(text.lineSequence().first())
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .addAction(0, "Install", action(true))
+                .addAction(0, "No", action(false))
+                .setAutoCancel(true)
+                .build(),
+        )
+        ask.value = Ask(rid, title, text)
+        val answer = kotlinx.coroutines.withTimeoutOrNull(10 * 60_000L) { deferred.await() } ?: false
+        pending.remove(rid)
+        if (ask.value?.rid == rid) ask.value = null
+        nm.cancel(rid)
+        return answer
+    }
+
+    /** Runs one backend /generate call, forwarding throttled progress. */
+    private fun backendGenerate(relay: String, id: String, gen: JSONObject, started: Long, label: String): JSONObject {
+        val req = Request.Builder().url("$backend/generate")
+            .post(gen.toString().toRequestBody(jsonType)).build()
+        var lastProgress = 0L
+        var result: JSONObject? = null
+        var error: String? = null
+        val call = localClient.newCall(req)
+        // Watchdog: if the engine stops while we wait, end the job with its log instead of hanging.
+        val gone = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val dog = Thread {
+            var downSince = 0L
+            while (!call.isCanceled()) {
+                try { Thread.sleep(3000) } catch (_: InterruptedException) { break }
+                val st = BackendService.backendState.value
+                if (st is BackendService.BackendState.Running) { downSince = 0L; continue }
+                if (downSince == 0L) downSince = System.currentTimeMillis()
+                if (System.currentTimeMillis() - downSince > 9000) {
+                    gone.set("The engine stopped during generation (state: ${st.javaClass.simpleName}" +
+                        (if (st is BackendService.BackendState.Error) ": ${st.message}" else "") + "). Engine log: " +
+                        BackendService.engineLog(12).joinToString(" | "))
+                    call.cancel(); break
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        try { call.execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw RuntimeException("Backend HTTP ${resp.code}: ${resp.body?.string()?.take(300)}")
+            }
+            val source = resp.body!!.source()
+            var event = ""
+            while (!source.exhausted()) {
+                val line = source.readUtf8Line() ?: break
+                when {
+                    line.startsWith("event:") -> event = line.substringAfter(":").trim()
+                    line.startsWith("data:") -> {
+                        val data = JSONObject(line.substringAfter(":").trim())
+                        when (event) {
+                            "progress", "status" -> {
+                                val now = System.currentTimeMillis()
+                                if (now - lastProgress > 5_000) {
+                                    lastProgress = now
+                                    data.remove("image")
+                                    data.put("elapsed_s", (now - started) / 1000)
+                                    data.put("stage", label)
+                                    setState("Job $id: $label ${data.optInt("step")}/${data.optInt("total_steps")}")
+                                    runCatching { post("$relay/progress/$id", data) }
+                                    EaselDiag.saveEngineLog(this@RelayBridgeService)
+                                }
+                            }
+                            "complete" -> result = data
+                            "error" -> error = data.optString("error", data.toString())
+                        }
+                    }
+                }
+                if (result != null || error != null) break
+            }
+        } } catch (e: java.io.IOException) {
+            throw RuntimeException(gone.get() ?: "Engine connection lost: ${e.message}. Engine log: " + BackendService.engineLog(12).joinToString(" | "))
+        } finally {
+            dog.interrupt()
+            EaselDiag.saveEngineLog(this)
+        }
+        return result ?: throw RuntimeException(gone.get() ?: error ?: ("Backend ended without an image. Engine log: " + BackendService.engineLog(12).joinToString(" | ")))
+    }
+
+    private fun firstModelId(): String? {
+        val models = getJson("$control${RemoteProtocol.PATH_MODELS}").optJSONArray("models") ?: return null
+        return if (models.length() > 0) models.getJSONObject(0).optString("id") else null
+    }
+
+    private suspend fun ensureModel(model: String, width: Int, height: Int, current: JSONObject) {
+        val ready = current.optString("state") == RemoteProtocol.STATE_RUNNING &&
+            current.optString("serving_model_id") == model &&
+            current.optInt("width") == width && current.optInt("height") == height
+        if (ready) return
+        val sel = JSONObject().put("model_id", model).put("width", width).put("height", height)
+        val req = Request.Builder().url("$control${RemoteProtocol.PATH_SELECT}")
+            .post(sel.toString().toRequestBody(jsonType)).build()
+        localClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw RuntimeException("Could not load model $model: ${resp.body?.string()?.take(200)}")
+            }
+        }
+        // Loading (and first-time conversion) can take a few minutes.
+        val deadline = System.currentTimeMillis() + 15 * 60_000
+        delay(2_000)
+        while (System.currentTimeMillis() < deadline) {
+            val s = getJson("$control${RemoteProtocol.PATH_STATUS}")
+            when (s.optString("state")) {
+                RemoteProtocol.STATE_RUNNING ->
+                    if (s.optString("serving_model_id") == model) return
+                RemoteProtocol.STATE_ERROR ->
+                    throw RuntimeException("Model $model failed to load: ${s.optString("message")}")
+            }
+            delay(2_000)
+        }
+        throw RuntimeException("Timed out loading model $model")
+    }
+
+    // --------------------------------------------------------------- helpers
+
+    private fun getJson(url: String): JSONObject {
+        val req = Request.Builder().url(url).get().build()
+        localClient.newCall(req).execute().use { resp ->
+            return JSONObject(resp.body?.string() ?: "{}")
+        }
+    }
+
+    private fun post(url: String, body: JSONObject) {
+        val req = Request.Builder().url(url).post(body.toString().toRequestBody(jsonType)).build()
+        relayClient.newCall(req).execute().use { }
+    }
+
+    private fun setState(text: String) {
+        _state.value = text
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(text))
+    }
+
+    private fun notification(text: String): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, RelayBridgeService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Claude link")
+            .setContentText(text)
+            .setOngoing(true)
+            .setContentIntent(open)
+            .addAction(0, "Stop", stop)
+            .build()
+    }
+
+    companion object {
+        private const val TAG = "RelayBridge"
+        private const val CHANNEL_ID = "claude_link"
+        private const val NOTIFICATION_ID = 4711
+        const val ACTION_STOP = "atelier.STOP_RELAY"
+        const val ACTION_APPROVE = "easel.APPROVE"
+        const val ACTION_DENY = "easel.DENY"
+        const val EXTRA_RID = "rid"
+        private const val ASK_CHANNEL = "claude_requests"
+        const val APP_VERSION = "1.8"
+        private val SCHEDULERS = listOf(
+            "dpm", "dpm_karras", "dpm_sde", "dpm_sde_karras", "euler",
+            "euler_karras", "euler_a", "euler_a_karras", "lcm",
+        )
+        private val pending = java.util.concurrent.ConcurrentHashMap<Int, kotlinx.coroutines.CompletableDeferred<Boolean>>()
+
+        /** A request from Claude waiting for Geoffrey (shown as a dialog in the app as well as a notification). */
+        data class Ask(val rid: Int, val title: String, val text: String)
+        val ask = kotlinx.coroutines.flow.MutableStateFlow<Ask?>(null)
+
+        /** Answers a pending request from the in-app dialog. */
+        fun answer(rid: Int, ok: Boolean) {
+            pending[rid]?.complete(ok)
+            if (ask.value?.rid == rid) ask.value = null
+        }
+        const val PREFS = "atelier_relay"
+        const val KEY_URL = "url"
+        const val KEY_TOKEN = "token"
+        const val KEY_ENABLED = "enabled"
+
+        private val _state = MutableStateFlow("Off")
+        val state: StateFlow<String> = _state
+
+        fun start(context: Context) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ENABLED, true).apply()
+            context.startForegroundService(Intent(context, RelayBridgeService::class.java))
+        }
+
+        fun stop(context: Context) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ENABLED, false).apply()
+            context.startService(Intent(context, RelayBridgeService::class.java).setAction(ACTION_STOP))
+        }
+    }
+}

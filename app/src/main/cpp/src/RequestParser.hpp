@@ -84,6 +84,31 @@ inline GenerationRequest parseGenerationRequest(const nlohmann::json &json,
     req.height = 1024;
   }
   req.denoise_strength = json.value("denoise_strength", 0.6f);
+  req.soft_inpaint = json.value("soft_inpaint", false);  // Easel
+  // Easel: ControlNet control picture (decoded and resized to the output size)
+  if (json.contains("control_image") && json.contains("control_dir")) {
+    std::string bin = base64_decode(json["control_image"].get<std::string>());
+    int cw = 0, chh = 0, cc = 0;
+    uint8_t *px = stbi_load_from_memory(reinterpret_cast<const uint8_t *>(bin.data()), (int)bin.size(), &cw, &chh, &cc, 3);
+    if (!px) throw std::invalid_argument("cannot decode control_image");
+    const int W = req.width, H = req.height;
+    req.control_image.assign((size_t)3 * W * H, 0.f);
+    for (int y = 0; y < H; ++y)
+      for (int x = 0; x < W; ++x) {
+        int sx = std::min(cw - 1, (int)((x + 0.5f) * cw / W)), sy = std::min(chh - 1, (int)((y + 0.5f) * chh / H));
+        for (int c = 0; c < 3; ++c) req.control_image[(size_t)c * W * H + (size_t)y * W + x] = px[((size_t)sy * cw + sx) * 3 + c] / 255.f;
+      }
+    stbi_image_free(px);
+    req.control_dir = json["control_dir"].get<std::string>();
+    req.control_scale = json.value("control_scale", 1.0f);
+    req.cn_low_memory = json.value("cn_low_memory", true);
+    req.unet_low_memory = json.value("unet_low_memory", false);
+    req.cn_cpu = json.value("cn_cpu", true);
+    req.cn_split = json.value("cn_split", true);
+    req.cn_winograd = json.value("cn_winograd", 0);
+    req.unet_winograd = json.value("unet_winograd", 3);
+    req.controlnet = true;
+  }
 
   auto sanitize_format = [](std::string f) {
     return (f == "jpeg" || f == "png") ? f : std::string("raw");

@@ -143,6 +143,11 @@ object ModelStorage {
 
     fun embeddingsDir(context: Context): File = File(root(context), "embeddings")
 
+    // Easel: shared LoRA library used at generate time.
+    fun loraDir(context: Context): File = File(root(context), "loras").apply {
+        if (!exists()) mkdirs()
+    }
+
     // Beside models/ so an extracted download is renamed into place, not
     // copied: a rename between internal and shared storage fails.
     fun tempDownloadsDir(context: Context): File = File(root(context), TEMP_DIR)

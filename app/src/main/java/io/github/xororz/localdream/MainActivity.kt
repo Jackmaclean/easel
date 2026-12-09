@@ -122,7 +122,24 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // Easel: bring the Claude link back if it was left on.
+        try {
+            val rp = getSharedPreferences(io.github.xororz.localdream.service.RelayBridgeService.PREFS, MODE_PRIVATE)
+            val relayOn = rp.getBoolean(
+                io.github.xororz.localdream.service.RelayBridgeService.KEY_ENABLED,
+                !rp.getString(io.github.xororz.localdream.service.RelayBridgeService.KEY_TOKEN, "").isNullOrEmpty(),
+            )
+            if (relayOn && io.github.xororz.localdream.service.RelayBridgeService.state.value == "Off") {
+                io.github.xororz.localdream.service.RelayBridgeService.start(this)
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("MainActivity", "Claude link auto-start failed", e)
+        }
+        // Easel is always light: dark status/navigation icons, whatever the phone's dark mode
+        enableEdgeToEdge(
+            statusBarStyle = androidx.activity.SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = androidx.activity.SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+        )
 
         checkStoragePermission()
         checkNotificationPermission()
@@ -165,7 +182,7 @@ private fun AppContent() {
     val navController = rememberNavController()
     NavHost(
         navController = navController,
-        startDestination = Screen.ModelList.route,
+        startDestination = Screen.EaselHome.route,
         enterTransition = { sharedAxisXEnter() },
         exitTransition = { sharedAxisXExit() },
         popEnterTransition = { sharedAxisXPopEnter() },
@@ -173,32 +190,17 @@ private fun AppContent() {
         predictivePopEnterTransition = { _ -> sharedAxisXPredictivePopEnter() },
         predictivePopExitTransition = { _ -> sharedAxisXPredictivePopExit() },
     ) {
-        composable(Screen.ModelList.route) {
-            ModelListScreen(navController)
+        composable(Screen.EaselHome.route) {
+            io.github.xororz.localdream.ui.screens.EaselHomeScreen(navController)
         }
         composable(
-            route = Screen.ModelRun.route,
-            arguments = listOf(
-                navArgument("modelId") {
-                    type = NavType.StringType
-                },
-                navArgument("remote") {
-                    type = NavType.BoolType
-                    defaultValue = false
-                },
-            ),
-        ) { backStackEntry ->
-            val modelId = backStackEntry.arguments?.getString("modelId") ?: ""
-            val isRemote = backStackEntry.arguments?.getBoolean("remote") ?: false
-
-            ModelRunScreen(
-                modelId = modelId,
-                isRemote = isRemote,
+            route = Screen.EaselStudio.route,
+            arguments = listOf(navArgument("modelId") { type = NavType.StringType }),
+        ) { entry ->
+            io.github.xororz.localdream.ui.screens.EaselStudioScreen(
+                modelId = entry.arguments?.getString("modelId") ?: "",
                 navController = navController,
             )
-        }
-        composable(Screen.Upscale.route) {
-            UpscaleScreen(navController)
         }
         composable(Screen.History.route) {
             HistoryScreen(navController)

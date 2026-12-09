@@ -67,7 +67,13 @@ class RemoteHostService : Service() {
             return START_NOT_STICKY
         }
 
-        startForeground(NOTIFICATION_ID, createNotification())
+        try {
+            startForeground(NOTIFICATION_ID, createNotification())
+        } catch (e: Exception) {
+            Log.e(TAG, "startForeground rejected", e)
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         if (server == null) {
             val newServer = RemoteHostServer(

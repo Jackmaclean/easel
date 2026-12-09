@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -20,6 +21,11 @@
 #include "RequestParser.hpp"
 #include "SDUtils.hpp"
 #include "SafeTensor2MNN.hpp"
+#include "LoraRuntime.hpp"
+#include "EaselRemoveBg.hpp"
+#include "EaselSegment.hpp"
+#include "ControlNetConvert.hpp"
+#include "MotionConvert.hpp"
 #include "TextEncoder.hpp"
 #include "Upscaler.hpp"
 
@@ -312,6 +318,15 @@ static void runConvertMode(const ServerOptions &opts) {
   if (!std::filesystem::exists(opts.model_dir)) {
     showHelpAndExit("Model directory does not exist: " + opts.model_dir);
   }
+  // Easel: a ControlNet folder (controlnet.safetensors) converts to controlnet.mnn.weight.
+  if (std::filesystem::exists(std::filesystem::path(opts.model_dir) / "motion.safetensors")) {
+    easel_motion::convert(opts.model_dir);
+    return;
+  }
+  if (std::filesystem::exists(std::filesystem::path(opts.model_dir) / "controlnet.safetensors")) {
+    easel_cn::convert(opts.model_dir);
+    return;
+  }
   std::string model_name = "model.safetensors";
   auto model_path = std::filesystem::path(opts.model_dir) / model_name;
   if (!std::filesystem::exists(model_path)) {
@@ -494,6 +509,96 @@ static std::string encodeResultImage(const GenerationResult &result,
 // and QNN upscaling must not compete for HTP memory in the same process.
 static std::mutex g_generation_mutex;
 
+// Easel runtime LoRA. Patches working copies of the UNet and CLIP weight files
+// with the requested LoRAs (no-op when the set is unchanged) and points the
+// pipeline at them. Empty list = base weights.
+static void applyRuntimeLoras(Pipeline *pipeline, const std::vector<lora_rt::LoraSpec> &specs,
+                              const std::function<void(const std::string &)> &status) {
+  Pipeline *p = pipeline;
+  if (!p->supportsRuntimeLora()) {
+    if (!specs.empty())
+      throw std::runtime_error("LoRAs at generate time need an SD 1.5 CPU/GPU model");
+    return;
+  }
+  if (specs.empty()) {
+    p->setLoraWeights("", "");
+    return;
+  }
+  for (const auto &sp : specs)
+    if (!std::filesystem::exists(sp.path)) throw std::runtime_error("LoRA file not found: " + sp.path);
+  namespace fs = std::filesystem;
+  // One shared working copy for all models (models/<id>/unet.mnn -> lora_work).
+  fs::path model_dir = fs::path(p->loraUnetPath()).parent_path();
+  fs::path dir = model_dir.parent_path().parent_path() / "lora_work";
+  std::error_code rm_ec;
+  fs::remove_all(model_dir / "lora_work", rm_ec);  // old per-model copy (Easel 0.3)
+  fs::create_directories(dir);
+  std::string unet_base = p->loraUnetPath() + ".weight";
+  std::string clip_base = p->loraClipPath() + ".weight";
+  std::string unet_work = (dir / "unet.mnn.weight").string();
+  std::string clip_work = (dir / "clip_v2.mnn.weight").string();
+  auto t0 = std::chrono::steady_clock::now();
+  status("applying LoRAs");
+  // inpainting models have a wider conv_in; pick the layout that matches the file
+  const std::vector<std::vector<std::string>> *unet_st = &unet_structure;
+  {
+    std::error_code ec;
+    size_t sz = std::filesystem::file_size(unet_base, ec);
+    std::vector<lora_rt::Entry> l; std::string e2;
+    if (!ec && lora_rt::buildLayout(unetInpaintStructure(), l, e2) && lora_rt::layoutBytes(l) == sz)
+      unet_st = &unetInpaintStructure();
+  }
+  auto r = lora_rt::patchWeights(unet_base, unet_work, *unet_st, specs);
+  if (!r.ok) throw std::runtime_error("LoRA (UNet): " + r.error);
+  std::string clip_use;
+  if (const auto *cs = lora_rt::clipStructureFor(clip_base)) {
+    auto rc = lora_rt::patchWeights(clip_base, clip_work, *cs, specs);
+    if (!rc.ok) throw std::runtime_error("LoRA (CLIP): " + rc.error);
+    clip_use = clip_work;
+  } else {
+    std::cout << "LoRA: CLIP layout not recognised, text-encoder part skipped" << std::endl;
+  }
+  p->setLoraWeights(clip_use, unet_work);
+  std::cout << "LoRA: applied " << specs.size() << " file(s), " << r.tensors << " UNet tensors in "
+            << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()
+            << " ms" << std::endl;
+}
+
+// POST /motion: Easel Motion (AnimateDiff-Lightning). Same fields as /generate plus
+// motion_graph, motion_weight, num_frames. Returns {"frames": [b64 jpeg...]}.
+static void registerMotionEndpoint(httplib::Server &svr, Pipeline *pipeline) {
+  svr.Post("/motion", [pipeline](const httplib::Request &request, httplib::Response &res) {
+    try {
+      auto json = nlohmann::json::parse(request.body);
+      GenerationRequest req = parseGenerationRequest(
+          json, pipeline->isSdxl(), pipeline->isAnima(), pipeline->supportsImg2Img(),
+          pipeline->supportsReferenceEditing(), pipeline->supportsUltrafix());
+      req.motion = true;
+      req.num_frames = json.value("num_frames", 16);
+      req.motion_graph = json.value("motion_graph", std::string());
+      req.motion_weight = json.value("motion_weight", std::string());
+      std::cout << "Motion req: P:" << req.prompt << " F:" << req.num_frames << " S:" << req.steps
+                << " Size:" << req.width << "x" << req.height << " Img:" << req.img2img << std::endl;
+      std::lock_guard<std::mutex> lock(g_generation_mutex);
+      auto t0 = std::chrono::high_resolution_clock::now();
+      auto frames = pipeline->generateMotion(req, [](int s, int t, const std::string &) {
+        std::cout << "Motion step " << s << "/" << t << std::endl;
+      });
+      nlohmann::json out = nlohmann::json::array();
+      for (auto &f : frames) {
+        GenerationResult r{f, req.width, req.height, 3, 0, 0};
+        out.push_back(encodeResultImage(r, "jpeg"));
+      }
+      long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::high_resolution_clock::now() - t0).count();
+      res.set_content(nlohmann::json({{"frames", out}, {"width", req.width}, {"height", req.height},
+                                      {"seed", req.seed}, {"time_ms", ms}}).dump(), "application/json");
+    } catch (const std::exception &e) {
+      res.status = 500;
+      res.set_content(nlohmann::json({{"error", e.what()}}).dump(), "application/json");
+    }
+  });
+}
+
 static void registerGenerateEndpoint(httplib::Server &svr, Pipeline *pipeline) {
   svr.Post("/generate", [pipeline](const httplib::Request &request,
                                    httplib::Response &res) {
@@ -503,6 +608,15 @@ static void registerGenerateEndpoint(httplib::Server &svr, Pipeline *pipeline) {
           json, pipeline->isSdxl(), pipeline->isAnima(),
           pipeline->supportsImg2Img(), pipeline->supportsReferenceEditing(),
           pipeline->supportsUltrafix()));
+      std::vector<lora_rt::LoraSpec> loras;
+      if (json.contains("loras") && json["loras"].is_array()) {
+        for (const auto &l : json["loras"]) {
+          lora_rt::LoraSpec sp;
+          sp.path = l.value("path", std::string());
+          sp.weight = l.value("weight", 1.0f);
+          if (!sp.path.empty()) loras.push_back(sp);
+        }
+      }
 
       std::cout << "Req Rcvd: P:" << req->prompt
                 << " NP:" << req->negative_prompt << " S:" << req->steps
@@ -518,9 +632,14 @@ static void registerGenerateEndpoint(httplib::Server &svr, Pipeline *pipeline) {
       res.set_header("Connection", "keep-alive");
       res.set_chunked_content_provider(
           "text/event-stream",
-          [pipeline, req](intptr_t, httplib::DataSink &sink) -> bool {
+          [pipeline, req, loras](intptr_t, httplib::DataSink &sink) -> bool {
             try {
               std::lock_guard<std::mutex> generation_lock(g_generation_mutex);
+              applyRuntimeLoras(pipeline, loras, [&sink](const std::string &msg) {
+                nlohmann::json p = {{"type", "status"}, {"message", msg}};
+                std::string ev = "event: status\ndata: " + p.dump() + "\n\n";
+                if (sink.is_writable()) sink.write(ev.c_str(), ev.size());
+              });
               auto result = pipeline->generate(
                   *req, [&sink, &req](int s, int t, const std::string &img) {
                     nlohmann::json p = {
@@ -605,6 +724,110 @@ static void registerGenerateEndpoint(httplib::Server &svr, Pipeline *pipeline) {
 }
 
 // Binary protocol upscale endpoint - optimized for performance.
+// Easel: background removal (U2-Net family, e.g. silueta) on MNN CPU.
+// POST /remove_bg {"image": base64 PNG/JPEG, "model": path to .mnn}
+// -> {"image": base64 RGBA PNG, "width", "height", "time_ms"}
+static void registerRemoveBgEndpoint(httplib::Server &svr) {
+  svr.Post("/remove_bg", [](const httplib::Request &request, httplib::Response &res) {
+    try {
+      auto t0 = std::chrono::steady_clock::now();
+      auto json = nlohmann::json::parse(request.body);
+      std::string model = json.value("model", std::string());
+      std::string b64 = json.value("image", std::string());
+      if (model.empty() || b64.empty()) throw std::invalid_argument("need image and model");
+      int w = 0, h = 0;
+      std::vector<uint8_t> rgba = easelRemoveBg(b64, model, w, h);
+      auto png = encodePNG(rgba, w, h, 4);
+      nlohmann::json r = {
+          {"image", base64_encode(std::string(png.begin(), png.end()))},
+          {"width", w}, {"height", h},
+          {"time_ms", std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()}};
+      res.set_content(r.dump(), "application/json");
+    } catch (const std::exception &e) {
+      res.status = 400;
+      res.set_content(nlohmann::json({{"error", e.what()}}).dump(), "application/json");
+    }
+  });
+}
+
+// POST /segment {"image": b64, "points": [[x, y, label], ...], "enc": path, "dec": path}
+// -> {"mask": b64 gray PNG (255 = selected), "score", "width", "height", "time_ms"}
+// The image embedding is cached, so more taps on the same picture are fast.
+static void registerSegmentEndpoint(httplib::Server &svr) {
+  svr.Post("/segment", [](const httplib::Request &request, httplib::Response &res) {
+    try {
+      auto t0 = std::chrono::steady_clock::now();
+      auto json = nlohmann::json::parse(request.body);
+      std::vector<std::array<float, 3>> pts;
+      for (auto &p : json.at("points")) pts.push_back({p.at(0).get<float>(), p.at(1).get<float>(), p.size() > 2 ? p.at(2).get<float>() : 1.f});
+      if (pts.empty()) throw std::invalid_argument("need at least one point");
+      int w = 0, h = 0; float score = 0;
+      auto mask = easel_seg::segment(json.at("image").get<std::string>(), json.at("enc").get<std::string>(),
+                                     json.at("dec").get<std::string>(), pts, w, h, score);
+      auto png = encodePNG(mask, w, h, 1);
+      nlohmann::json r = {{"mask", base64_encode(std::string(png.begin(), png.end()))}, {"score", score},
+                          {"width", w}, {"height", h},
+                          {"time_ms", std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()}};
+      res.set_content(r.dump(), "application/json");
+    } catch (const std::exception &e) {
+      res.status = 400;
+      res.set_content(nlohmann::json({{"error", e.what()}}).dump(), "application/json");
+    }
+  });
+}
+
+// POST /erase {"image": b64, "mask": b64 (non-zero = erase), "model": path} -> {"image": b64 RGB PNG}
+static void registerEraseEndpoint(httplib::Server &svr) {
+  svr.Post("/erase", [](const httplib::Request &request, httplib::Response &res) {
+    try {
+      auto t0 = std::chrono::steady_clock::now();
+      auto json = nlohmann::json::parse(request.body);
+      int w = 0, h = 0;
+      auto rgb = easel_seg::erase(json.at("image").get<std::string>(), json.at("mask").get<std::string>(),
+                                  json.at("model").get<std::string>(), w, h);
+      auto png = encodePNG(rgb, w, h, 3);
+      nlohmann::json r = {{"image", base64_encode(std::string(png.begin(), png.end()))}, {"width", w}, {"height", h},
+                          {"time_ms", std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()}};
+      res.set_content(r.dump(), "application/json");
+    } catch (const std::exception &e) {
+      res.status = 400;
+      res.set_content(nlohmann::json({{"error", e.what()}}).dump(), "application/json");
+    }
+  });
+}
+
+// POST /detect {"image": b64, "model": path, "min_score": 0.3} -> {"detections": [{"box": [x1,y1,x2,y2], "score", "class"}]}
+static void registerDetectEndpoint(httplib::Server &svr) {
+  svr.Post("/detect", [](const httplib::Request &request, httplib::Response &res) {
+    try {
+      auto json = nlohmann::json::parse(request.body);
+      int w = 0, h = 0;
+      auto dets = easel_seg::detect(json.at("image").get<std::string>(), json.at("model").get<std::string>(),
+                                    json.value("min_score", 0.3f), w, h);
+      nlohmann::json arr = nlohmann::json::array();
+      for (auto &d : dets) arr.push_back({{"box", {d.x1, d.y1, d.x2, d.y2}}, {"score", d.score}, {"class", d.cls}});
+      res.set_content(nlohmann::json({{"detections", arr}, {"width", w}, {"height", h}}).dump(), "application/json");
+    } catch (const std::exception &e) {
+      res.status = 400;
+      res.set_content(nlohmann::json({{"error", e.what()}}).dump(), "application/json");
+    }
+  });
+}
+
+// POST /embed {"image": b64, "model": path} -> {"embedding": [512 floats, unit length]}
+static void registerEmbedEndpoint(httplib::Server &svr) {
+  svr.Post("/embed", [](const httplib::Request &request, httplib::Response &res) {
+    try {
+      auto json = nlohmann::json::parse(request.body);
+      auto e = easel_seg::embedImage(json.at("image").get<std::string>(), json.at("model").get<std::string>());
+      res.set_content(nlohmann::json({{"embedding", e}}).dump(), "application/json");
+    } catch (const std::exception &e) {
+      res.status = 400;
+      res.set_content(nlohmann::json({{"error", e.what()}}).dump(), "application/json");
+    }
+  });
+}
+
 static void registerUpscaleEndpoint(httplib::Server &svr) {
   svr.Post("/upscale", [](const httplib::Request &req, httplib::Response &res) {
     std::unique_ptr<QnnModel> tempUpscalerApp = nullptr;
@@ -929,7 +1152,13 @@ int main(int argc, char **argv) {
   });
 
   if (pipeline) registerGenerateEndpoint(svr, pipeline.get());
+  if (pipeline) registerMotionEndpoint(svr, pipeline.get());
   registerUpscaleEndpoint(svr);
+  registerRemoveBgEndpoint(svr);
+  registerSegmentEndpoint(svr);
+  registerEraseEndpoint(svr);
+  registerDetectEndpoint(svr);
+  registerEmbedEndpoint(svr);
   if (text_encoder) registerTokenizeEndpoint(svr, text_encoder.get());
 
   std::cout << "Server listening on " << opts.listen_address << ":" << opts.port

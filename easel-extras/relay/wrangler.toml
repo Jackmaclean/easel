@@ -1,0 +1,8 @@
+name = "atelier-relay"
+main = "src/worker.js"
+compatibility_date = "2026-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "atelier-relay"
+database_id = "6a05a47b-80d0-4f25-9b8e-b267f217e6ef"

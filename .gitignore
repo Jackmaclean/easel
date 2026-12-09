@@ -20,3 +20,8 @@ app/src/main/assets/licenses/qnn-*
 
 app/src/main/cpp/build/
 app/src/main/assets/ditlibs
+
+# Easel
+app/keystore.jks
+*.jks
+!app/src/main/jniLibs/

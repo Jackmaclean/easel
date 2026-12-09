@@ -13,6 +13,10 @@ fun NavController.popBackStackIfResumed(): Boolean {
 }
 
 sealed class Screen(val route: String) {
+    object EaselHome : Screen("easel_home")
+    object EaselStudio : Screen("easel_studio/{modelId}") {
+        fun createRoute(modelId: String) = "easel_studio/$modelId"
+    }
     object ModelList : Screen("model_list")
     object ModelRun : Screen("model_run/{modelId}?remote={remote}") {
         fun createRoute(modelId: String, remote: Boolean = false) = "model_run/$modelId?remote=$remote"

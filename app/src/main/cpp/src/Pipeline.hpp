@@ -48,6 +48,11 @@ struct ReferenceImage {
 };
 
 struct GenerationRequest {
+  // Easel Motion (AnimateDiff-Lightning): 16 frames in one UNet batch
+  bool motion = false;
+  int num_frames = 16;
+  std::string motion_graph;   // per-model unet_motion.mnn
+  std::string motion_weight;  // per-model unet_motion.mnn.weight (unet weights + motion weights)
   std::string prompt;
   std::string negative_prompt;
   int steps = 20;
@@ -62,6 +67,22 @@ struct GenerationRequest {
   float denoise_strength = 0.6f;
   bool img2img = false;
   bool has_mask = false;
+  // Easel: Differential-Diffusion soft inpaint: the soft mask is a change
+  // map; each step lets a little more of its edge change.
+  bool soft_inpaint = false;
+  // Easel: ControlNet. control_image is [3, H, W] in 0..1 at the output size.
+  bool controlnet = false;
+  std::string control_dir;
+  std::vector<float> control_image;
+  float control_scale = 1.0f;
+  // Easel: ControlNet memory. cn_low_memory keeps the ControlNet's 8-bit weights 8-bit on the GPU
+  // (MNN Memory_Low) instead of expanding them; cn_cpu runs the ControlNet on the CPU.
+  bool cn_low_memory = true;
+  bool unet_low_memory = false;
+  bool cn_cpu = true;    // measured on the phone: same speed as GPU, far less memory
+  bool cn_split = true;  // run the ControlNet one batch item at a time
+  int cn_winograd = 0;    // MNN WINOGRAD_MEMORY_LEVEL for the ControlNet (0 = least memory)
+  int unet_winograd = 3;  // same for the ControlNet UNet (3 = MNN default)
   std::vector<float> img_data;
   std::vector<float> mask_data;
   std::vector<float> mask_data_full;
@@ -277,7 +298,14 @@ class Pipeline {
   // halves separately (QNN) can skip it to halve UNet time; MNN runs both
   // in a single graph call so the optimization does not apply there.
   virtual bool canSkipUncond() const = 0;
+  // Easel: UNet input channels. 9 for SD 1.5 inpainting checkpoints
+  // (latent 4 + mask 1 + masked-image latent 4), else 4.
+  virtual int unetInChannels() const { return 4; }
   virtual bool previewSupported() const = 0;
+  // Easel: cheap latent->RGB preview for pipelines whose full VAE preview is
+  // too slow (no VAE run; a fixed linear map of the 4 latent channels).
+  virtual bool fastPreviewSupported() const { return false; }
+  std::string renderFastPreview(const GenerationRequest &req, const xt::xarray<float> &latents);
   // Tiled VAE encode/decode for outputs above the fixed graph size (QNN
   // formats only: MNN handles large resolutions natively).
   virtual bool vaeTilingSupported() const { return false; }
@@ -286,6 +314,19 @@ class Pipeline {
   // Catch-all invoked when generate() exits (normal return or exception);
   // lowram pipelines release any stage model still loaded.
   virtual void releaseTransientModels() {}
+  // Easel Motion hooks (only the SD1.5 MNN pipeline implements them)
+  virtual void beginMotion(const GenerationRequest &, int /*tokens*/) {
+    throw std::runtime_error("this model type cannot make motion videos");
+  }
+  virtual void runMotionStep(const GenerationRequest &, const float *, int,
+                             const float *, float *) {}
+  virtual void endMotion() {}
+
+ public:
+  // Returns one RGB frame per video frame. 4-step Lightning schedule (Euler, trailing).
+  std::vector<std::vector<uint8_t>> generateMotion(GenerationRequest &req,
+                                                   const ProgressCallback &cb);
+ protected:
 
   float vaeScale() const { return sdxl_ ? 0.13025f : 0.18215f; }
 
@@ -304,6 +345,15 @@ class Pipeline {
   // 512-token context); only formats whose CLIP output isn't reproducible from
   // the prompt text alone would override this to false.
   virtual bool promptCacheSupported() const { return true; }
+
+ public:
+  // Easel runtime LoRA hooks (only the SD 1.5 CPU/GPU pipeline supports it).
+  virtual bool supportsRuntimeLora() const { return false; }
+  virtual void setLoraWeights(const std::string &, const std::string &) {}
+  virtual std::string loraClipPath() const { return ""; }
+  virtual std::string loraUnetPath() const { return ""; }
+
+ protected:
 
   // --- latent-space generalization hooks ---------------------------------
   // Latent channel count: SD1.5 / SDXL = 4, Anima (Wan-VAE DiT) = 16.
@@ -535,7 +585,10 @@ inline xt::xarray<float> Pipeline::encodeImageToLatent(
     }
 
     if (!loaded_from_cache) {
-      vaeEncode(req, req.img_data.data(), vae_enc_mean.data(),
+      // Easel: encode the picture we were given (the masked picture for
+      // inpainting models, or a blank canvas), not always req.img_data.
+      xt::xarray<float> enc_in = xt::eval(original_image);
+      vaeEncode(req, enc_in.data(), vae_enc_mean.data(),
                 vae_enc_std.data());
 
       // Persist the freshly-computed aspect-canvas latent stats for reuse
@@ -912,6 +965,56 @@ inline std::string Pipeline::renderPreview(const GenerationRequest &req,
   }
 }
 
+inline std::string Pipeline::renderFastPreview(const GenerationRequest &req,
+                                               const xt::xarray<float> &latents) {
+  try {
+    if (latents.dimension() != 4 || latents.shape()[1] != 4) return "";
+    const int lh = (int)latents.shape()[2], lw = (int)latents.shape()[3];
+    // SD 1.5 latent -> RGB factors (rows: latent channel; cols: R, G, B).
+    static const float F[4][3] = {{0.3512f, 0.2297f, 0.3227f},
+                                  {0.3250f, 0.4974f, 0.2350f},
+                                  {-0.2829f, 0.1762f, 0.2721f},
+                                  {-0.2120f, -0.2616f, -0.7177f}};
+    std::vector<float> small((size_t)lh * lw * 3);
+    const float *L = latents.data();
+    const size_t plane = (size_t)lh * lw;
+    for (size_t i = 0; i < plane; ++i)
+      for (int c = 0; c < 3; ++c) {
+        float v = 0.f;
+        for (int k = 0; k < 4; ++k) v += L[k * plane + i] * F[k][c];
+        small[i * 3 + c] = v;
+      }
+    const int W = req.width, H = req.height;
+    std::vector<uint8_t> out((size_t)W * H * 3);
+    for (int y = 0; y < H; ++y) {
+      float fy = (y + 0.5f) * lh / H - 0.5f;
+      int y0 = std::max(0, std::min(lh - 1, (int)std::floor(fy))), y1 = std::min(lh - 1, y0 + 1);
+      float wy = std::max(0.f, std::min(1.f, fy - y0));
+      for (int x = 0; x < W; ++x) {
+        float fx = (x + 0.5f) * lw / W - 0.5f;
+        int x0 = std::max(0, std::min(lw - 1, (int)std::floor(fx))), x1 = std::min(lw - 1, x0 + 1);
+        float wx = std::max(0.f, std::min(1.f, fx - x0));
+        for (int c = 0; c < 3; ++c) {
+          auto at = [&](int yy, int xx) { return small[((size_t)yy * lw + xx) * 3 + c]; };
+          float v = (1 - wy) * ((1 - wx) * at(y0, x0) + wx * at(y0, x1)) + wy * ((1 - wx) * at(y1, x0) + wx * at(y1, x1));
+          out[((size_t)y * W + x) * 3 + c] = (uint8_t)std::max(0.f, std::min(255.f, (v + 1.f) * 127.5f));
+        }
+      }
+    }
+    int pw = W, ph = H;
+    if (needsAspectCrop(req)) {
+      cropCenter(out, W, H, req.target_crop_width, req.target_crop_height);
+      pw = req.target_crop_width;
+      ph = req.target_crop_height;
+    }
+    if (req.preview_format == "jpeg") out = encodeJPEG(out, pw, ph, 70);
+    else if (req.preview_format == "png") out = encodePNG(out, pw, ph);
+    return base64_encode(std::string(out.begin(), out.end()));
+  } catch (const std::exception &e) {
+    return "";
+  }
+}
+
 inline GenerationResult Pipeline::generate(
     GenerationRequest &req, const ProgressCallback &progress_callback) {
   if (req.prompt.empty()) throw std::invalid_argument("Prompt empty");
@@ -974,6 +1077,7 @@ inline GenerationResult Pipeline::generate(
 
     xt::xarray<float> original_latents, original_image, mask, mask_full;
     int start_step = 0;
+    std::vector<float> inpaint_extra;  // Easel: [1,5,h,w] for 9-channel UNets
 
     // --- Img2Img / VAE Encode ---
     if (req.img2img) {
@@ -1034,7 +1138,10 @@ inline GenerationResult Pipeline::generate(
                   << "ms\n";
       }
 
-      latents = scheduler->add_noise(original_latents, latents_noise, t);
+      // Easel: inpainting models at full strength start from pure noise (as the
+      // reference pipeline does); a trace of the original keeps its colours.
+      if (!(unetInChannels() == 9 && req.denoise_strength >= 0.99f))
+        latents = scheduler->add_noise(original_latents, latents_noise, t);
 
       if (req.has_mask) {
         mask = xt::adapt(req.mask_data,
@@ -1051,6 +1158,22 @@ inline GenerationResult Pipeline::generate(
         }
       }
 
+      // Easel inpainting model: masked-image latent + latent mask, fed to the
+      // UNet every step. Masked pixels are blanked (0 = mid grey in -1..1).
+      if (unetInChannels() == 9) {
+        xt::xarray<float> hard = req.has_mask
+            ? xt::xarray<float>(xt::cast<float>(mask_full > 0.5f))
+            : xt::xarray<float>(xt::ones<float>({1, 3, output_height, output_width}));
+        xt::xarray<float> masked_img = xt::eval(original_image * (1.0f - hard));
+        xt::xarray<float> mlat = encodeImageToLatent(req, masked_img);
+        vaeToLatents(mlat);
+        xt::xarray<float> m1 = req.has_mask
+            ? xt::xarray<float>(xt::cast<float>(xt::view(mask, xt::all(), xt::range(0, 1), xt::all(), xt::all()) > 0.5f))
+            : xt::xarray<float>(xt::ones<float>({1, 1, sample_height, sample_width}));
+        xt::xarray<float> extra = xt::concatenate(xt::xtuple(m1, mlat), 1);
+        inpaint_extra.assign(extra.begin(), extra.end());
+      }
+
       // The full-resolution pixel buffers are only needed again for the
       // post-decode laplacian blend, which runs only with a user mask. Free
       // them otherwise: at ultrafix sizes (e.g. 4096x4096) each one holds
@@ -1064,12 +1187,29 @@ inline GenerationResult Pipeline::generate(
       progress_callback(current_step, total_run_steps, "");
     }
 
+    // Easel: inpainting model without a starting picture (plain txt2img):
+    // the whole canvas is "masked", the masked image is blank.
+    if (unetInChannels() == 9 && inpaint_extra.empty()) {
+      if (!supportsImg2Img())
+        throw std::runtime_error("inpainting model needs its VAE encoder");
+      xt::xarray<float> blank = xt::zeros<float>({1, 3, output_height, output_width});
+      xt::xarray<float> mlat = encodeImageToLatent(req, blank);
+      vaeToLatents(mlat);
+      xt::xarray<float> m1 = xt::ones<float>({1, 1, sample_height, sample_width});
+      xt::xarray<float> extra = xt::concatenate(xt::xtuple(m1, mlat), 1);
+      inpaint_extra.assign(extra.begin(), extra.end());
+    }
+
     // --- UNET Denoising Loop ---
     int single_latent_size = 1 * latent_ch * sample_width * sample_height;
 
     // Ultrafix: the latent is larger than the fixed UNet graph, so every
     // step runs the graph over an overlapping tile grid.
     const int unet_tile_lat = req.ultrafix_tile / 8;
+    if (unetInChannels() == 9 && req.controlnet)
+      throw std::runtime_error("ControlNet needs a normal model, not an inpainting model");
+    if (unetInChannels() == 9 && req.ultrafix)
+      throw std::runtime_error("Ultrafix is not available for inpainting models");
     const bool unet_tiled = req.ultrafix && (sample_width > unet_tile_lat ||
                                              sample_height > unet_tile_lat);
     if (unet_tiled) {
@@ -1081,10 +1221,12 @@ inline GenerationResult Pipeline::generate(
     beginDenoise(req);
 
     for (int i = start_step; i < (int)timesteps.size(); ++i) {
-      if (req.show_diffusion_process && previewSupported() &&
+      if (req.show_diffusion_process &&
+          (previewSupported() || fastPreviewSupported()) &&
           (i - start_step) % req.show_diffusion_stride == 0) {
         progress_callback(current_step, total_run_steps,
-                          renderPreview(req, latents));
+                          previewSupported() ? renderPreview(req, latents)
+                                             : renderFastPreview(req, latents));
       } else {
         progress_callback(current_step, total_run_steps, "");
       }
@@ -1105,11 +1247,14 @@ inline GenerationResult Pipeline::generate(
                          skip_uncond, cond);
       } else {
         std::vector<float> latents_in_vec;
-        latents_in_vec.reserve(batch_size * single_latent_size);
-        latents_in_vec.insert(latents_in_vec.end(), latents_scaled.begin(),
-                              latents_scaled.end());
-        latents_in_vec.insert(latents_in_vec.end(), latents_scaled.begin(),
-                              latents_scaled.end());
+        latents_in_vec.reserve(batch_size * (single_latent_size + inpaint_extra.size()));
+        for (int bi = 0; bi < batch_size; ++bi) {
+          latents_in_vec.insert(latents_in_vec.end(), latents_scaled.begin(),
+                                latents_scaled.end());
+          // Easel: 9-channel UNets get [latent | mask | masked-image latent]
+          latents_in_vec.insert(latents_in_vec.end(), inpaint_extra.begin(),
+                                inpaint_extra.end());
+        }
         std::vector<float> unet_out_latents(batch_size * single_latent_size);
 
         runUnetStep(req, latents_in_vec.data(), current_ts, skip_uncond, cond,
@@ -1219,11 +1364,19 @@ inline GenerationResult Pipeline::generate(
         }
       }
 
-      if (req.has_mask) {
+      // Inpainting UNets handle the mask themselves; no per-step blend.
+      if (req.has_mask && unetInChannels() == 4) {
         xt::xarray<int> t_xt = {(int)(timesteps(i))};
         xt::xarray<float> orig_noised =
             scheduler->add_noise(original_latents, latents_noise, t_xt);
-        latents = xt::eval(orig_noised * (1.0f - mask) + latents * mask);
+        if (req.soft_inpaint) {
+          const int span = std::max(1, req.steps - start_step);
+          const float thr = 1.0f - (float)(i - start_step + 1) / (float)span;
+          xt::xarray<float> m_i = xt::cast<float>(mask > thr);
+          latents = xt::eval(orig_noised * (1.0f - m_i) + latents * m_i);
+        } else {
+          latents = xt::eval(orig_noised * (1.0f - mask) + latents * mask);
+        }
       }
 
       current_step++;
@@ -1321,6 +1474,86 @@ inline GenerationResult Pipeline::generate(
     QNN_ERROR("Image generation error: %s", e.what());
     throw;
   }
+}
+
+inline std::vector<std::vector<uint8_t>> Pipeline::generateMotion(
+    GenerationRequest &req, const ProgressCallback &cb) {
+  const int F = std::max(2, std::min(32, req.num_frames));
+  const int lh = req.height / 8, lw = req.width / 8;
+  const size_t hw = (size_t)lh * lw;
+  const int steps = std::max(1, std::min(8, req.steps));
+  xt::random::seed(req.seed);
+  // the VAE/QNN helpers size their IO from these shared members (set per request, as generate() does)
+  output_width = req.width;
+  output_height = req.height;
+  sample_width = lw;
+  sample_height = lh;
+  ScopeExit transient_guard{[this]() { releaseTransientModels(); }};
+
+  // CLIP: positive prompt only (Lightning runs without guidance), repeated per frame
+  GenerationRequest preq = req;
+  Conditioning cond = encodePrompts(preq);
+  const size_t one = (size_t)cond.seq_len * cond.hidden_dim;
+  std::vector<float> enc((size_t)F * one);
+  for (int f = 0; f < F; ++f)
+    std::copy(cond.posHidden(), cond.posHidden() + one, enc.begin() + (size_t)f * one);
+
+  // AnimateDiff-Lightning (ByteDance README): Euler, "trailing" timesteps, LINEAR betas
+  std::vector<double> ac(1000);
+  double prod = 1.0;
+  for (int i = 0; i < 1000; ++i) {
+    double b = 0.00085 + (0.012 - 0.00085) * i / 999.0;
+    prod *= 1.0 - b;
+    ac[i] = prod;
+  }
+  std::vector<int> ts(steps);
+  std::vector<float> sig(steps + 1, 0.0f);
+  for (int k = 0; k < steps; ++k) {
+    ts[k] = (int)std::lround(1000.0 - k * 1000.0 / steps) - 1;
+    sig[k] = (float)std::sqrt((1.0 - ac[ts[k]]) / ac[ts[k]]);
+  }
+
+  // start: pure noise, or the user's picture noised to the start step (photo to video)
+  int start = 0;
+  xt::xarray<float> lat = xt::random::randn<float>({(size_t)F, (size_t)4, (size_t)lh, (size_t)lw});
+  if (req.img2img && !req.img_data.empty()) {
+    start = (int)std::lround(steps * (1.0f - std::max(0.05f, std::min(1.0f, req.denoise_strength))));
+    start = std::max(0, std::min(steps - 1, start));
+    std::vector<int> img_shape = {1, 3, req.height, req.width};
+    xt::xarray<float> img = xt::adapt(req.img_data, img_shape);
+    xt::xarray<float> z = encodeImageToLatent(req, img);
+    vaeToLatents(z);
+    for (int f = 0; f < F; ++f)
+      xt::view(lat, f) = xt::view(z, 0) + sig[start] * xt::view(lat, f);
+  } else {
+    lat *= sig[0];
+  }
+
+  beginMotion(req, cond.seq_len);
+  std::vector<float> in((size_t)F * 4 * hw), eps((size_t)F * 4 * hw);
+  try {
+    for (int k = start; k < steps; ++k) {
+      cb(k - start, steps - start, "");
+      const float s = sig[k];
+      const float scale = 1.0f / std::sqrt(s * s + 1.0f);
+      for (size_t i = 0; i < in.size(); ++i) in[i] = lat.data()[i] * scale;
+      runMotionStep(req, in.data(), ts[k], enc.data(), eps.data());
+      const float d = sig[k + 1] - s;
+      for (size_t i = 0; i < in.size(); ++i) lat.data()[i] += d * eps[i];
+    }
+  } catch (...) { endMotion(); throw; }
+  endMotion();
+  cb(steps - start, steps - start, "");
+
+  std::vector<std::vector<uint8_t>> frames;
+  frames.reserve(F);
+  for (int f = 0; f < F; ++f) {
+    xt::xarray<float> one_lat = xt::view(lat, xt::range(f, f + 1));
+    latentsToVae(one_lat);
+    xt::xarray<float> px = decodeToPixels(req, one_lat, /*verbose=*/false);
+    frames.push_back(pixelsToBytes(px));
+  }
+  return frames;
 }
 
 #endif  // PIPELINE_HPP

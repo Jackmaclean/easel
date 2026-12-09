@@ -1,0 +1,2327 @@
+package io.github.xororz.localdream.ui.screens
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.navigation.NavController
+import io.github.xororz.localdream.R
+import io.github.xororz.localdream.data.EaselHandoff
+import io.github.xororz.localdream.data.EaselDirector.Tool as DTool
+import io.github.xororz.localdream.data.EaselWords.Part as WPart
+import io.github.xororz.localdream.data.EaselWords.Action as WAction
+import io.github.xororz.localdream.data.EaselModels
+import io.github.xororz.localdream.data.EaselStyles
+import io.github.xororz.localdream.data.GenerationMode
+import io.github.xororz.localdream.data.HistoryManager
+import io.github.xororz.localdream.data.LoraLibrary
+import io.github.xororz.localdream.data.ModelRepository
+import io.github.xororz.localdream.navigation.Screen
+import io.github.xororz.localdream.service.BackendService
+import io.github.xororz.localdream.service.BackgroundGenerationService
+import io.github.xororz.localdream.service.BackgroundGenerationService.GenerationState
+import io.github.xororz.localdream.utils.saveImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.ByteArrayOutputStream
+import java.io.File
+import kotlin.math.roundToInt
+
+/** Set before a model switch so the studio does not stop the engine. */
+/** Which tab the shared studio is showing: words to picture, picture to picture, or video. */
+enum class EaselMode { CREATE, EDIT, VIDEO }
+
+object EaselStudioFlags {
+    @Volatile var switching = false
+    /** Set by the Stop button; ends the current pass and the rest of a batch. */
+    val stopped = kotlinx.coroutines.flow.MutableStateFlow(false)
+    fun stop(context: android.content.Context) {
+        stopped.value = true
+        BackgroundGenerationService.stop(context)
+    }
+}
+
+/**
+ * The picture being worked on, shared by Create / Edit / Video and kept when the model changes,
+ * plus the Undo / Redo history (copies only; the original file is never touched).
+ */
+object EaselShared {
+    val result = mutableStateOf<Bitmap?>(null)
+    val source = mutableStateOf<Bitmap?>(null)
+    /** Model that painted the current picture (null = picked from the phone). */
+    val madeBy = mutableStateOf<String?>(null)
+    val undo = mutableStateListOf<Bitmap>()
+    val redo = mutableStateListOf<Bitmap>()
+    val recent = mutableStateListOf<Bitmap>()
+    private const val MAX_STEPS = 10
+    private const val MAX_BYTES = 160L * 1024 * 1024
+    private fun trim(list: MutableList<Bitmap>) {
+        while (list.size > MAX_STEPS) list.removeAt(0)
+        while (list.size > 1 && (undo.sumOf { it.allocationByteCount.toLong() } + redo.sumOf { it.allocationByteCount.toLong() }) > MAX_BYTES) list.removeAt(0)
+    }
+    fun pushUndo(b: Bitmap) { undo.add(b); trim(undo) }
+    fun undo(): Boolean {
+        val cur = result.value ?: return false
+        if (undo.isEmpty()) return false
+        redo.add(cur); trim(redo)
+        result.value = undo.removeAt(undo.lastIndex)
+        return true
+    }
+    fun redo(): Boolean {
+        val cur = result.value ?: return false
+        if (redo.isEmpty()) return false
+        undo.add(cur); trim(undo)
+        result.value = redo.removeAt(redo.lastIndex)
+        return true
+    }
+    /** Director steps still to run after a model switch (the new studio picks them up). */
+    @Volatile var pendingDirector: List<io.github.xororz.localdream.data.EaselDirector.Step> = emptyList()
+    /** A new picture to edit: history starts again. */
+    fun startOver(b: Bitmap?, by: String?) { undo.clear(); redo.clear(); result.value = b; madeBy.value = by }
+}
+
+/** Which model Edit uses for repairs (Fix, words, remove, background). "auto" = an inpainting model if one is installed. */
+object EaselRepair {
+    private const val P = "easel_home"
+    fun get(c: android.content.Context): String = c.getSharedPreferences(P, android.content.Context.MODE_PRIVATE).getString("repair_model", "auto") ?: "auto"
+    fun set(c: android.content.Context, v: String) { c.getSharedPreferences(P, android.content.Context.MODE_PRIVATE).edit().putString("repair_model", v).apply() }
+}
+
+private data class WordPlan(
+    val img: Bitmap, val edit: io.github.xororz.localdream.data.EaselWords.Edit, val mask: Bitmap, val text: String,
+)
+
+private val SCream = Color(0xFFFAF4EA)
+private val SInk = Color(0xFF1A1410)
+private val SInkSoft = Color(0xFF4A3F35)
+private val SLine = Color(0xFFD6C8B3)
+private val STeal = Color(0xFF145F74)
+private val SCard = Color(0xFFFFFFFF)
+private val SWood = Color(0xFFF1E8DA)
+
+private data class StudioSize(val label: String, val w: Int, val h: Int)
+private val SIZES = listOf(
+    StudioSize("Square", 512, 512),
+    StudioSize("Portrait", 512, 768),
+    StudioSize("Landscape", 768, 512),
+    StudioSize("Small", 384, 384),
+)
+private val SCHEDULERS = listOf("dpm_karras", "dpm", "euler_a", "euler", "dpm_sde_karras", "lcm")
+
+/** Easel studio: one model, big canvas, big prompt editor. */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+fun EaselStudioScreen(
+    modelId: String,
+    navController: NavController,
+    embedded: Boolean = false,
+    onPickModel: (() -> Unit)? = null,
+    trailing: @Composable () -> Unit = {},
+    mode: EaselMode = EaselMode.CREATE,
+    onGoTab: (EaselMode) -> Unit = {},
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val repo = remember { ModelRepository.getInstance(context) }
+    LaunchedEffect(Unit) { repo.ensureLoaded() }
+    val model = repo.models.firstOrNull { it.id == modelId }
+    val prefs = remember { context.getSharedPreferences("easel_studio_$modelId", android.content.Context.MODE_PRIVATE) }
+    val history = remember { HistoryManager(context) }
+
+    var prompt by remember { mutableStateOf(prefs.getString("prompt", "") ?: "") }
+    var negative by remember {
+        mutableStateOf(prefs.getString("negative", null) ?: "lowres, blurry, bad anatomy, extra fingers, watermark, text")
+    }
+    var steps by remember { mutableIntStateOf(prefs.getInt("steps", 22)) }
+    var cfg by remember { mutableFloatStateOf(prefs.getFloat("cfg", 7f)) }
+    var scheduler by remember { mutableStateOf(prefs.getString("scheduler", "dpm_karras") ?: "dpm_karras") }
+    var seedText by remember { mutableStateOf("") }
+    var sizeIdx by remember { mutableIntStateOf(prefs.getInt("size", 0)) }
+    val size = SIZES[sizeIdx.coerceIn(0, SIZES.lastIndex)]
+    var enhance by remember { mutableStateOf(EaselStyles.enhance(context)) }
+    var activeStyle by remember { mutableStateOf(EaselStyles.active(context)) }
+    var loraCount by remember { mutableIntStateOf(LoraLibrary.selection(context).size) }
+    var showLora by remember { mutableStateOf(false) }
+    var showTune by remember { mutableStateOf(false) }
+    var showStyles by remember { mutableStateOf(false) }
+    var source by EaselShared.source
+    var strength by remember { mutableFloatStateOf(0.6f) }
+    var faceFix by remember { mutableStateOf(prefs.getBoolean("face_fix", false)) }
+    var keepFace by remember { mutableStateOf(true) }
+    var note by remember { mutableStateOf<String?>(null) }
+
+    var result by EaselShared.result
+    var resultSeed by remember { mutableStateOf<Long?>(null) }
+    var preview by remember { mutableStateOf<Bitmap?>(null) }
+    var progress by remember { mutableFloatStateOf(0f) }
+    var running by remember { mutableStateOf(false) }
+    var batchLeft by remember { mutableIntStateOf(0) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var upscaling by remember { mutableStateOf(false) }
+    var fast by remember { mutableStateOf(prefs.getBoolean("fast", false)) }
+    var uiPiece by remember { mutableStateOf<Pair<io.github.xororz.localdream.data.EaselUiPieces.Piece, io.github.xororz.localdream.data.EaselUiPieces.Swatch>?>(null) }
+    var showUiSheet by remember { mutableStateOf(false) }
+    var showExpand by remember { mutableStateOf(false) }
+    var showTools by remember { mutableStateOf(false) }
+    var videoBusy by remember { mutableStateOf(false) }
+    var showMotion by remember { mutableStateOf(false) }
+    var editTool by remember { mutableStateOf<String?>("words") }   // "words" | "restyle" in Edit
+    var showAdvanced by remember { mutableStateOf(false) }
+    var showVideos by remember { mutableStateOf(false) }
+    val videoToShow by EaselVideoBus.show.collectAsState()
+    var showKit by remember { mutableStateOf(false) }
+    var wordsText by remember { mutableStateOf("") }
+    // ControlNet
+    var controlType by remember { mutableStateOf<String?>(null) }
+    var controlBmp by remember { mutableStateOf<Bitmap?>(null) }
+    var controlScale by remember { mutableFloatStateOf(prefs.getFloat("control_scale", 0.9f)) }
+    var showControl by remember { mutableStateOf(false) }
+    val controlStatus by EaselAddOnJob.status.collectAsState()
+    val controlInstalling by EaselAddOnJob.busy.collectAsState()
+    var sketching by remember { mutableStateOf(false) }
+    val controlTick by EaselAddOnJob.tick.collectAsState()
+    var showHistory by remember { mutableStateOf(false) }
+    var showGallery by remember { mutableStateOf(false) }
+    var showChar by remember { mutableStateOf(false) }
+    var describing by remember { mutableStateOf(false) }
+    var galleryTick by remember { mutableIntStateOf(0) }
+    val charResults = remember { mutableStateListOf<Pair<String, Bitmap>>() }
+    var charStatus by remember { mutableStateOf<String?>(null) }
+    var wordsBusy by remember { mutableStateOf(false) }
+    var fixPrefill by remember { mutableStateOf("") }
+    var fixMask by remember { mutableStateOf<Bitmap?>(null) }
+    var chooser by remember { mutableStateOf<Triple<Bitmap, io.github.xororz.localdream.data.EaselWords.Edit, List<io.github.xororz.localdream.data.EaselWords.Box>>?>(null) }
+    val hasLcm = remember(loraCount, showLora) { LoraLibrary.list(context).any { it.nameWithoutExtension.lowercase().contains("lcm") } }
+    var viewing by remember { mutableStateOf<Bitmap?>(null) }
+    var fixing by remember { mutableStateOf(false) }
+    var engineModelId by remember { mutableStateOf(modelId) }
+    // The engine may hold the picture model or the repair (inpainting) model.
+    val isInpaintModel by remember { androidx.compose.runtime.derivedStateOf { EaselModels.isInpaint(context, engineModelId) } }
+    val inpaintModels = repo.models.filter { it.isDownloaded && EaselModels.isInpaint(context, it.id) }
+    /** The repair model: the user's pick, else the inpainting model whose name best matches this model. */
+    fun repairModelId(): String {
+        val pick = EaselRepair.get(context)
+        val ok = repo.models.filter { it.isDownloaded }.map { it.id }
+        return when {
+            pick == "same" -> modelId
+            pick != "auto" && pick in ok -> pick
+            else -> inpaintModels.maxByOrNull { m -> m.id.lowercase().commonPrefixWith(modelId.lowercase()).length }?.id ?: modelId
+        }
+    }
+    var keepMask by remember { mutableStateOf<Bitmap?>(null) }
+    var keepEditing by remember { mutableStateOf(false) }
+    var matchColors by remember { mutableStateOf(prefs.getBoolean("match_colors", true)) }
+    var fixMsg by remember { mutableStateOf<String?>(null) }
+    val fixStack = EaselShared.undo
+    val redoStack = EaselShared.redo
+    var lastFix by remember { mutableStateOf<Triple<Bitmap, Bitmap, Pair<String, Float>>?>(null) }
+    val recent = EaselShared.recent
+    var wordPlan by remember { mutableStateOf<WordPlan?>(null) }
+    var showBg by remember { mutableStateOf(false) }
+    var showRepairPick by remember { mutableStateOf(false) }
+    var showStrength by remember { mutableStateOf(false) }
+    var editStrength by remember { mutableFloatStateOf(prefs.getFloat("edit_strength", -1f)) }  // -1 = automatic
+    var gpu by remember { mutableStateOf(true) }
+    val homePrefs = remember { context.getSharedPreferences("easel_home", android.content.Context.MODE_PRIVATE) }
+    var auto by remember { mutableStateOf(homePrefs.getBoolean("auto", true)) }
+    var lastPlanSubjects by remember { mutableStateOf<List<String>>(emptyList()) }
+    var rated by remember { mutableStateOf<Bitmap?>(null) }
+    var autoPlan by remember { mutableStateOf<Pair<io.github.xororz.localdream.data.EaselCards.Plan, Int>?>(null) }
+    // director (Ask Easel)
+    var askText by remember { mutableStateOf("") }
+    var dirPlan by remember { mutableStateOf<io.github.xororz.localdream.data.EaselDirector.Plan?>(null) }
+    var dirPlanning by remember { mutableStateOf(false) }
+    var dirRunning by remember { mutableStateOf(false) }
+    var dirStatus by remember { mutableStateOf<String?>(null) }
+    var llmInstalled by remember { mutableStateOf(io.github.xororz.localdream.data.EaselLlm.installed(context)) }
+    var llmProgress by remember { mutableStateOf<Int?>(null) }
+
+    fun persist() {
+        prefs.edit().putString("prompt", prompt).putString("negative", negative).putInt("steps", steps)
+            .putFloat("cfg", cfg).putString("scheduler", scheduler).putInt("size", sizeIdx).apply()
+    }
+
+    // ---- engine: keep the backend loaded for this model and size
+    val backendState by BackendService.backendState.collectAsState()
+    val engineOwner by io.github.xororz.localdream.service.EaselEngine.owner.collectAsState()
+    val serving by BackendService.servingModelId.collectAsState()
+    val ready = backendState is BackendService.BackendState.Running && serving == engineModelId
+    fun startBackend() {
+        val m = repo.models.firstOrNull { it.id == engineModelId } ?: model ?: return
+        if (io.github.xororz.localdream.service.EaselEngine.claudeBusy) { io.github.xororz.localdream.service.EaselEngine.claudeTouched = true; return }  // reload after Claude's job, in runPass
+        context.startForegroundService(
+            Intent(context, BackendService::class.java).apply {
+                putExtra("modelId", m.id)
+                putExtra("backendType", m.backendType)
+                putExtra("width", size.w)
+                putExtra("height", size.h)
+                putExtra("use_opencl", gpu)
+            },
+        )
+    }
+    LaunchedEffect(model?.id, engineModelId, sizeIdx) { if (model != null) startBackend() }
+    // after a Claude job, load this studio's model again (in line, so it never cuts a job off)
+    LaunchedEffect(engineOwner) {
+        if (engineOwner == null && io.github.xororz.localdream.service.EaselEngine.claudeTouched && !running && model != null) {
+            io.github.xororz.localdream.service.EaselEngine.use(io.github.xororz.localdream.service.EaselEngine.STUDIO) {
+                if (io.github.xororz.localdream.service.EaselEngine.claudeTouched) {
+                    io.github.xororz.localdream.service.EaselEngine.claudeTouched = false
+                    startBackend()
+                    kotlinx.coroutines.delay(1500)
+                    withTimeoutOrNull(300_000L) {
+                        BackendService.backendState.first { it is BackendService.BackendState.Running && BackendService.servingModelId.value == engineModelId }
+                    }
+                }
+            }
+        }
+    }
+    // Leaving the studio frees the model (and the engine port Claude jobs use).
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            persist()
+            // switching models in the Create tab: the engine reloads by itself
+            if (EaselStudioFlags.switching) { EaselStudioFlags.switching = false; return@onDispose }
+            if (BackgroundGenerationService.isServiceRunning.value) BackgroundGenerationService.stop(context)
+            // never pull the engine out from under a Claude job
+            if (!io.github.xororz.localdream.service.EaselEngine.claudeBusy) context.startForegroundService(
+                Intent(context, BackendService::class.java).setAction(BackendService.ACTION_STOP),
+            )
+            BackgroundGenerationService.clearCompleteState()
+        }
+    }
+
+    // ---- one engine pass; returns the picture and seed (nothing is recorded)
+    suspend fun runPassLocked(src0: Bitmap?, mask0: Bitmap?, str0: Float, text: String, seed: Long?, soft: Boolean, neg: String?, ctrl: Pair<String, Bitmap>?, connRetry: Boolean = true): Pair<Bitmap, Long?>? {
+        val cs = SIZES[sizeIdx.coerceIn(0, SIZES.lastIndex)]
+        // Inpainting model with words only: paint the whole of a blank grey canvas (the proven Fix path)
+        val blankInpaint = isInpaintModel && src0 == null
+        val src = if (blankInpaint) Bitmap.createBitmap(cs.w, cs.h, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.rgb(128, 128, 128)) } else src0
+        val mask = if (blankInpaint) Bitmap.createBitmap(cs.w, cs.h, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.WHITE) } else mask0
+        val str = if (blankInpaint) 1.0f else str0
+        // ControlNet: an explicit control for this pass, else the active one (normal models only)
+        val useCtrl = (ctrl ?: controlType?.let { t -> controlBmp?.let { t to it } })
+            ?.takeIf { !isInpaintModel && io.github.xororz.localdream.data.EaselControl.installed(context, it.first) }
+        if (useCtrl != null) withContext(Dispatchers.IO) {
+            io.github.xororz.localdream.data.EaselControl.ensureUnetCn(context, modelId)
+            io.github.xororz.localdream.data.EaselControl.writeControlPng(context, Bitmap.createScaledBitmap(useCtrl.second, cs.w, cs.h, true))
+        }
+        withContext(Dispatchers.IO) {
+            fun b64(b: Bitmap): String {
+                val out = ByteArrayOutputStream()
+                b.compress(Bitmap.CompressFormat.PNG, 100, out)
+                return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            }
+            if (src != null) File(context.filesDir, "tmp.txt").writeText(b64(src))
+            if (mask != null) File(context.filesDir, "mask.txt").writeText(b64(mask))
+        }
+        BackgroundGenerationService.resetState()
+        context.startForegroundService(
+            Intent(context, BackgroundGenerationService::class.java).apply {
+                putExtra("prompt", text)
+                putExtra("negative_prompt", neg ?: negative)
+                val useFast = fast && hasLcm
+                putExtra("steps", if (useFast) 6 else steps)
+                putExtra("cfg", if (useFast) 1.5f else cfg)
+                if (useFast) putExtra("fast", true)
+                seed?.let { putExtra("seed", it) }
+                putExtra("width", cs.w)
+                putExtra("height", cs.h)
+                putExtra("effective_width", cs.w)
+                putExtra("effective_height", cs.h)
+                putExtra("denoise_strength", str)
+                putExtra("use_opencl", gpu)
+                putExtra("scheduler", if (useFast) "lcm" else scheduler)
+                putExtra("backend_host", BackgroundGenerationService.LOCAL_BACKEND_HOST)
+                putExtra("live_preview", true)
+                if (src != null) putExtra("has_image", true)
+                if (src != null && mask != null) putExtra("has_mask", true)
+                if (soft && mask != null) putExtra("soft_inpaint", true)
+                if (useCtrl != null) {
+                    putExtra("control_dir", io.github.xororz.localdream.data.EaselControl.dir(context, useCtrl.first).absolutePath)
+                    putExtra("control_scale", if (ctrl != null) 1.0f else controlScale)
+                }
+            },
+        )
+        // finished, failed, or stopped by the user (Stop sends Idle, so watch the Stop flag too)
+        val end = kotlinx.coroutines.flow.merge(
+            BackgroundGenerationService.generationState.filter { it is GenerationState.Complete || it is GenerationState.Error },
+            EaselStudioFlags.stopped.filter { it }.map { GenerationState.Idle },
+        ).first()
+        withTimeoutOrNull(5000L) { BackgroundGenerationService.isServiceRunning.first { !it } }
+        BackgroundGenerationService.resetState()
+        return when (end) {
+            is GenerationState.Complete -> end.bitmap to end.seed
+            is GenerationState.Error -> {
+                val msg = end.message ?: ""
+                val engineDown = Regex("connect|refused|reset|timeout|timed out|broken pipe|unexpected end", RegexOption.IGNORE_CASE).containsMatchIn(msg)
+                if (engineDown && connRetry && !EaselStudioFlags.stopped.value) {
+                    // the engine was still starting (or restarting after a LoRA change): wait for it, then try once more
+                    note = "The engine was still starting. Waiting for it, then trying again…"
+                    withTimeoutOrNull(120_000L) {
+                        BackendService.backendState.first { it is BackendService.BackendState.Running && BackendService.servingModelId.value == engineModelId }
+                    }
+                    kotlinx.coroutines.delay(2500)
+                    val again = runPassLocked(src0, mask0, str0, text, seed, soft, neg, ctrl, connRetry = false)
+                    if (again != null) note = null
+                    return again
+                }
+                if (engineDown) { error = "The engine did not answer. Tap Paint again."; return null }
+                if (gpu && !EaselStudioFlags.stopped.value) {
+                    // GPU failed: try once more on the CPU and stay on the CPU for this session
+                    gpu = false
+                    note = "The GPU failed (${end.message}). Trying again on the CPU (slower)…"
+                    val again = runPassLocked(src0, mask0, str0, text, seed, soft, neg, ctrl, connRetry = false)
+                    if (again != null) note = "Running on the CPU for now: the GPU failed on this job."
+                    else gpu = true
+                    again
+                } else { error = end.message; null }
+            }
+            else -> { note = "Stopped"; null }
+        }
+    }
+
+    fun makeLoop() {
+        if (videoBusy || recent.size < 2) return
+        val pics = recent.toList().take(12).reversed()
+        videoBusy = true; error = null
+        scope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                runCatching {
+                    io.github.xororz.localdream.service.EaselVideo.loopVideo(context, pics) { msg, p ->
+                        scope.launch(Dispatchers.Main) { note = "$msg ${(p * 100).roundToInt()}%" }
+                    }
+                }
+            }
+            videoBusy = false; note = null
+            uri.onSuccess { u ->
+                if (u != null) io.github.xororz.localdream.service.EaselVideo.play(context, u) else error = "Video: could not save"
+            }.onFailure { error = "Video: ${it.message}" }
+        }
+    }
+
+    fun makeLivingPhoto(b: Bitmap) {
+        if (videoBusy) return
+        videoBusy = true; error = null
+        scope.launch {
+            val uri = io.github.xororz.localdream.service.EaselEngine.use(io.github.xororz.localdream.service.EaselEngine.STUDIO) { withContext(Dispatchers.IO) {
+                runCatching {
+                    io.github.xororz.localdream.service.EaselVideo.livingPhoto(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, b) { msg, p ->
+                        scope.launch(Dispatchers.Main) { note = "$msg ${(p * 100).roundToInt()}%" }
+                    }
+                }
+            } }
+            videoBusy = false; note = null
+            uri.onSuccess { u ->
+                if (u != null) { Toast.makeText(context, "Saved to Movies/Easel", Toast.LENGTH_SHORT).show(); io.github.xororz.localdream.service.EaselVideo.play(context, u) }
+                else error = "Video: could not save"
+            }.onFailure { error = "Video: ${it.message}" }
+        }
+    }
+
+    /** Loads [id] into the engine (picture model or repair model) and waits until it is ready. */
+    suspend fun useEngine(id: String) {
+        if (engineModelId == id && BackendService.backendState.value is BackendService.BackendState.Running && BackendService.servingModelId.value == id) return
+        if (engineModelId != id) {
+            val name = repo.models.firstOrNull { it.id == id }?.name ?: id
+            note = "Loading ${if (id == modelId) "picture" else "repair"} model $name…"
+            engineModelId = id
+        }
+        kotlinx.coroutines.delay(800)
+        withTimeoutOrNull(300_000L) {
+            BackendService.backendState.first { it is BackendService.BackendState.Running && BackendService.servingModelId.value == id }
+        }
+    }
+    suspend fun prepareEngine(repair: Boolean) = useEngine(if (repair) repairModelId() else modelId)
+
+    suspend fun runPass(src: Bitmap?, mask: Bitmap?, str: Float, text: String, seed: Long? = seedText.toLongOrNull(), soft: Boolean = false, neg: String? = null, ctrl: Pair<String, Bitmap>? = null, repair: Boolean = false): Pair<Bitmap, Long?>? {
+        EaselStudioFlags.stopped.value = false
+        if (io.github.xororz.localdream.service.EaselEngine.owner.value == io.github.xororz.localdream.service.EaselEngine.CLAUDE) note = "Waiting for Claude's job to finish. Yours is next."
+        return io.github.xororz.localdream.service.EaselEngine.use(io.github.xororz.localdream.service.EaselEngine.STUDIO) {
+            if (io.github.xororz.localdream.service.EaselEngine.claudeTouched) {
+                // Claude may have loaded another model or size: load ours again first
+                io.github.xororz.localdream.service.EaselEngine.claudeTouched = false
+                note = "Loading your model again…"
+                startBackend()
+                kotlinx.coroutines.delay(1500)
+                withTimeoutOrNull(300_000L) {
+                    BackendService.backendState.first { it is BackendService.BackendState.Running && BackendService.servingModelId.value == engineModelId }
+                }
+                note = null
+            }
+            prepareEngine(repair)
+            runPassLocked(src, mask, str, text, seed, soft, neg, ctrl)
+        }
+    }
+
+    // ---- face fix: repaint small faces at full resolution and blend them back
+    /**
+     * Face fix must only describe a face. Using the whole prompt ("full body, dress, legs…") makes the
+     * model paint a body inside the face. Keep only the words about who it is and how the face looks.
+     */
+    fun facePrompt(): Pair<String, String> {
+        val keep = Regex("\\b(woman|man|girl|boy|lady|guy|elf|elven|dwarf|orc|old|elderly|bearded|beard|mustache|freckles?|makeup|lipstick|smil\\w*|serious|angry|sad|happy|pale|tan|dark skin|pointed ears|elf ears|(\\w+ )?(hair|eyes|skin)|blonde|brunette|redhead|ginger)\\b", RegexOption.IGNORE_CASE)
+        val parts = prompt.split(',', '.', ';').map { it.trim() }.filter { it.isNotBlank() }
+        val words = parts.flatMap { p -> keep.findAll(p).map { it.value.lowercase() }.toList() }.distinct().take(10)
+        val text = (listOf("close-up portrait photo of a face") + words + listOf("detailed face", "sharp eyes", "natural skin texture", "sharp focus")).joinToString(", ")
+        val neg = listOf(negative.trim().trimEnd(','), "body, torso, hands, fingers, breasts, extra face, two faces, deformed, blurry").filter { it.isNotBlank() }.joinToString(", ")
+        return text to neg
+    }
+    /** A small face crop is sharpened with the upscaler before repainting, so the model starts from detail, not blur. */
+    suspend fun sharpCrop(c0: Bitmap): Bitmap {
+        if (maxOf(c0.width, c0.height) >= size.w * 0.6f) return Bitmap.createScaledBitmap(c0, size.w, size.h, true)
+        val up = withContext(Dispatchers.IO) {
+            runCatching { io.github.xororz.localdream.service.EaselTools.upscale(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, c0) }.getOrNull()
+        }
+        return Bitmap.createScaledBitmap(up ?: c0, size.w, size.h, true)
+    }
+
+    /**
+     * When the face finder sees no face (often because the face came out broken), find the people instead
+     * and repaint the top of each body (the head) at full size. Like ADetailer with a person model.
+     */
+    suspend fun headFixPass(img: Bitmap): Bitmap {
+        val T = io.github.xororz.localdream.service.EaselTools
+        val people = withContext(Dispatchers.IO) { runCatching { T.detect(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, img) }.getOrElse { emptyList() } }
+            .filter { it.cls == 0 && (it.y2 - it.y1) > img.height * 0.25f }
+            .sortedByDescending { (it.x2 - it.x1) * (it.y2 - it.y1) }.take(2)
+        if (people.isEmpty()) { note = "Face fix: no face or person found"; return img }
+        var out = img
+        var fixed = 0
+        val aspect = size.h / size.w.toFloat()
+        for (p in people) {
+            val pw = p.x2 - p.x1; val ph = p.y2 - p.y1
+            // head: about 1/7 of a standing body, at the top; take extra room around it so it blends
+            val head = maxOf(pw * 0.45f, ph / 7f)
+            var bw = (head * 2.2f).toInt().coerceIn(64, img.width)
+            var bh = (bw * aspect).toInt()
+            if (bh > img.height) { bh = img.height; bw = (bh / aspect).toInt() }
+            if (bw > img.width * 0.75f) continue  // the head is already big: no need
+            val cx = ((p.x1 + p.x2) / 2f).toInt()
+            val cy = (p.y1 + head * 0.6f).toInt()
+            val x0 = (cx - bw / 2).coerceIn(0, img.width - bw)
+            val y0 = (cy - bh / 2).coerceIn(0, img.height - bh)
+            val box = android.graphics.Rect(x0, y0, x0 + bw, y0 + bh)
+            val crop = sharpCrop(Bitmap.createBitmap(out, box.left, box.top, box.width(), box.height()))
+            val oval = T.ovalMask(size.w, size.h, 0.55f, 0.97f)
+            val (ft, fn) = facePrompt()
+            val r = runPass(crop, oval, 0.5f, ft.replace("close-up portrait photo of a face", "head and shoulders portrait, face"), neg = fn, soft = true) ?: continue
+            out = T.pasteFace(out, r.first, box)
+            fixed++
+        }
+        note = if (fixed > 0) "Face fix: no clear face, so Easel repainted the head of $fixed person/people at full size" else "Face fix: the head is already large"
+        return out
+    }
+
+    suspend fun faceFixPass(img: Bitmap, skipFaces: Boolean): Bitmap {
+        if (skipFaces) return img
+        val faces = withContext(Dispatchers.Default) { io.github.xororz.localdream.service.EaselTools.findFaces(img) }
+        if (faces.isEmpty()) return headFixPass(img)
+        var out = img
+        var fixed = 0
+        for (f in faces.take(2)) {
+            val box = io.github.xororz.localdream.service.EaselTools.faceBoxAspect(f, img.width, img.height)
+            if (box.width() > img.width * 0.7f) continue
+            val crop = sharpCrop(Bitmap.createBitmap(out, box.left, box.top, box.width(), box.height()))
+            val oval = io.github.xororz.localdream.service.EaselTools.ovalMask(size.w, size.h, 0.55f, 0.97f)
+            val (ft, fn) = facePrompt()
+            val r = runPass(crop, oval, 0.45f, ft, neg = fn, soft = true) ?: continue
+            out = io.github.xororz.localdream.service.EaselTools.pasteFace(out, r.first, box)
+            fixed++
+        }
+        note = if (fixed > 0) "Face fix: repainted $fixed face(s)" else "Face fix: face already large. Tap Upscale for sharper detail."
+        return out
+    }
+
+    fun record(bmp: Bitmap, seed: Long?, img2img: Boolean) {
+        // edits go on the Undo list; a new picture from words starts a new history
+        if (img2img) { result?.takeIf { it !== bmp }?.let { EaselShared.pushUndo(it) }; redoStack.clear() }
+        else EaselShared.startOver(null, modelId)
+        result = bmp
+        resultSeed = seed
+        recent.add(0, bmp)
+        if (recent.size > 12) recent.removeAt(recent.lastIndex)
+        val mode = if (img2img) GenerationMode.IMG2IMG else GenerationMode.TXT2IMG
+        scope.launch(Dispatchers.IO) {
+            history.saveGeneratedImage(
+                modelId = modelId,
+                bitmap = bmp,
+                params = GenerationParameters(
+                    steps = steps, cfg = cfg, seed = seed, prompt = prompt, negativePrompt = negative,
+                    generationTime = null, width = bmp.width, height = bmp.height,
+                    runOnCpu = model?.runOnCpu ?: true, denoiseStrength = strength, useOpenCL = true,
+                    scheduler = scheduler, mode = mode,
+                ),
+                mode = mode,
+            )
+        }
+    }
+
+    // ---- one full picture: optional keep-face mask, generation, optional face fix
+    suspend fun runOne(): Boolean {
+        val T = io.github.xororz.localdream.service.EaselTools
+        // Create is words-to-picture only; Edit restyles the working picture
+        val source0 = source
+        val source = if (mode == EaselMode.CREATE) null else source0
+        // centre-crop the picture to the engine's shape (no squashing), same crop for the Keep mask
+        val cropRect = source?.let { T.cropRectToAspect(it.width, it.height, size.w / size.h.toFloat()) }
+        val src = source?.let { Bitmap.createScaledBitmap(T.crop(it, cropRect!!), size.w, size.h, true) }
+        // keepSoft: white = keep exactly (faces + Keep brush)
+        var keepSoft: Bitmap? = null
+        if (src != null) withContext(Dispatchers.Default) {
+            val notes = ArrayList<String>()
+            if (keepFace) {
+                val faces = T.findFaces(src)
+                if (faces.isNotEmpty()) keepSoft = T.invertMask(T.keepFaceMask(size.w, size.h, faces))
+                notes.add(if (faces.isEmpty()) "no face found" else "${faces.size} face(s) kept")
+            }
+            keepMask?.let { km ->
+                val k = Bitmap.createScaledBitmap(T.crop(km, cropRect!!), size.w, size.h, true)
+                val soft = T.featherMask(k, 6)
+                keepSoft = keepSoft?.let { T.maxMask(it, soft) } ?: soft
+                notes.add("painted parts kept")
+            }
+            note = if (notes.isEmpty()) null else "Keep: " + notes.joinToString(", ")
+        }
+        val mask = keepSoft?.let { T.repaintMaskFromKeep(it) }
+        val r = runPass(src, mask, strength, prompt) ?: return false
+        var img = r.first
+        if (src != null) img = withContext(Dispatchers.Default) {
+            var out = img
+            if (matchColors) out = T.colorMatch(out, src, 0.8f)
+            // put kept parts back exactly as they were (the engine softens them slightly)
+            keepSoft?.let { out = T.pasteMasked(out, src, android.graphics.Rect(0, 0, size.w, size.h), it) }
+            out
+        }
+        if (faceFix && uiPiece == null) img = faceFixPass(img, skipFaces = src != null && keepFace)
+        if (uiPiece != null) img = withContext(Dispatchers.IO) {
+            // UI piece: clear the white background and trim to the piece
+            runCatching {
+                T.trim(T.removeBackground(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, img))
+            }.getOrDefault(img)
+        }
+        record(img, r.second, src != null)
+        return true
+    }
+
+    fun generate(count: Int) {
+        if (running || prompt.isBlank()) return
+        EaselStudioFlags.stopped.value = false
+        persist()
+        io.github.xororz.localdream.data.EaselPromptHistory.add(context, prompt, negative, modelId)
+        running = true
+        error = null
+        note = null
+        scope.launch {
+            withTimeoutOrNull(180_000L) {
+                BackendService.backendState.first { it is BackendService.BackendState.Running }
+            }
+            for (i in 0 until count) {
+                batchLeft = count - i
+                if (EaselStudioFlags.stopped.value || !runOne()) break
+                if (count > 1 && seedText.isNotBlank()) seedText = ((seedText.toLongOrNull() ?: 0L) + 1).toString()
+            }
+            batchLeft = 0
+            running = false
+            preview = null
+            progress = 0f
+        }
+    }
+
+    // ---- Auto: plan the model, LoRAs and settings from the prompt, show the plan, then paint
+    fun paintAuto(count: Int) {
+        if (running || prompt.isBlank()) return
+        if (!auto || mode != EaselMode.CREATE || uiPiece != null) { generate(count); return }
+        val models = repo.models.filter { it.isDownloaded && it.runOnCpu && !EaselModels.isInpaint(context, it.id) && it.id !in EaselModels.hidden(context) }
+            .map { it.id to it.name }
+        val plan = io.github.xororz.localdream.data.EaselCards.plan(context, prompt, models, modelId, LoraLibrary.names(context), steps, cfg, scheduler)
+        if (plan == null) { generate(count); return }
+        autoPlan = plan to count
+    }
+    fun applyPlan(plan: io.github.xororz.localdream.data.EaselCards.Plan, count: Int) {
+        LoraLibrary.saveSelection(context, plan.loras.toMap())
+        loraCount = plan.loras.size
+        if (plan.modelId == modelId) {
+            steps = plan.steps; cfg = plan.cfg; scheduler = plan.scheduler; faceFix = plan.faceFix
+            if (plan.tall && sizeIdx == 0) sizeIdx = 1
+            prefs.edit().putBoolean("face_fix", faceFix).apply(); persist()
+            generate(count)
+        } else {
+            if (plan.tall && sizeIdx == 0) sizeIdx = 1
+            persist()
+            context.getSharedPreferences("easel_studio_${plan.modelId}", android.content.Context.MODE_PRIVATE).edit()
+                .putString("prompt", prompt).putString("negative", negative).putInt("steps", plan.steps).putFloat("cfg", plan.cfg)
+                .putString("scheduler", plan.scheduler).putBoolean("face_fix", plan.faceFix).putInt("size", sizeIdx).apply()
+            homePrefs.edit().putInt("handoff_count", count).apply()
+            EaselHandoff.set(plan.modelId, prompt)
+            EaselCurrent.set(context, plan.modelId)
+        }
+    }
+
+    // ---- Fix a spot: repaint the marked area at full resolution and blend it back.
+    // Runs on the repair model (an inpainting model when one is installed). [protect]: white areas
+    // (faces) are put back exactly afterwards. [done]: message when finished.
+    fun doFix(base: Bitmap, mask: Bitmap, text: String, str: Float, protect: Bitmap? = null, tight: Boolean = false, done: String? = null) {
+        if (running) return
+        val T = io.github.xororz.localdream.service.EaselTools
+        running = true; error = null; fixMsg = null; progress = 0f; preview = null
+        scope.launch {
+            prepareEngine(repair = true)
+            withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
+            val inpaint = isInpaintModel
+            val strength = if (inpaint) maxOf(str, 0.9f).coerceAtMost(1f) else str
+            val job = withContext(Dispatchers.Default) {
+                val b = T.maskBounds(mask) ?: return@withContext null
+                val rect = T.fixRegion(base.width, base.height, b, size.w / size.h.toFloat())
+                val markCrop = Bitmap.createBitmap(mask, rect.left, rect.top, rect.width(), rect.height())
+                // normal models: soft edge, repainted gently (soft inpaint); inpainting models: tight edge
+                val soft = T.featherMask(markCrop, maxOf(2, rect.width() / (if (inpaint) 48 else if (tight) 32 else 20)))
+                val crop = Bitmap.createScaledBitmap(Bitmap.createBitmap(base, rect.left, rect.top, rect.width(), rect.height()), size.w, size.h, true)
+                val engineMask = if (inpaint) T.hardMask(Bitmap.createScaledBitmap(soft, size.w, size.h, true))
+                    else Bitmap.createScaledBitmap(soft, size.w, size.h, true)
+                Triple(rect, soft, crop to engineMask)
+            }
+            if (job == null) { fixMsg = "Nothing marked. Rub over the spot first."; note = fixMsg; running = false; return@launch }
+            val (rect, soft, pair) = job
+            val r = runPass(pair.first, pair.second, strength, text.ifBlank { prompt }, seed = null, soft = !inpaint, repair = true)
+            if (r != null) {
+                val out = withContext(Dispatchers.Default) {
+                    var o = T.pasteMasked(base, r.first, rect, soft)
+                    protect?.let { pm -> o = T.pasteMasked(o, base, android.graphics.Rect(0, 0, base.width, base.height), pm) }
+                    o
+                }
+                lastFix = Triple(base, mask, text to str)
+                record(out, r.second, img2img = true)
+                fixMsg = done ?: "Fixed. Mark another spot, try again for a different version, or close."
+                note = done ?: "Fixed. Tap Undo if you don't like it."
+            } else { fixMsg = "Repaint failed: ${error ?: "stopped"}"; note = fixMsg }
+            running = false; preview = null; progress = 0f
+        }
+    }
+
+    // ---- Remove: LaMa fills the area, then a light SD pass adds texture back
+    fun doErase(base: Bitmap, mask: Bitmap) {
+        if (running) return
+        val T = io.github.xororz.localdream.service.EaselTools
+        running = true; error = null; fixMsg = "Removing…"; progress = 0f; preview = null
+        scope.launch {
+            prepareEngine(repair = true)
+            withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
+            val prep = withContext(Dispatchers.Default) {
+                val b = T.maskBounds(mask) ?: return@withContext null
+                val rect = T.fixRegion(base.width, base.height, b, size.w / size.h.toFloat())
+                val markCrop = Bitmap.createBitmap(mask, rect.left, rect.top, rect.width(), rect.height())
+                val grown = T.hardMask(T.featherMask(markCrop, maxOf(2, rect.width() / 64)))
+                val soft = T.featherMask(grown, maxOf(2, rect.width() / 80))
+                Triple(rect, grown, soft)
+            }
+            if (prep == null) { fixMsg = "Nothing marked."; running = false; return@launch }
+            val (rect, grown, soft) = prep
+            val crop = Bitmap.createBitmap(base, rect.left, rect.top, rect.width(), rect.height())
+            val filled = withContext(Dispatchers.IO) {
+                runCatching { T.erase(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, crop, grown) }
+                    .onFailure { error = "Remove: ${it.message}" }.getOrNull()
+            }
+            if (filled == null) { fixMsg = "Remove failed: ${error ?: ""}"; running = false; return@launch }
+            // polish: a gentle SD pass over the filled area so it isn't smeared
+            fixMsg = "Polishing…"
+            val polished = runPass(
+                Bitmap.createScaledBitmap(filled, size.w, size.h, true),
+                Bitmap.createScaledBitmap(soft, size.w, size.h, true),
+                if (isInpaintModel) 0.5f else 0.35f,
+                "clean natural background, seamless texture, consistent lighting",
+                seed = null, soft = !isInpaintModel, repair = true,
+            )?.first ?: filled
+            val out = withContext(Dispatchers.Default) { T.pasteMasked(base, polished, rect, soft) }
+            lastFix = null
+            record(out, null, img2img = true)
+            fixMsg = "Removed. Tap Undo if you don't like it, or mark more."
+            note = fixMsg
+            running = false; preview = null; progress = 0f
+        }
+    }
+
+    // ---- helpers for multi-pass tools
+    fun curSize() = SIZES[sizeIdx.coerceIn(0, SIZES.lastIndex)]
+    suspend fun ensureSize(idx: Int) {
+        if (sizeIdx == idx) return
+        sizeIdx = idx; persist()
+        kotlinx.coroutines.delay(1200)
+        withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
+    }
+    fun scaledTo(b: Bitmap, w: Int, h: Int) = if (b.width == w && b.height == h) b else Bitmap.createScaledBitmap(b, w, h, true)
+    val backendUrl = "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST
+
+    // ---- More like this: close variations of the current picture
+    fun variations(base: Bitmap) {
+        if (running) return
+        val T = io.github.xororz.localdream.service.EaselTools
+        running = true; error = null; note = null
+        scope.launch {
+            withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
+            for (i in 0 until 4) {
+                batchLeft = 4 - i
+                val cs = curSize()
+                val src = scaledTo(base, cs.w, cs.h)
+                val r = runPass(src, null, 0.45f, prompt, seed = null) ?: break
+                record(withContext(Dispatchers.Default) { T.colorMatch(r.first, src, 0.5f) }, r.second, true)
+            }
+            batchLeft = 0; running = false; preview = null; progress = 0f
+            note = "4 variations in This session"
+        }
+    }
+
+    // ---- Expand: grow the canvas and fill the new area
+    fun expand(base: Bitmap, mode: String) {
+        if (running) return
+        val T = io.github.xororz.localdream.service.EaselTools
+        running = true; error = null; note = "Expanding…"
+        scope.launch {
+            ensureSize(when (mode) { "wider" -> 2; "taller" -> 1; else -> sizeIdx })
+            withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
+            val cs = curSize()
+            val (dw, dh) = when (mode) {
+                "wider" -> (base.width * cs.h / base.height.toFloat()).roundToInt().coerceAtMost(cs.w) to cs.h
+                "taller" -> cs.w to (base.height * cs.w / base.width.toFloat()).roundToInt().coerceAtMost(cs.h)
+                else -> (cs.w * 0.72f).roundToInt() to (cs.h * 0.72f).roundToInt()
+            }
+            val (canvas, mask) = withContext(Dispatchers.Default) { T.expandCanvas(base, cs.w, cs.h, (cs.w - dw) / 2, (cs.h - dh) / 2, dw, dh) }
+            val soft = withContext(Dispatchers.Default) { T.featherMask(mask, 8) }
+            // fill with LaMa first, so SD starts from a believable scene instead of grey
+            val pre = withContext(Dispatchers.IO) { runCatching { T.erase(context, backendUrl, canvas, T.hardMask(soft)) }.getOrNull() } ?: canvas
+            val prefilled = withContext(Dispatchers.Default) { T.pasteMasked(canvas, pre, android.graphics.Rect(0, 0, cs.w, cs.h), soft) }
+            prepareEngine(repair = true)
+            val r = runPass(prefilled, if (isInpaintModel) T.hardMask(soft) else soft, if (isInpaintModel) 1f else 0.85f, prompt, seed = null, soft = !isInpaintModel, repair = true)
+            if (r != null) {
+                val out = withContext(Dispatchers.Default) { T.pasteMasked(prefilled, r.first, android.graphics.Rect(0, 0, cs.w, cs.h), soft) }
+                record(out, r.second, true)
+                note = "Expanded to ${cs.w}×${cs.h}"
+            } else note = "Expand failed: ${error ?: ""}"
+            running = false; preview = null; progress = 0f
+        }
+    }
+
+    // ---- Detail x2: upscale, then repaint in overlapping tiles at low strength
+    fun detail2x(base: Bitmap) {
+        if (running) return
+        val T = io.github.xororz.localdream.service.EaselTools
+        running = true; error = null; note = "Detail ×2: upscaling…"
+        scope.launch {
+            withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
+            val cs = curSize()
+            var w2 = base.width * 2; var h2 = base.height * 2
+            val cap = 1536
+            if (maxOf(w2, h2) > cap) { val k = cap / maxOf(w2, h2).toFloat(); w2 = (w2 * k).roundToInt(); h2 = (h2 * k).roundToInt() }
+            w2 = maxOf(w2, cs.w); h2 = maxOf(h2, cs.h)
+            val big = withContext(Dispatchers.IO) {
+                runCatching { scaledTo(T.upscale(context, backendUrl, base), w2, h2) }.getOrElse { scaledTo(base, w2, h2) }
+            }
+            val ov = 128
+            val xs = T.tileStarts(w2, cs.w, ov); val ys = T.tileStarts(h2, cs.h, ov)
+            val seed = kotlin.random.Random.nextLong(1, Int.MAX_VALUE.toLong())
+            val tiles = ArrayList<Triple<Bitmap, Int, Int>>()
+            var n = 0; val total = xs.size * ys.size
+            for (y in ys) for (x in xs) {
+                n++; note = "Detail ×2: tile $n of $total"
+                val tile = Bitmap.createBitmap(big, x, y, cs.w, cs.h)
+                val tileCn = !isInpaintModel && io.github.xororz.localdream.data.EaselControl.installed(context, "tile")
+                // with the Tile ControlNet the picture holds its shape, so a stronger pass can add real detail
+                val r = runPass(tile, null, if (tileCn) 0.5f else 0.3f, prompt, seed = seed, ctrl = if (tileCn) "tile" to tile else null)
+                val done = r?.first?.let { withContext(Dispatchers.Default) { T.colorMatch(it, tile, 0.6f) } } ?: tile
+                tiles.add(Triple(done, x, y))
+                if (r == null && error != null) break
+            }
+            val out = withContext(Dispatchers.Default) { T.blendTiles(w2, h2, tiles, ov) }
+            record(out, null, true)
+            note = "Detail ×2 done: ${w2}×${h2}"
+            running = false; preview = null; progress = 0f
+        }
+    }
+
+    // ---- Edit with words: find the thing, select only the part asked about, show it, then paint
+    suspend fun selectFor(img: Bitmap, e: io.github.xororz.localdream.data.EaselWords.Edit, box: io.github.xororz.localdream.data.EaselWords.Box): Bitmap? {
+        val T = io.github.xororz.localdream.service.EaselTools
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val whole = T.segmentBox(context, backendUrl, img, box)
+                when (e.part) {
+                    io.github.xororz.localdream.data.EaselWords.Part.CLOTHES -> T.garmentMask(context, backendUrl, img, whole, box, e.garment)
+                    io.github.xororz.localdream.data.EaselWords.Part.WHOLE -> whole
+                    else -> T.partMask(whole, img, box, e.part)
+                }
+            }.onFailure { error = "Select: ${it.message}" }.getOrNull()
+        }?.takeIf { T.maskBounds(it) != null }
+    }
+    suspend fun applyWordEdit(img: Bitmap, e: io.github.xororz.localdream.data.EaselWords.Edit, box: io.github.xororz.localdream.data.EaselWords.Box) {
+        val T = io.github.xororz.localdream.service.EaselTools
+        val W = io.github.xororz.localdream.data.EaselWords
+        note = "Selecting the ${e.label}…"
+        val mask = withContext(Dispatchers.IO) {
+            runCatching {
+                val whole = T.segmentBox(context, backendUrl, img, box)
+                when (e.part) {
+                    io.github.xororz.localdream.data.EaselWords.Part.CLOTHES -> T.garmentMask(context, backendUrl, img, whole, box, e.garment)
+                    io.github.xororz.localdream.data.EaselWords.Part.WHOLE -> whole
+                    else -> T.partMask(whole, img, box, e.part)
+                }
+            }.onFailure { error = "Select: ${it.message}" }.getOrNull()
+        }
+        wordsBusy = false
+        if (mask == null || T.maskBounds(mask) == null) { note = "I could not select the ${e.label}. Use Fix or remove and tap it."; return }
+        note = "Selected the ${e.label} (red). Check it, then paint."
+        wordPlan = WordPlan(img, e, mask, e.newText)
+    }
+    /** Paints a confirmed word edit. */
+    fun runWordPlan(pl: WordPlan, text: String) {
+        val T = io.github.xororz.localdream.service.EaselTools
+        val W = io.github.xororz.localdream.data.EaselWords
+        val e = pl.edit
+        if (e.action == io.github.xororz.localdream.data.EaselWords.Action.REMOVE && e.part == io.github.xororz.localdream.data.EaselWords.Part.WHOLE) {
+            note = "Removing the ${e.label}…"
+            doErase(pl.img, pl.mask); return
+        }
+        val auto = if (e.part == io.github.xororz.localdream.data.EaselWords.Part.WHOLE) 0.85f else 0.75f
+        val str = if (editStrength > 0f) editStrength else auto
+        // faces stay exactly as they were, unless the face is what is being changed
+        val protect = if (e.part == io.github.xororz.localdream.data.EaselWords.Part.FACE) null else T.faceLock(pl.img)
+        note = "Painting \"$text\" on the ${e.label}…"
+        doFix(pl.img, pl.mask, text, str, protect = protect, tight = true,
+            done = "Done: \"$text\" painted on the ${e.label}. Tap Undo if you don't like it.")
+    }
+    fun doWords(img: Bitmap, raw: String, paint: String? = null) {
+        if (running || wordsBusy) return
+        val W = io.github.xororz.localdream.data.EaselWords
+        val T = io.github.xororz.localdream.service.EaselTools
+        val e = W.parse(raw).let { if (!paint.isNullOrBlank()) it.copy(newText = paint) else it }
+        if (e.classes.isEmpty()) {
+            fixPrefill = e.newText
+            fixMsg = "I can't find \"${e.label}\" by myself. Tap it (or brush over it), then Repaint or Remove."
+            note = fixMsg
+            fixing = true; return
+        }
+        wordsBusy = true; error = null; note = "Looking for the ${if (e.part == io.github.xororz.localdream.data.EaselWords.Part.WHOLE) e.label else e.targetWord.let { if (it in setOf("her", "his", "him", "she", "he", "them", "their")) "person" else it }}…"
+        scope.launch {
+            val dets = withContext(Dispatchers.IO) { runCatching { T.detect(context, backendUrl, img) }.getOrElse { error = "Find: ${it.message}"; emptyList() } }
+            val (box, cands) = W.pick(e, dets)
+            when {
+                box != null -> applyWordEdit(img, e, box)
+                cands.size > 1 -> { chooser = Triple(img, e, cands); wordsBusy = false; note = "Which one? Tap a number." }
+                else -> {
+                    wordsBusy = false
+                    fixPrefill = if (e.action == io.github.xororz.localdream.data.EaselWords.Action.REPAINT || e.asksFill) e.newText else ""
+                    fixMsg = "I couldn't find the ${e.label}. Tap it yourself, then ${if (e.action == io.github.xororz.localdream.data.EaselWords.Action.REMOVE && !e.asksFill) "Remove" else "Repaint"}."
+                    note = fixMsg
+                    fixing = true
+                }
+            }
+        }
+    }
+
+    // ---- Fix face as a tool
+    fun fixFaceTool(base: Bitmap) {
+        if (running) return
+        running = true; error = null; note = "Fixing faces…"
+        scope.launch {
+            withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
+            val out = faceFixPass(base, skipFaces = false)
+            if (out !== base) record(out, null, true)
+            running = false; preview = null; progress = 0f
+        }
+    }
+
+    // ---- Background: cut the subject out, then transparent, a colour, or a new scene from words
+    fun background(base: Bitmap, kind: String, color: Int, words: String) {
+        if (running) return
+        val T = io.github.xororz.localdream.service.EaselTools
+        running = true; error = null; note = "Finding the subject…"
+        scope.launch {
+            val cut = withContext(Dispatchers.IO) {
+                io.github.xororz.localdream.service.EaselEngine.use(io.github.xororz.localdream.service.EaselEngine.STUDIO) {
+                    runCatching { T.removeBackground(context, backendUrl, base) }.onFailure { error = "Background: ${it.message}" }.getOrNull()
+                }
+            }
+            if (cut == null) { running = false; note = null; return@launch }
+            val cutSized = if (cut.width == base.width && cut.height == base.height) cut else Bitmap.createScaledBitmap(cut, base.width, base.height, true)
+            when (kind) {
+                "clear" -> { record(cutSized, null, true); note = "Background removed (see-through). Save keeps it as PNG." }
+                "color" -> { record(T.onColor(cutSized, color), null, true); note = "Background changed." }
+                else -> {
+                    // white = background (repaint), the subject (alpha) is put back exactly afterwards
+                    val (bgMask, keep) = withContext(Dispatchers.Default) {
+                        val w = cutSized.width; val h = cutSized.height
+                        val px = IntArray(w * h); cutSized.getPixels(px, 0, w, 0, 0, w, h)
+                        val m = IntArray(w * h); val k = IntArray(w * h)
+                        for (i in px.indices) { val a = px[i] ushr 24; m[i] = if (a < 128) android.graphics.Color.WHITE else android.graphics.Color.BLACK; k[i] = android.graphics.Color.rgb(a, a, a) }
+                        Bitmap.createBitmap(m, w, h, Bitmap.Config.ARGB_8888) to Bitmap.createBitmap(k, w, h, Bitmap.Config.ARGB_8888)
+                    }
+                    running = false
+                    doFix(base, bgMask, words, if (editStrength > 0f) maxOf(editStrength, 0.85f) else 0.95f, protect = keep,
+                        done = "New background: \"$words\". Tap Undo if you don't like it.")
+                    return@launch
+                }
+            }
+            running = false; preview = null; progress = 0f
+        }
+    }
+
+    // ---- Director: run a plan step by step with the specialists
+    suspend fun awaitIdle() {
+        kotlinx.coroutines.delay(400)
+        androidx.compose.runtime.snapshotFlow { running || wordsBusy }.first { !it }
+        kotlinx.coroutines.delay(200)
+        androidx.compose.runtime.snapshotFlow { running || wordsBusy }.first { !it }
+    }
+    fun applySettings(plan: io.github.xororz.localdream.data.EaselCards.Plan) {
+        LoraLibrary.saveSelection(context, plan.loras.toMap()); loraCount = plan.loras.size
+        steps = plan.steps; cfg = plan.cfg; scheduler = plan.scheduler; faceFix = plan.faceFix
+        prefs.edit().putBoolean("face_fix", faceFix).apply(); persist()
+    }
+    /** Edit or remove one thing found by words, with no "is the area right?" stop (used inside a plan). */
+    suspend fun directEdit(img: Bitmap, st: io.github.xororz.localdream.data.EaselDirector.Step): Boolean {
+        val W = io.github.xororz.localdream.data.EaselWords
+        val T = io.github.xororz.localdream.service.EaselTools
+        val e0 = W.parse(st.clause)
+        val e = if (st.tool == io.github.xororz.localdream.data.EaselDirector.Tool.EDIT && st.text.isNotBlank()) e0.copy(newText = st.text) else e0
+        if (e.classes.isEmpty()) return false
+        wordsBusy = true; note = "Looking for the ${e.label}…"
+        val dets = withContext(Dispatchers.IO) { runCatching { T.detect(context, backendUrl, img) }.getOrElse { emptyList() } }
+        val (box, cands) = W.pick(e, dets)
+        val b = box ?: cands.maxByOrNull { it.area }
+        if (b == null) { wordsBusy = false; return false }
+        note = "Selecting the ${e.label}…"
+        val mask = selectFor(img, e, b)
+        wordsBusy = false
+        if (mask == null) return false
+        if (e.action == WAction.REMOVE && e.part == WPart.WHOLE) doErase(img, mask)
+        else doFix(img, mask, e.newText.ifBlank { st.text }, if (editStrength > 0f) editStrength else if (e.part == WPart.WHOLE) 0.85f else 0.75f,
+            protect = if (e.part == WPart.FACE) null else T.faceLock(img), tight = true)
+        return true
+    }
+    suspend fun restylePass(img: Bitmap, text: String, str: Float) {
+        val T = io.github.xororz.localdream.service.EaselTools
+        running = true; error = null
+        val cs = curSize()
+        val crop = T.cropRectToAspect(img.width, img.height, cs.w / cs.h.toFloat())
+        val src = Bitmap.createScaledBitmap(T.crop(img, crop), cs.w, cs.h, true)
+        val r = runPass(src, null, str, text, seed = null)
+        if (r != null) record(r.first, r.second, true)
+        running = false; preview = null; progress = 0f
+    }
+    suspend fun runDirector(list: List<io.github.xororz.localdream.data.EaselDirector.Step>) {
+        dirRunning = true; error = null
+        for ((i, st) in list.withIndex()) {
+            if (EaselStudioFlags.stopped.value && i > 0) break
+            dirStatus = "Step ${i + 1} of ${list.size}: ${st.tool.label}…"
+            val img = result
+            if (st.tool != DTool.CREATE && img == null) { dirStatus = "Step ${i + 1} needs a picture. Paint or pick one first."; break }
+            when (st.tool) {
+                DTool.CREATE -> {
+                    prompt = st.text; persist()
+                    if (auto) {
+                        val models = repo.models.filter { it.isDownloaded && it.runOnCpu && !EaselModels.isInpaint(context, it.id) && it.id !in EaselModels.hidden(context) }.map { it.id to it.name }
+                        val pl = io.github.xororz.localdream.data.EaselCards.plan(context, st.text, models, modelId, LoraLibrary.names(context), steps, cfg, scheduler)
+                        if (pl != null && pl.modelId != modelId) {
+                            // the studio reloads with the new model and carries on with the rest
+                            EaselShared.pendingDirector = list.drop(i + 1)
+                            dirRunning = false; dirStatus = "Switching to ${pl.modelName}…"
+                            applyPlan(pl, 1); return
+                        }
+                        if (pl != null) applySettings(pl)
+                    }
+                    generate(1); awaitIdle()
+                }
+                DTool.EDIT, DTool.REMOVE -> {
+                    if (mode == EaselMode.CREATE) onGoTab(EaselMode.EDIT)
+                    if (!directEdit(img!!, st)) { dirStatus = "I could not find what \"${st.clause}\" is about. Use Fix or remove and tap it."; break }
+                    awaitIdle()
+                }
+                DTool.BACKGROUND -> { background(img!!, "new", 0, st.text); awaitIdle() }
+                DTool.RESTYLE -> restylePass(img!!, st.text, 0.55f)
+                DTool.FIX_FACE -> { fixFaceTool(img!!); awaitIdle() }
+                DTool.DETAIL -> { detail2x(img!!); awaitIdle() }
+                DTool.UPSCALE -> {
+                    running = true
+                    val up = io.github.xororz.localdream.service.EaselEngine.use(io.github.xororz.localdream.service.EaselEngine.STUDIO) {
+                        withContext(Dispatchers.IO) { runCatching { io.github.xororz.localdream.service.EaselTools.upscale(context, backendUrl, img!!) }.getOrNull() }
+                    }
+                    running = false
+                    up?.let { record(it, resultSeed, true) }
+                }
+            }
+            if (error != null) { dirStatus = "Stopped at step ${i + 1}: $error"; break }
+            if (i == list.lastIndex) dirStatus = "Done: ${list.size} step${if (list.size == 1) "" else "s"}. Tap Undo to step back."
+        }
+        dirRunning = false
+    }
+    fun askPlan() {
+        val req = askText.trim()
+        if (req.isBlank() || dirPlanning || running) return
+        val hasPic = mode != EaselMode.CREATE && result != null
+        dirPlanning = true; dirStatus = if (llmInstalled) "Thinking… (about 20–60 s)" else null
+        scope.launch {
+            val p0 = withContext(Dispatchers.IO) { io.github.xororz.localdream.data.EaselDirector.plan(context, req, hasPic) }
+            dirPlanning = false; dirStatus = null
+            // Easel only makes spot changes now: whole-picture steps are left out and named
+            val drop = setOf(DTool.RESTYLE, DTool.BACKGROUND, DTool.DETAIL, DTool.CREATE)
+            val gone = p0.steps.filter { it.tool in drop }
+            val keep = p0.steps.filter { it.tool !in drop }
+            if (keep.isEmpty()) { dirStatus = "Easel only changes spots now (a part, a face, removing something). Whole-picture changes like a new look or background were removed. For something new, paint it in Create."; return@launch }
+            dirPlan = p0.copy(steps = keep, note = (p0.note + if (gone.isNotEmpty()) " Left out (whole-picture changes are no longer done): " + gone.joinToString(", ") { it.tool.label.lowercase() } + "." else "").trim())
+        }
+    }
+
+    // ---- Describe a picture into the prompt box
+    fun describePicture(img: Bitmap) {
+        if (describing || running) return
+        describing = true; error = null
+        scope.launch {
+            val d = withContext(Dispatchers.IO) {
+                runCatching { io.github.xororz.localdream.data.EaselDescribe.describe(context, backendUrl, img) }.onFailure { error = "Describe: ${it.message}" }.getOrNull()
+            }
+            if (d != null) { prompt = d; persist(); note = "Prompt written from the picture. Edit it as you like." }
+            describing = false
+        }
+    }
+
+    // ---- Style gallery previews (painted with this model, one sample prompt)
+    fun makePreviews(missing: List<io.github.xororz.localdream.data.EaselStylePresets.Preset>) {
+        if (running || missing.isEmpty()) return
+        val SP = io.github.xororz.localdream.data.EaselStylePresets
+        running = true; error = null
+        val keepActive = EaselStyles.active(context)
+        EaselStyles.setActive(context, null)  // previews must not get the active style on top
+        scope.launch {
+            withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
+            for ((i, p) in missing.withIndex()) {
+                note = "Painting preview ${i + 1} of ${missing.size}: ${p.name}"
+                val r = runPass(null, null, 1f, "${p.prefix}, ${SP.SAMPLE}, ${p.suffix}", seed = 1234L, neg = p.negative) ?: break
+                withContext(Dispatchers.IO) { SP.savePreview(context, modelId, p.name, r.first) }
+                galleryTick++
+            }
+            EaselStyles.setActive(context, keepActive)
+            note = "Previews done"; running = false; preview = null; progress = 0f
+        }
+    }
+
+    // ---- Character sheet: one character in several poses
+    fun makeCharacter(desc: String, poses: List<String>) {
+        if (running || desc.isBlank() || poses.isEmpty()) return
+        val T = io.github.xororz.localdream.service.EaselTools
+        running = true; error = null; charResults.clear()
+        val folder = "Easel/Characters/" + desc.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(28).ifBlank { "character" }
+        scope.launch {
+            ensureSize(1)  // tall frame for full-body poses
+            val seed = kotlin.random.Random.nextLong(1, Int.MAX_VALUE.toLong())
+            var first: Bitmap? = null
+            for ((i, pose) in poses.withIndex()) {
+                charStatus = "Painting $pose (${i + 1} of ${poses.size})…"
+                val text = "character design sheet, $desc, $pose, full body, same outfit, plain white background, consistent character"
+                // later poses start from the first one, so colours and outfit carry over
+                val r = runPass(first?.let { scaledTo(it, curSize().w, curSize().h) }, null, if (first == null) 1f else 0.8f, text, seed = seed) ?: break
+                if (first == null) first = r.first
+                charResults.add(pose to r.first)
+                record(r.first, r.second, first != null && i > 0)
+                withContext(Dispatchers.IO) { T.saveToGallery(context, r.first, pose.replace(' ', '_'), folder) }
+            }
+            if (charResults.isNotEmpty()) withContext(Dispatchers.IO) {
+                T.saveToGallery(context, T.contactSheet(charResults.map { it.second }, charResults.map { it.first }), "sheet", folder)
+            }
+            charStatus = "Done: ${charResults.size} poses in Pictures/$folder"
+            running = false; preview = null; progress = 0f
+        }
+    }
+
+    // ---- ControlNet setup
+    // installs run in the background job, so they keep going and show progress everywhere
+    fun installControl(t: io.github.xororz.localdream.data.EaselControl.Type) {
+        EaselAddOnJob.installControl(context, t)
+        Toast.makeText(context, "Installing ${t.name}. You can leave this screen; it keeps going.", Toast.LENGTH_LONG).show()
+    }
+    fun setControlFrom(type: String, pic: Bitmap) {
+        scope.launch {
+            controlBmp = withContext(Dispatchers.Default) { io.github.xororz.localdream.data.EaselControl.controlFrom(type, pic) }
+            controlType = type
+        }
+    }
+
+    // ---- UI kit maker: a matching set of pieces from one theme
+    val kitResults = remember { mutableStateListOf<Pair<String, Bitmap>>() }
+    var kitStatus by remember { mutableStateOf<String?>(null) }
+    fun makeKit(theme: String, sw: io.github.xororz.localdream.data.EaselUiPieces.Swatch, pieces: List<io.github.xororz.localdream.data.EaselUiPieces.Piece>, icons: List<String>) {
+        if (running) return
+        val T = io.github.xororz.localdream.service.EaselTools
+        val U = io.github.xororz.localdream.data.EaselUiPieces
+        running = true; error = null; kitResults.clear()
+        val slug = theme.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(32).ifBlank { "kit" } + "_" + (System.currentTimeMillis() / 1000 % 100000)
+        val folder = "Easel/Kits/$slug"
+        scope.launch {
+            val seed = kotlin.random.Random.nextLong(1, Int.MAX_VALUE.toLong())
+            suspend fun finish(name: String, img: Bitmap) {
+                val clean = withContext(Dispatchers.IO) { runCatching { T.trim(T.removeBackground(context, backendUrl, img)) }.getOrDefault(img) }
+                kitResults.add(name to clean)
+                withContext(Dispatchers.IO) {
+                    T.saveToGallery(context, clean, name.lowercase().replace(' ', '_'), folder)
+                    // stretchable Android .9.png for pieces that resize: the middle stretches, ends and corners stay
+                    val f = when (name) { "Button", "Bar" -> 0.32f to 0.3f; "Banner" -> 0.26f to 0.3f; "Panel" -> 0.28f to 0.28f; else -> null }
+                    f?.let { (fx, fy) ->
+                        val l = (clean.width * fx).roundToInt(); val t = (clean.height * fy).roundToInt()
+                        T.saveToGallery(context, T.ninePatch(clean, l, t, l, t), name.lowercase().replace(' ', '_') + ".9", folder)
+                    }
+                }
+            }
+            val ordered = pieces.sortedBy { if (it.wide) 0 else 1 }
+            var i = 0; val total = pieces.size + icons.size
+            for (p in ordered) {
+                i++; kitStatus = "Painting ${p.name} ($i of $total)…"
+                ensureSize(if (p.wide) 2 else 0)
+                val cs = curSize()
+                val src = T.renderSvg(U.svg(p, sw, cs.w, cs.h), cs.w, cs.h)
+                val text = "${p.words}, $theme, ${sw.name.lowercase()} color, front view, single object, plain white background, flat vector, clean, high quality"
+                val r = runPass(src, null, 0.5f, text, seed = seed, neg = U.NEGATIVE) ?: break
+                finish(p.name, r.first)
+            }
+            if (icons.isNotEmpty()) ensureSize(0)
+            for ((k, ic) in icons.withIndex()) {
+                i++; kitStatus = "Painting $ic icon ($i of $total)…"
+                val text = "game ui icon, flat vector style, bold dark outline, $ic, $theme, ${sw.name.lowercase()} accents, centered, single object, plain white background, high quality"
+                val r = runPass(null, null, 1f, text, seed = seed + k, neg = U.NEGATIVE) ?: break
+                finish(ic, r.first)
+            }
+            if (kitResults.isNotEmpty()) withContext(Dispatchers.IO) {
+                T.saveToGallery(context, T.contactSheet(kitResults.map { it.second }, kitResults.map { it.first }), "contact_sheet", folder)
+            }
+            kitStatus = if (kitResults.size == total) "Done: ${kitResults.size} pieces saved in Pictures/$folder" else "Stopped after ${kitResults.size} of $total. ${error ?: ""}"
+            running = false; preview = null; progress = 0f
+        }
+    }
+
+    // live progress
+    val genState by BackgroundGenerationService.generationState.collectAsState()
+    LaunchedEffect(genState) {
+        (genState as? GenerationState.Progress)?.let { p ->
+            progress = p.progress
+            p.intermediateImage?.let { preview = it }
+        }
+    }
+
+    // prompt handed over from the Create tab: fill it and start
+    LaunchedEffect(ready) {
+        if (ready) EaselHandoff.take(modelId)?.let {
+            prompt = it
+            val n = homePrefs.getInt("handoff_count", 1); homePrefs.edit().remove("handoff_count").apply()
+            steps = prefs.getInt("steps", steps); cfg = prefs.getFloat("cfg", cfg); scheduler = prefs.getString("scheduler", scheduler) ?: scheduler
+            faceFix = prefs.getBoolean("face_fix", faceFix); loraCount = LoraLibrary.selection(context).size
+            generate(n)
+            val pend = EaselShared.pendingDirector
+            if (pend.isNotEmpty()) {
+                EaselShared.pendingDirector = emptyList()
+                scope.launch { awaitIdle(); runDirector(pend) }
+            }
+        }
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch {
+            source = withContext(Dispatchers.IO) {
+                context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }?.let { b ->
+                    val m = maxOf(b.width, b.height)
+                    if (m > 2048) Bitmap.createScaledBitmap(b, b.width * 2048 / m, b.height * 2048 / m, true) else b
+                }
+            }
+            keepFace = true
+            if (mode != EaselMode.CREATE && source != null) { EaselShared.startOver(source, null); resultSeed = null; editTool = "words" }
+            keepMask = null
+            source?.let { b ->
+                // match the picture's shape so it is never squashed
+                val r = b.width / b.height.toFloat()
+                val want = when { r > 1.2f -> 2; r < 0.83f -> 1; else -> 0 }
+                if (want != sizeIdx) { sizeIdx = want; persist() }
+            }
+        }
+    }
+
+    val outer = if (embedded) Modifier.fillMaxSize().background(SCream).imePadding()
+    else Modifier.fillMaxSize().background(SCream).statusBarsPadding().navigationBarsPadding().imePadding()
+    viewing?.let { EaselImageViewer(it) { viewing = null } }
+    if (sketching) {
+        val cs = curSize()
+        val blank = remember(cs) { Bitmap.createBitmap(cs.w, cs.h, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.rgb(40, 40, 40)) } }
+        EaselFixDialog(
+            image = blank, busy = false, progress = 0f, preview = null, canUndo = false, canRetry = false,
+            message = "Draw your scribble. White lines are what the picture will follow.",
+            onRepaint = { m, _, _ -> controlBmp = m; controlType = "scribble"; sketching = false },
+            onUndo = {}, onRetry = {}, onStop = {}, onClose = { sketching = false }, keepMode = true,
+        )
+    }
+    if (showControl) {
+        val C = io.github.xororz.localdream.data.EaselControl
+        var pick by remember { mutableStateOf(controlType ?: "canny") }
+        val inst = remember(controlTick, pick) { C.installed(context, pick) }
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { if (!controlInstalling) showControl = false }, containerColor = SCream) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
+                Text("Keep layout (ControlNet)", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = SInk)
+                Text("Keeps the layout of a picture while your prompt changes the look. Each type is a one-time download (~720 MB) that your phone converts to ~400 MB.", fontSize = 13.sp, color = SInkSoft)
+                if (isInpaintModel) Text("Inpainting models can't use Control. Pick a normal model.", color = Color(0xFFB3261E), fontSize = 13.sp)
+                C.types.forEach { t ->
+                    val ok = remember(controlTick, t.id) { C.installed(context, t.id) }
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(if (pick == t.id) STeal.copy(alpha = 0.15f) else SCard).clickable { pick = t.id }.padding(12.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(t.name + if (ok) "  ✓" else "", fontWeight = FontWeight.SemiBold, color = SInk)
+                            Text(t.what, fontSize = 12.sp, color = SInkSoft)
+                            val now = controlInstalling && controlStatus?.contains(t.name) == true
+                            if (!ok) Text(if (now) "Installing…" else "Needs download (~720 MB)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (now) STeal else Color(0xFF8A5A00))
+                            if (now) {
+                                val f = easelInstallFraction(controlStatus)
+                                if (f != null) LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth(), color = STeal)
+                                else LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = STeal)
+                            }
+                        }
+                        if (!ok && !(controlInstalling && controlStatus?.contains(t.name) == true)) TextButton(onClick = { pick = t.id; installControl(t) }, enabled = !controlInstalling) { Text(if (controlInstalling) "Wait" else "Install") }
+                    }
+                }
+                controlStatus?.let { Text(it, fontSize = 13.sp, color = STeal) }
+                if (inst && pick != "tile") {
+                    Text("Make the control picture from:", fontWeight = FontWeight.SemiBold, color = SInk)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        OutlinedButton(onClick = { source?.let { setControlFrom(pick, it) } }, enabled = source != null) { Text("Start picture") }
+                        OutlinedButton(onClick = { result?.let { setControlFrom(pick, it) } }, enabled = result != null) { Text("Current picture") }
+                        if (pick == "scribble") OutlinedButton(onClick = { sketching = true }) { Text("Draw a sketch") }
+                    }
+                }
+                if (pick == "tile" && inst) Text("Tile is used automatically by Detail ×2.", fontSize = 13.sp, color = SInkSoft)
+                controlBmp?.takeIf { controlType == pick }?.let { cb ->
+                    Image(cb.asImageBitmap(), "Control picture", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black))
+                    Text("Strength ${(controlScale * 100).roundToInt()}%", color = SInk, fontSize = 14.sp)
+                    Slider(value = controlScale, onValueChange = { controlScale = it; prefs.edit().putFloat("control_scale", it).apply() }, valueRange = 0.3f..1.5f)
+                    Text("Now type a prompt and Paint. It works with plain painting and with a starting picture.", fontSize = 12.sp, color = SInkSoft)
+                }
+                if (controlType != null) TextButton(onClick = { controlType = null; controlBmp = null }) { Text("Turn Control off") }
+            }
+        }
+    }
+    if (showHistory) {
+        val H = io.github.xororz.localdream.data.EaselPromptHistory
+        var tick by remember { mutableIntStateOf(0) }
+        val items = remember(tick) { H.list(context) }
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { showHistory = false }, containerColor = SCream) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
+                Text("Prompt history", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = SInk)
+                if (items.isEmpty()) Text("Prompts you paint show here.", color = SInkSoft)
+                items.forEach { it2 ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(SCard)
+                        .clickable { prompt = it2.prompt; if (it2.negative.isNotBlank()) negative = it2.negative; persist(); showHistory = false }.padding(start = 12.dp)) {
+                        Text(it2.prompt, color = SInk, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 10.dp))
+                        TextButton(onClick = { H.toggleFav(context, it2.prompt); tick++ }) { Text(if (it2.fav) "★" else "☆", fontSize = 20.sp, color = STeal) }
+                        TextButton(onClick = { H.remove(context, it2.prompt); tick++ }) { Text("✕", color = SInkSoft) }
+                    }
+                }
+            }
+        }
+    }
+    if (showGallery) {
+        val SP = io.github.xororz.localdream.data.EaselStylePresets
+        val missing = remember(galleryTick, modelId) { SP.presets.filter { SP.preview(context, modelId, it.name) == null } }
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { showGallery = false }, containerColor = SCream) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
+                Text("Style gallery", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = SInk)
+                Text("Tap a look to use it. Previews are painted on your phone with ${model?.name ?: "this model"}, so they show what it really does.", fontSize = 13.sp, color = SInkSoft)
+                if (missing.isNotEmpty()) OutlinedButton(onClick = { makePreviews(missing) }, enabled = !running && ready) {
+                    Text(if (running) (note ?: "Painting…") else "Paint ${missing.size} previews (${if (fast && hasLcm) "about ${missing.size / 2 + 1} min" else "about ${missing.size * 2} min"})")
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SP.presets.forEach { p ->
+                        val thumb = remember(galleryTick, modelId, p.name) { SP.preview(context, modelId, p.name) }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.width(104.dp).clip(RoundedCornerShape(12.dp))
+                                .background(if (activeStyle == p.name) STeal.copy(alpha = 0.18f) else SCard)
+                                .clickable { SP.apply(context, p); activeStyle = p.name; showGallery = false }.padding(6.dp),
+                        ) {
+                            if (thumb != null) Image(thumb.asImageBitmap(), p.name, contentScale = ContentScale.Crop, modifier = Modifier.size(92.dp).clip(RoundedCornerShape(8.dp)))
+                            else Box(Modifier.size(92.dp).clip(RoundedCornerShape(8.dp)).background(SWood), contentAlignment = Alignment.Center) { Text("No preview", fontSize = 11.sp, color = SInkSoft) }
+                            Text(p.name, fontSize = 12.sp, color = SInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                if (activeStyle != null) TextButton(onClick = { EaselStyles.setActive(context, null); activeStyle = null }) { Text("No style") }
+            }
+        }
+    }
+    if (showChar) {
+        var desc by remember { mutableStateOf(prefs.getString("char_desc", "") ?: "") }
+        val allPoses = listOf("front view, standing", "side view, standing", "back view", "walking", "sitting", "action pose", "waving", "close-up portrait")
+        val poses = remember { mutableStateListOf("front view, standing", "side view, standing", "back view", "action pose") }
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { if (!running) showChar = false }, containerColor = SCream) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
+                Text("Character sheet", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = SInk)
+                Text("One character in several poses. Same seed, and each pose starts from the first, so the outfit and colours carry over. SD 1.5 won't be perfectly consistent; pick the best and Fix the rest.", fontSize = 13.sp, color = SInkSoft)
+                OutlinedTextField(value = desc, onValueChange = { desc = it }, minLines = 3, label = { Text("The character") },
+                    placeholder = { Text("young elf ranger, green hooded cloak, brown leather armor, long silver hair, bow on back") }, modifier = Modifier.fillMaxWidth())
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    allPoses.forEach { ps -> FilterChip(selected = ps in poses, onClick = { if (ps in poses) poses.remove(ps) else poses.add(ps) }, label = { Text(ps) }) }
+                }
+                Button(
+                    onClick = { prefs.edit().putString("char_desc", desc).apply(); makeCharacter(desc.trim(), allPoses.filter { it in poses }) },
+                    enabled = !running && desc.isNotBlank() && poses.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(containerColor = STeal), modifier = Modifier.fillMaxWidth().height(50.dp),
+                ) { Text(if (running) "Painting…" else "Make sheet (${poses.size} poses)", fontWeight = FontWeight.Bold) }
+                charStatus?.let { Text(it, fontSize = 13.sp, color = STeal) }
+                if (running) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = STeal)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    charResults.forEach { (ps, b) ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Image(b.asImageBitmap(), ps, contentScale = ContentScale.Crop, modifier = Modifier.size(96.dp, 144.dp).clip(RoundedCornerShape(10.dp)).clickable { viewing = b })
+                            Text(ps.substringBefore(','), fontSize = 11.sp, color = SInkSoft)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    chooser?.let { (img, e, cands) ->
+        val marked = remember(img, cands) {
+            val b = img.copy(Bitmap.Config.ARGB_8888, true); val c = android.graphics.Canvas(b)
+            val stroke = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.YELLOW; style = android.graphics.Paint.Style.STROKE; strokeWidth = maxOf(3f, img.width / 160f) }
+            val tag = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.BLACK }
+            val txt = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.YELLOW; textSize = img.width / 14f; isFakeBoldText = true }
+            cands.forEachIndexed { i, bx ->
+                c.drawRect(bx.x1, bx.y1, bx.x2, bx.y2, stroke)
+                c.drawRect(bx.x1, bx.y1, bx.x1 + txt.textSize * 1.1f, bx.y1 + txt.textSize * 1.15f, tag)
+                c.drawText("${i + 1}", bx.x1 + txt.textSize * 0.25f, bx.y1 + txt.textSize, txt)
+            }
+            b.asImageBitmap()
+        }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { chooser = null },
+            title = { Text("Which ${e.targetWord}?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Image(marked, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        cands.forEachIndexed { i, bx ->
+                            Button(onClick = { chooser = null; wordsBusy = true; scope.launch { applyWordEdit(img, e, bx) } }, colors = ButtonDefaults.buttonColors(containerColor = STeal)) { Text("${i + 1}") }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { chooser = null }) { Text("Cancel") } },
+        )
+    }
+    if (showExpand) {
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { showExpand = false }, containerColor = SCream) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+                Text("Expand the picture", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = SInk)
+                Text("Easel grows the canvas and paints the new area to match. Your prompt guides what appears there.", fontSize = 13.sp, color = SInkSoft)
+                listOf(Triple("wider", "Wider (landscape 768×512)", "More on the left and right"), Triple("taller", "Taller (portrait 512×768)", "More above and below, good for wallpapers"), Triple("zoom", "Zoom out", "More on every side, same size")).forEach { (k, t, d) ->
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(SCard).clickable { showExpand = false; result?.let { expand(it, k) } }.padding(14.dp)) {
+                        Text(t, fontWeight = FontWeight.SemiBold, color = SInk); Text(d, fontSize = 12.sp, color = SInkSoft)
+                    }
+                }
+            }
+        }
+    }
+    if (showKit) {
+        val U = io.github.xororz.localdream.data.EaselUiPieces
+        var theme by remember { mutableStateOf(prefs.getString("kit_theme", "vintage circus, red and gold, ornate") ?: "") }
+        var sw by remember { mutableStateOf(U.swatches[0]) }
+        val picked = remember { mutableStateListOf<io.github.xororz.localdream.data.EaselUiPieces.Piece>().apply { addAll(U.pieces) } }
+        var icons by remember { mutableStateOf(prefs.getString("kit_icons", "trophy, gear, heart, coin") ?: "") }
+        var label by remember { mutableStateOf("Play") }
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { if (!running) showKit = false }, containerColor = SCream) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
+                Text("UI kit maker", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = SInk)
+                Text("One theme, a whole matching set. Shapes are sketch-guided, backgrounds removed, saved to Pictures/Easel/Kits.", fontSize = 13.sp, color = SInkSoft)
+                OutlinedTextField(value = theme, onValueChange = { theme = it }, label = { Text("Theme") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    U.swatches.forEach { s2 ->
+                        Box(Modifier.size(36.dp).clip(CircleShape).background(Color(android.graphics.Color.parseColor(s2.main)))
+                            .border(if (sw == s2) 3.dp else 1.dp, if (sw == s2) SInk else SLine, CircleShape).clickable { sw = s2 })
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    U.pieces.forEach { p -> FilterChip(selected = p in picked, onClick = { if (p in picked) picked.remove(p) else picked.add(p) }, label = { Text(p.name) }) }
+                }
+                OutlinedTextField(value = icons, onValueChange = { icons = it }, label = { Text("Icons (comma separated)") }, modifier = Modifier.fillMaxWidth())
+                val iconList = icons.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                Text("${picked.size + iconList.size} pieces · about ${(picked.size + iconList.size) * 2} min", fontSize = 12.sp, color = SInkSoft)
+                Button(
+                    onClick = {
+                        prefs.edit().putString("kit_theme", theme).putString("kit_icons", icons).apply()
+                        makeKit(theme.trim(), sw, U.pieces.filter { it in picked }, iconList)
+                    },
+                    enabled = !running && theme.isNotBlank() && (picked.isNotEmpty() || iconList.isNotEmpty()),
+                    colors = ButtonDefaults.buttonColors(containerColor = STeal), modifier = Modifier.fillMaxWidth().height(50.dp),
+                ) { Text(if (running) "Painting…" else "Make kit", fontWeight = FontWeight.Bold) }
+                kitStatus?.let { Text(it, fontSize = 13.sp, color = STeal) }
+                if (running) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = STeal)
+                if (kitResults.isNotEmpty()) {
+                    OutlinedTextField(value = label, onValueChange = { label = it }, label = { Text("Preview text on buttons and banners") }, modifier = Modifier.fillMaxWidth())
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        kitResults.forEach { (name, bmp) ->
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(if (name in setOf("Button", "Banner", "Bar")) 150.dp else 96.dp, 96.dp)
+                                    .clip(RoundedCornerShape(10.dp)).background(Color(0xFFE9DFD0)).clickable { viewing = bmp }) {
+                                    Image(bmp.asImageBitmap(), name, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(4.dp))
+                                    if (name == "Button" || name == "Banner") Text(label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                                        style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.Black, androidx.compose.ui.geometry.Offset(0f, 2f), 4f)))
+                                }
+                                Text(name, fontSize = 11.sp, color = SInkSoft)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (showUiSheet) {
+        val U = io.github.xororz.localdream.data.EaselUiPieces
+        var pick by remember { mutableStateOf(uiPiece?.first ?: U.pieces[0]) }
+        var sw by remember { mutableStateOf(uiPiece?.second ?: U.swatches[0]) }
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { showUiSheet = false }, containerColor = SCream) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+                Text("UI piece", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = SInk)
+                Text("Easel draws the rough shape, then paints over it, so buttons and bars come out as clean shapes. Describe the look in the prompt (or leave it empty).", fontSize = 13.sp, color = SInkSoft)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    U.pieces.forEach { p -> FilterChip(selected = pick == p, onClick = { pick = p }, label = { Text(p.name) }) }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    U.swatches.forEach { s ->
+                        Box(
+                            Modifier.size(40.dp).clip(CircleShape).background(Color(android.graphics.Color.parseColor(s.main)))
+                                .border(if (sw == s) 3.dp else 1.dp, if (sw == s) SInk else SLine, CircleShape)
+                                .clickable { sw = s },
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (uiPiece != null) OutlinedButton(onClick = { uiPiece = null; source = null; showUiSheet = false }) { Text("Turn off") }
+                    Button(
+                        onClick = {
+                            val want = if (pick.wide) 2 else 0
+                            if (want != sizeIdx) { sizeIdx = want; persist() }
+                            val sz = SIZES[want]
+                            source = io.github.xororz.localdream.service.EaselTools.renderSvg(U.svg(pick, sw, sz.w, sz.h), sz.w, sz.h)
+                            uiPiece = pick to sw
+                            strength = 0.5f; keepFace = false; keepMask = null; matchColors = false
+                            if (prompt.isBlank() || uiPiece != null && prompt.startsWith("game ui") || prompt.contains("plain white background, flat vector, clean")) prompt = U.prompt(pick, sw)
+                            if (!negative.contains("emblem")) negative = if (negative.isBlank()) U.NEGATIVE else "$negative, ${U.NEGATIVE}"
+                            showUiSheet = false
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = STeal),
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Use this shape") }
+                }
+            }
+        }
+    }
+    if (keepEditing) source?.let { srcImg ->
+        EaselFixDialog(
+            image = srcImg, busy = false, progress = 0f, preview = null,
+            canUndo = false, canRetry = false, message = null,
+            onRepaint = { m, _, _ ->
+                keepMask = if (io.github.xororz.localdream.service.EaselTools.maskBounds(m) == null) null else m
+                keepEditing = false
+            },
+            onUndo = {}, onRetry = {}, onStop = {},
+            onClose = { keepEditing = false },
+            keepMode = true, initialMask = keepMask,
+            onTapSelect = { pts ->
+                withContext(Dispatchers.IO) {
+                    io.github.xororz.localdream.service.EaselTools.segment(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, srcImg, pts)
+                }
+            },
+        )
+    }
+    videoToShow?.let { u -> EaselVideoPlayerDialog(u) { EaselVideoBus.show.value = null } }
+    if (showVideos) EaselVideosDialog { showVideos = false }
+    if (showMotion) EaselMotionDialog(modelId = modelId, prompt0 = prompt, negative = negative, picture = result ?: source, onClose = { showMotion = false })
+    if (fixing) result?.let { img ->
+        EaselFixDialog(
+            image = img, busy = running, progress = progress, preview = preview,
+            canUndo = fixStack.isNotEmpty(), canRetry = lastFix != null,
+            canRedo = redoStack.isNotEmpty(), onRedo = { if (EaselShared.redo()) fixMsg = "Redone." },
+            message = fixMsg ?: if (inpaintModels.isNotEmpty() && EaselRepair.get(context) != "same") "Repairs use ${repo.models.firstOrNull { it.id == repairModelId() }?.name ?: "the inpainting model"}, so they blend with the picture. Rub over the bad part."
+                else "Tip: an inpainting model (for example \"Realistic Vision Inpainting\") blends repairs much better. Rub over the bad part.",
+            defaultStrength = if (editStrength > 0f) editStrength else if (inpaintModels.isNotEmpty()) 1f else 0.75f,
+            initialMask = fixMask,
+            onTapSelect = { pts ->
+                withContext(Dispatchers.IO) {
+                    io.github.xororz.localdream.service.EaselTools.segment(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, img, pts)
+                }
+            },
+            onRemove = { m -> fixMask = null; doErase(img, m) },
+            initialText = fixPrefill,
+            onRepaint = { m, t, st -> fixMask = null; doFix(img, m, t, st) },
+            onUndo = { if (EaselShared.undo()) { lastFix = null; fixMsg = "Undone." } },
+            onRetry = {
+                lastFix?.let { (base, m, ts) ->
+                    if (fixStack.isNotEmpty()) fixStack.removeAt(fixStack.lastIndex)
+                    result = base
+                    doFix(base, m, ts.first, ts.second)
+                }
+            },
+            onStop = { EaselStudioFlags.stop(context) },
+            onClose = { fixing = false; fixPrefill = ""; fixMask = null },
+        )
+    }
+    // ---- Ask Easel: plain English in, a plan of steps out
+    val askBox: @Composable () -> Unit = {
+        val hasPic = mode != EaselMode.CREATE && result != null
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(SCard).border(1.dp, SLine, RoundedCornerShape(16.dp)).padding(12.dp)) {
+            Text(if (hasPic) "Ask Easel to change this picture" else "Ask Easel", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = SInk)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = askText, onValueChange = { askText = it }, maxLines = 4,
+                    placeholder = { Text(if (hasPic) "\"make her shirt a bikini and put her on a beach at sunset\"" else "\"a knight on a cliff at sunset, oil painting\"") },
+                    shape = RoundedCornerShape(14.dp), colors = easelFieldColors(), modifier = Modifier.weight(1f),
+                )
+                Button(onClick = { askPlan() }, enabled = askText.isNotBlank() && !dirPlanning && !dirRunning && !running && (ready || !hasPic),
+                    colors = ButtonDefaults.buttonColors(containerColor = STeal), modifier = Modifier.height(56.dp)) {
+                    if (dirPlanning) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp) else Text("Plan")
+                }
+            }
+            (dirStatus ?: note?.takeIf { hasPic && (running || wordsBusy) })?.let { Text(it, color = STeal, fontSize = 13.sp) }
+            if (hasPic) error?.let { Text("Problem: $it", color = Color(0xFFB3261E), fontSize = 13.sp) }
+            val L = io.github.xororz.localdream.data.EaselLlm
+            val smart = remember(llmInstalled, llmProgress) { L.smartInstalled(context) }
+            if (!smart) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(llmProgress?.let { "Downloading the smart helper… $it%. You can keep working." }
+                    ?: if (llmInstalled) "Using the fast helper. The smart helper (${L.SMART_MB / 1000.0} GB) plans harder requests much better."
+                    else "Works offline with the rule reader. A language helper understands harder requests.",
+                    fontSize = 12.sp, color = SInkSoft)
+                if (llmProgress == null) Row {
+                    TextButton(onClick = {
+                        llmProgress = 0
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) { runCatching { L.downloadSmart(context) { p -> scope.launch(Dispatchers.Main) { llmProgress = p } } }.isSuccess }
+                            llmProgress = null; llmInstalled = L.installed(context)
+                            if (ok && L.fastInstalled(context)) L.delete(context)  // the smart one replaces it
+                            Toast.makeText(context, if (ok) "Smart helper ready" else "Download failed. Try again on Wi-Fi.", Toast.LENGTH_LONG).show()
+                        }
+                    }) { Text("Get smart helper (${L.SMART_MB / 1000.0} GB)", color = STeal) }
+                    if (!llmInstalled) TextButton(onClick = {
+                        llmProgress = 0
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) { runCatching { L.download(context) { p -> scope.launch(Dispatchers.Main) { llmProgress = p } } }.isSuccess }
+                            llmProgress = null; llmInstalled = L.installed(context)
+                            if (!ok) Toast.makeText(context, "Download failed. Try again on Wi-Fi.", Toast.LENGTH_LONG).show()
+                        }
+                    }) { Text("Fast (${L.SIZE_MB} MB)", color = SInkSoft) }
+                }
+            }
+        }
+    }
+    dirPlan?.let { plan ->
+        val edits = remember(plan) { mutableStateListOf<io.github.xororz.localdream.data.EaselDirector.Step>().apply { addAll(plan.steps) } }
+        AlertDialog(
+            onDismissRequest = { dirPlan = null }, containerColor = SCream,
+            title = { Text("Easel's plan", color = SInk, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(if (plan.byModel) "Planned by the language helper. Check the words; you can change them." else "Planned by the rule reader.", fontSize = 12.sp, color = SInkSoft)
+                    if (plan.note.isNotBlank()) Text(plan.note, fontSize = 12.sp, color = Color(0xFF8A5A00))
+                    edits.forEachIndexed { i, st ->
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("${i + 1}. ${st.tool.label}", fontWeight = FontWeight.SemiBold, color = SInk, modifier = Modifier.weight(1f))
+                                if (edits.size > 1) TextButton(onClick = { edits.removeAt(i) }) { Text("✕", color = SInkSoft) }
+                            }
+                            if (st.clause.isNotBlank() && st.tool != DTool.CREATE) Text("\"${st.clause}\"", fontSize = 12.sp, color = SInkSoft)
+                            if (st.tool in setOf(DTool.CREATE, DTool.EDIT, DTool.BACKGROUND, DTool.RESTYLE)) OutlinedTextField(
+                                value = st.text, onValueChange = { v -> edits[i] = st.copy(text = v) }, maxLines = 4,
+                                label = { Text(when (st.tool) { DTool.CREATE -> "Prompt"; DTool.EDIT -> "Paint this"; DTool.BACKGROUND -> "New background"; else -> "New look" }) },
+                                colors = easelFieldColors(), modifier = Modifier.fillMaxWidth(),
+                            )
+                            if (st.tool == DTool.CREATE && st.text.trim() != askText.trim()) TextButton(onClick = { edits[i] = st.copy(text = askText.trim()) }) { Text("Use my words exactly", color = STeal) }
+                        }
+                    }
+                    if (edits.any { it.tool == DTool.CREATE } && auto) Text("Auto picks the model and LoRAs for the new picture.", fontSize = 12.sp, color = SInkSoft)
+                    if (edits.size == 1 && edits[0].tool in setOf(DTool.EDIT, DTool.REMOVE)) Text("Easel will show you the area in red before it paints.", fontSize = 12.sp, color = SInkSoft)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val list = edits.toList(); dirPlan = null
+                    // a corrected plan becomes an example for the helper next time
+                    if (list != plan.steps) io.github.xororz.localdream.data.EaselLearn.addExample(context, askText.trim(), mode != EaselMode.CREATE && result != null, list)
+                    EaselStudioFlags.stopped.value = false
+                    if (list.size == 1 && list[0].tool in setOf(DTool.EDIT, DTool.REMOVE) && result != null) {
+                        // one edit: same as Edit with words, with the red-area check
+                        doWords(result!!, list[0].clause, list[0].text.takeIf { list[0].tool == DTool.EDIT })
+                    } else scope.launch { runDirector(list) }
+                }, enabled = edits.isNotEmpty() && edits.none { it.tool in setOf(DTool.CREATE, DTool.BACKGROUND, DTool.RESTYLE) && it.text.isBlank() },
+                    colors = ButtonDefaults.buttonColors(containerColor = STeal)) { Text("Go") }
+            },
+            dismissButton = { TextButton(onClick = { dirPlan = null }) { Text("Cancel", color = SInkSoft) } },
+        )
+    }
+    autoPlan?.let { (pl, n) ->
+        val L = io.github.xororz.localdream.data.EaselLearn
+        val embs = remember { (io.github.xororz.localdream.data.ModelStorage.embeddingsDir(context).listFiles() ?: emptyArray()).filter { it.extension.equals("safetensors", true) }.map { it.nameWithoutExtension } }
+        EaselAutoPlanDialog(
+            plan = pl,
+            prompt = prompt,
+            models = repo.models.filter { it.isDownloaded && it.runOnCpu && !EaselModels.isInpaint(context, it.id) && it.id !in EaselModels.hidden(context) }.map { it.id to it.name },
+            allLoras = LoraLibrary.names(context).filter { !it.contains("lcm", true) }.sorted(),
+            embeddings = embs,
+            helperReady = io.github.xororz.localdream.data.EaselLlm.installed(context),
+            onPaint = { changed, useEmb, newPrompt ->
+                autoPlan = null
+                // learn from the changes: the chosen model and LoRAs go up for this kind of prompt, dropped ones go down
+                if (changed.modelId != pl.modelId) { L.boost(context, "model", pl.subjects, changed.modelId, 1f); L.boost(context, "model", pl.subjects, pl.modelId, -0.5f) }
+                pl.loras.filter { o -> changed.loras.none { it.first == o.first } }.forEach { L.boost(context, "lora", pl.subjects, it.first, -0.7f) }
+                changed.loras.filter { o -> pl.loras.none { it.first == o.first } }.forEach { L.boost(context, "lora", pl.subjects, it.first, 1f) }
+                newPrompt?.let { prompt = it }
+                if (useEmb && embs.isNotEmpty()) {
+                    val missing = embs.filter { e -> !negative.contains(e, ignoreCase = true) }
+                    if (missing.isNotEmpty()) negative = (listOf(negative.trim().trimEnd(',')) + missing).filter { it.isNotBlank() }.joinToString(", ")
+                }
+                persist()
+                lastPlanSubjects = pl.subjects
+                applyPlan(changed, n)
+            },
+            onPaintMyWay = { autoPlan = null; generate(n) },
+            onAddWords = { w -> prompt = prompt.trimEnd().trimEnd(',') + ", " + w; persist(); autoPlan = null; paintAuto(n) },
+            onTurnOff = { auto = false; homePrefs.edit().putBoolean("auto", false).apply(); autoPlan = null },
+            onClose = { autoPlan = null },
+        )
+    }
+    wordPlan?.let { pl ->
+        val W = io.github.xororz.localdream.data.EaselWords
+        val e = pl.edit
+        val erase = e.action == io.github.xororz.localdream.data.EaselWords.Action.REMOVE && e.part == io.github.xororz.localdream.data.EaselWords.Part.WHOLE
+        var text by remember(pl) { mutableStateOf(pl.text) }
+        val shown = remember(pl) {
+            val b = pl.img.copy(Bitmap.Config.ARGB_8888, true)
+            val m = if (pl.mask.width == b.width && pl.mask.height == b.height) pl.mask else Bitmap.createScaledBitmap(pl.mask, b.width, b.height, true)
+            val w = b.width; val h = b.height
+            val bp = IntArray(w * h); b.getPixels(bp, 0, w, 0, 0, w, h)
+            val mp = IntArray(w * h); m.getPixels(mp, 0, w, 0, 0, w, h)
+            for (i in bp.indices) if ((mp[i] shr 16 and 0xFF) > 127) {
+                val c = bp[i]
+                bp[i] = android.graphics.Color.rgb(((c shr 16 and 0xFF) * 0.45f + 230 * 0.55f).toInt(), ((c shr 8 and 0xFF) * 0.45f + 30 * 0.55f).toInt(), ((c and 0xFF) * 0.45f + 30 * 0.55f).toInt())
+            }
+            b.setPixels(bp, 0, w, 0, 0, w, h); b.asImageBitmap()
+        }
+        AlertDialog(
+            onDismissRequest = { wordPlan = null; note = null },
+            containerColor = SCream,
+            title = { Text("Is the red area right?", color = SInk, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Image(shown, "Selected area in red", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)))
+                    Text(if (erase) "Easel will take out the ${e.label} and fill in what is behind it." else "Easel will repaint only the red area. Faces outside it stay exactly the same.", fontSize = 13.sp, color = SInkSoft)
+                    if (!erase) OutlinedTextField(
+                        value = text, onValueChange = { text = it }, minLines = 1, maxLines = 3,
+                        label = { Text(if (e.asksFill) "What should be there instead?" else "Paint this") },
+                        placeholder = { Text(if (e.asksFill) "plain t-shirt, bare shoulders, short hair…" else "red dress") },
+                        colors = easelFieldColors(), modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (inpaintModels.isEmpty()) Text("No inpainting model installed, so the edges may change a little. Import one (for example Realistic Vision Inpainting) for cleaner edits.", fontSize = 12.sp, color = Color(0xFF8A5A00))
+                }
+            },
+            confirmButton = {
+                Button(onClick = { val t = text.trim(); wordPlan = null; runWordPlan(pl, t) }, enabled = erase || text.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = STeal)) { Text(if (erase) "Remove it" else "Paint it") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { fixMask = pl.mask; fixPrefill = if (erase) "" else text; fixMsg = "Adjust the selection: tap or brush to add, then Repaint or Remove."; wordPlan = null; fixing = true }) { Text("Change area", color = STeal) }
+                    TextButton(onClick = { wordPlan = null; note = null }) { Text("Cancel", color = SInkSoft) }
+                }
+            },
+        )
+    }
+    if (showBg) result?.let { img ->
+        var words by remember { mutableStateOf(prefs.getString("bg_words", "") ?: "") }
+        ModalBottomSheet(onDismissRequest = { showBg = false }, containerColor = SCream) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+                Text("Background", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = SInk)
+                Text("Easel finds the main subject and keeps it exactly as it is.", fontSize = 13.sp, color = SInkSoft)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    OutlinedButton(onClick = { showBg = false; background(img, "clear", 0, "") }) { Text("See-through", color = SInk) }
+                    listOf("White" to android.graphics.Color.WHITE, "Black" to android.graphics.Color.BLACK, "Grey" to android.graphics.Color.rgb(128, 128, 128), "Green" to android.graphics.Color.rgb(0, 177, 64)).forEach { (n, c) ->
+                        OutlinedButton(onClick = { showBg = false; background(img, "color", c, "") }) { Text(n, color = SInk) }
+                    }
+                }
+                Text("New background from words", fontWeight = FontWeight.SemiBold, color = SInk)
+                OutlinedTextField(value = words, onValueChange = { words = it }, minLines = 2, placeholder = { Text("sunny beach, palm trees, blue sky") }, colors = easelFieldColors(), modifier = Modifier.fillMaxWidth())
+                Button(onClick = { prefs.edit().putString("bg_words", words).apply(); showBg = false; background(img, "new", 0, words.trim()) },
+                    enabled = words.isNotBlank() && ready && !running, colors = ButtonDefaults.buttonColors(containerColor = STeal), modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                    Text("Paint new background", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+    if (showRepairPick) {
+        val cur = EaselRepair.get(context)
+        ModalBottomSheet(onDismissRequest = { showRepairPick = false }, containerColor = SCream) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
+                Text("Repair model", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = SInk)
+                Text("Used for Fix, Edit with words, Remove, Expand and new backgrounds. An inpainting model keeps the edges clean. Restyle, Detail and More like this always use the picture model.", fontSize = 13.sp, color = SInkSoft)
+                @Composable fun opt(id: String, title: String, sub: String) {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (cur == id) STeal.copy(alpha = 0.15f) else SCard)
+                        .clickable { EaselRepair.set(context, id); showRepairPick = false }.padding(12.dp)) {
+                        Text(title + if (cur == id) "  ✓" else "", fontWeight = FontWeight.SemiBold, color = SInk); Text(sub, fontSize = 12.sp, color = SInkSoft)
+                    }
+                }
+                opt("auto", "Automatic", if (inpaintModels.isEmpty()) "No inpainting model installed: uses the picture model" else "Best matching inpainting model")
+                opt("same", "Same as picture model", "No model switch, but edges can change")
+                inpaintModels.forEach { m -> opt(m.id, m.name, "Inpainting model") }
+                if (inpaintModels.isEmpty()) Text("Import an inpainting model in Models (for example Realistic Vision V6 Inpainting).", fontSize = 12.sp, color = Color(0xFF8A5A00))
+            }
+        }
+    }
+    if (showStrength) {
+        var v by remember { mutableFloatStateOf(if (editStrength > 0f) editStrength else 0.75f) }
+        AlertDialog(
+            onDismissRequest = { showStrength = false }, containerColor = SCream,
+            title = { Text("How much repairs change", color = SInk) },
+            text = {
+                Column {
+                    Text(if (editStrength < 0f) "Now: automatic" else "Now: ${(editStrength * 100).roundToInt()}%", color = SInkSoft, fontSize = 13.sp)
+                    Text("${(v * 100).roundToInt()}% · " + when { v < 0.6f -> "a little"; v < 0.85f -> "medium"; else -> "redraw" }, color = SInk)
+                    Slider(value = v, onValueChange = { v = it }, valueRange = 0.4f..1f)
+                    Text("Inpainting models always repaint fully inside the area.", fontSize = 12.sp, color = SInkSoft)
+                }
+            },
+            confirmButton = { TextButton(onClick = { editStrength = v; prefs.edit().putFloat("edit_strength", v).apply(); showStrength = false }) { Text("Use", color = STeal) } },
+            dismissButton = { TextButton(onClick = { editStrength = -1f; prefs.edit().putFloat("edit_strength", -1f).apply(); showStrength = false }) { Text("Automatic", color = SInkSoft) } },
+        )
+    }
+    Column(outer) {
+        // ---- top bar
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+        ) {
+            if (!embedded) {
+                IconButton(onClick = { persist(); navController.popBackStack() }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+            } else Spacer(Modifier.width(8.dp))
+            Image(painterResource(R.drawable.ic_launcher_foreground), null, modifier = Modifier.size(36.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(
+                Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                    .then(if (onPickModel != null) Modifier.clickable { persist(); onPickModel() } else Modifier)
+                    .padding(vertical = 2.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(model?.name ?: modelId, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = SInk, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    if (onPickModel != null) Text("  Change ▾", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = STeal)
+                }
+                val status = when {
+                    running -> if (batchLeft > 1) "Painting · $batchLeft left" else "Painting…"
+                    ready && engineModelId != modelId -> "Repair model loaded · ${repo.models.firstOrNull { it.id == engineModelId }?.name ?: ""}"
+                    ready -> "Ready · ${size.w}×${size.h}"
+                    backendState is BackendService.BackendState.Error -> "Model failed to load"
+                    else -> "Loading model…"
+                }
+                Text(status, fontSize = 12.sp, color = if (ready || running) STeal else SInkSoft)
+            }
+            if (embedded) trailing() else TextButton(onClick = { navController.navigate(Screen.History.route) }) { Text("Gallery") }
+        }
+
+        Column(
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+        ) {
+            // ---- canvas
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.fillMaxWidth().easelFrame(14.dp).aspectRatio(size.w / size.h.toFloat())
+                    .background(Color(0xFFF1E8DA)),
+            ) {
+                val shown = if (running) (preview ?: result) else (result ?: if (mode != EaselMode.CREATE) source else null)
+                if (shown != null) {
+                    Image(
+                        shown.asImageBitmap(), "Result, tap to view full screen", contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().clickable(enabled = !running) { viewing = shown },
+                    )
+                } else {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Image(painterResource(R.drawable.ic_launcher_foreground), null, modifier = Modifier.size(96.dp))
+                        Text(when (mode) {
+                            EaselMode.CREATE -> "Your picture appears here"
+                            EaselMode.EDIT -> "Paint a picture in Create first.\nThen fix spots on it here."
+                            EaselMode.VIDEO -> ""
+                        }, color = SInkSoft, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        if (mode == EaselMode.EDIT) EaselGoldButton("Go to Create", true, { onGoTab(EaselMode.CREATE) }, Modifier.width(200.dp))
+                    }
+                }
+                if (wordsBusy && !running) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xCC1F1B16)).padding(12.dp),
+                    ) {
+                        CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                        Text(note ?: "Working…", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (running) {
+                    Column(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xCC1F1B16)).padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                (if (progress > 0f) "${(progress * 100).roundToInt()}%" else if (engineOwner == io.github.xororz.localdream.service.EaselEngine.CLAUDE) "Waiting for Claude's job…" else "Starting…") +
+                                    (note?.takeIf { mode == EaselMode.EDIT }?.let { " · $it" } ?: ""),
+                                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { EaselStudioFlags.stop(context) }) { Text("Stop", color = Color.White) }
+                        }
+                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = Color(0xFF8FCDE3))
+                    }
+                }
+            }
+            if (result != null && !running) {
+                val big = (result?.width ?: 0) > 1024
+                fun doUpscale() {
+                    val b = result ?: return
+                    upscaling = true; error = null
+                    scope.launch {
+                        val up = io.github.xororz.localdream.service.EaselEngine.use(io.github.xororz.localdream.service.EaselEngine.STUDIO) { withContext(Dispatchers.IO) {
+                            runCatching {
+                                io.github.xororz.localdream.service.EaselTools.upscale(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, b)
+                            }
+                        } }
+                        upscaling = false
+                        up.onSuccess { record(it, resultSeed, img2img = true); note = "Upscaled to ${it.width}×${it.height}" }
+                            .onFailure { error = "Upscale: ${it.message}" }
+                    }
+                }
+                fun doSave() {
+                    val b = result ?: return
+                    scope.launch {
+                        saveImage(context, b, onSuccess = {
+                            scope.launch(Dispatchers.Main) { Toast.makeText(context, "Saved to your photos", Toast.LENGTH_SHORT).show() }
+                        }, onError = { e ->
+                            scope.launch(Dispatchers.Main) { Toast.makeText(context, "Save failed: $e", Toast.LENGTH_SHORT).show() }
+                        })
+                    }
+                }
+                if (mode == EaselMode.CREATE && result != null && rated !== result) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text("How did Auto do?", fontSize = 13.sp, color = SInkSoft, modifier = Modifier.weight(1f))
+                    fun rate(d: Float) {
+                        val L = io.github.xororz.localdream.data.EaselLearn
+                        val subs = lastPlanSubjects.ifEmpty { io.github.xororz.localdream.data.EaselCards.read(prompt).keys.toList() }
+                        L.boost(context, "model", subs, modelId, d)
+                        LoraLibrary.selection(context).keys.forEach { L.boost(context, "lora", subs, it, d * 0.6f) }
+                        rated = result
+                        note = if (d > 0) "Thanks. Auto will lean toward this model and these LoRAs for prompts like this." else "Noted. Auto will try something else next time for prompts like this. Tap Change to pick a model yourself."
+                    }
+                    OutlinedButton(onClick = { rate(0.4f) }) { Text("👍", fontSize = 16.sp) }
+                    OutlinedButton(onClick = { rate(-0.6f) }) { Text("👎", fontSize = 16.sp) }
+                }
+                when (mode) {
+                    EaselMode.CREATE -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        EaselGoldButton("Fix ▸", true, { source = result; editTool = "words"; onGoTab(EaselMode.EDIT) }, Modifier.weight(1f))
+                        EaselWoodButton("Save", true, { doSave() }, Modifier.weight(0.8f))
+                    }
+                    EaselMode.EDIT -> {
+                        val ok = ready && !upscaling
+                        // ---- Undo / Redo (copies only; the original is never changed)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick = { if (EaselShared.undo()) note = "Undone." }, enabled = fixStack.isNotEmpty()) { Text("↶ Undo", color = if (fixStack.isNotEmpty()) SInk else SInkSoft.copy(alpha = 0.5f)) }
+                            OutlinedButton(onClick = { if (EaselShared.redo()) note = "Redone." }, enabled = redoStack.isNotEmpty()) { Text("↷ Redo", color = if (redoStack.isNotEmpty()) SInk else SInkSoft.copy(alpha = 0.5f)) }
+                            Spacer(Modifier.weight(1f))
+                            if (fixStack.isNotEmpty()) Text("${fixStack.size} step${if (fixStack.size == 1) "" else "s"} back", fontSize = 12.sp, color = SInkSoft)
+                        }
+                        // ---- Ask Easel: the main tool, right under the picture
+                        if (editTool == "words") askBox()
+                        Text("Fix tools", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = SInk)
+                        EaselToolGrid(listOf(
+                            EaselTool("Ask Easel", "\"make her dress red\", \"remove the man\", \"fix her face\"", ok, editTool == "words") { editTool = if (editTool == "words") null else "words" },
+                            EaselTool("Fix or remove", "Brush or tap a part, then repaint or remove it", ok) { fixMsg = null; fixPrefill = ""; fixing = true },
+                            EaselTool("Fix face", "Repaint faces sharper, same person", ok) { result?.let { fixFaceTool(it) } },
+                            EaselTool("Fix hands", "Brush over a bad hand, Easel redraws it", ok) {
+                                fixPrefill = "natural hand, five fingers, detailed fingers"
+                                fixMsg = "Rub over each bad hand (or tap it), then Repaint. Tip: tick a hands LoRA in LoRA for better hands. SD 1.5 hands are hit and miss; try again for another version."
+                                fixing = true
+                            },
+                            EaselTool(if (upscaling) "Upscaling…" else "Upscale ×4", if (big) "Already upscaled" else "Bigger and sharper", ok && !big) { doUpscale() },
+                            EaselTool("Save", "Save to your photos", true) { doSave() },
+                        ))
+                        // ---- settings shared by every edit tool
+                        Text("Fix settings", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = SInk)
+                        val repairName = repo.models.firstOrNull { it.id == repairModelId() }?.name ?: "picture model"
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            FilterChip(selected = false, onClick = { onPickModel?.invoke() }, label = { Text("Picture model: ${model?.name ?: modelId} ▾", maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                            FilterChip(selected = repairModelId() != modelId, onClick = { showRepairPick = true }, label = { Text("Repair model: $repairName ▾", maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                            FilterChip(selected = loraCount > 0, onClick = { showLora = true }, label = { Text(if (loraCount > 0) "LoRA ($loraCount)" else "LoRA") })
+                            FilterChip(selected = editStrength > 0f, onClick = { showStrength = true }, label = { Text(if (editStrength > 0f) "Repair strength ${(editStrength * 100).roundToInt()}%" else "Repair strength: auto") })
+                            FilterChip(selected = false, onClick = { showTune = true }, label = { Text("Steps $steps · CFG ${"%.1f".format(cfg)}") })
+                        }
+                        val maker = EaselShared.madeBy.value
+                        if (maker != null && maker != modelId && repo.models.any { it.id == maker && it.isDownloaded }) {
+                            val mk = repo.models.first { it.id == maker }
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(SCard).padding(horizontal = 12.dp, vertical = 4.dp)) {
+                                Text("This picture was made with ${mk.name}.", fontSize = 13.sp, color = SInk, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { io.github.xororz.localdream.ui.screens.EaselCurrent.set(context, maker) }) { Text("Use it", color = STeal) }
+                            }
+                        }
+                        if (inpaintModels.isEmpty()) Text("No inpainting model installed. Repairs work, but the area around them can change. Import one (for example Realistic Vision V6 Inpainting) in Models for clean edits.",
+                            fontSize = 12.sp, color = Color(0xFF8A5A00))
+                    }
+                    EaselMode.VIDEO -> {}
+                }
+            }
+            if (mode == EaselMode.VIDEO && !running) {
+                val pic = result ?: source
+                Text("Make a video", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = SInk)
+                EaselToolGrid(listOf(
+                    EaselTool("Motion video (AI)", "2 s clip with real motion, from words or this picture", !videoBusy) { showMotion = true },
+                    EaselTool("Living photo", "3D camera move through this picture", pic != null && ready && !videoBusy) { pic?.let { makeLivingPhoto(it) } },
+                    EaselTool("Loop video", "Blend your last ${recent.size.coerceAtMost(12)} pictures into a loop", recent.size >= 2 && !videoBusy) { makeLoop() },
+                    EaselTool("My videos", "Watch and share your videos", true) { showVideos = true },
+                    EaselTool(if (pic == null) "Pick a picture" else "Other picture", "Animate a photo from your phone", true) { picker.launch("image/*") },
+                ))
+                if (videoBusy) Text(note ?: "Making video…", color = STeal, fontSize = 13.sp)
+            }
+            if (!(mode == EaselMode.EDIT && editTool == "words" && result != null && !running)) {
+                error?.let { Text("Problem: $it", color = Color(0xFFB3261E), fontSize = 13.sp) }
+                note?.let { Text(it, color = SInkSoft, fontSize = 12.sp) }
+            }
+
+            // ---- source image (img2img)
+            val src = source
+            if (src != null && mode == EaselMode.EDIT && editTool == "restyle") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(SCard).padding(12.dp),
+                ) {
+                    Image(src.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)))
+                    Column(Modifier.weight(1f)) {
+                        Text(uiPiece?.let { "UI piece: ${it.first.name} (${it.second.name})" } ?: "Restyle settings", fontWeight = FontWeight.SemiBold, color = SInk)
+                        Text("Repaints the whole picture. To change one part, use Fix or remove.", fontSize = 12.sp, color = SInkSoft)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                            listOf(Triple("Touch up", 0.3f, true), Triple("Restyle", 0.5f, true), Triple("Reimagine", 0.75f, false)).forEach { (label, v, mc) ->
+                                FilterChip(
+                                    selected = kotlin.math.abs(strength - v) < 0.03f,
+                                    onClick = { strength = v; matchColors = mc; prefs.edit().putBoolean("match_colors", mc).apply() },
+                                    label = { Text(label) },
+                                )
+                            }
+                        }
+                        Text(
+                            when {
+                                strength < 0.4f -> "Touch up: same picture, cleaner detail"
+                                strength < 0.62f -> "Restyle: same people and layout, new look"
+                                else -> "Reimagine: loose remake, things will move"
+                            } + " · ${(strength * 100).roundToInt()}%",
+                            fontSize = 12.sp, color = SInkSoft,
+                        )
+                        Slider(value = strength, onValueChange = { strength = it }, valueRange = 0.15f..0.95f)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Keep original colours", fontWeight = FontWeight.SemiBold, color = SInk, fontSize = 14.sp)
+                                Text(if (matchColors) "Result keeps the photo's colours" else "Off: colours may change", fontSize = 12.sp, color = SInkSoft)
+                            }
+                            Switch(checked = matchColors, onCheckedChange = { matchColors = it; prefs.edit().putBoolean("match_colors", it).apply() })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Keep parts", fontWeight = FontWeight.SemiBold, color = SInk, fontSize = 14.sp)
+                                Text(if (keepMask != null) "Painted parts stay exactly the same" else "Paint what must not change", fontSize = 12.sp, color = SInkSoft)
+                            }
+                            TextButton(onClick = { keepEditing = true }) { Text(if (keepMask != null) "Edit" else "Paint") }
+                            if (keepMask != null) TextButton(onClick = { keepMask = null }) { Text("Clear") }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Keep same face", fontWeight = FontWeight.SemiBold, color = SInk, fontSize = 14.sp)
+                                Text(if (keepFace) "The face is protected; everything else changes" else "Off: the face may change too", fontSize = 12.sp, color = SInkSoft)
+                            }
+                            Switch(checked = keepFace, onCheckedChange = { keepFace = it })
+                        }
+                    }
+                    IconButton(onClick = { source = null; uiPiece = null }) { Icon(Icons.Default.Close, contentDescription = "Remove picture") }
+                }
+            }
+
+            if (mode == EaselMode.CREATE || (mode == EaselMode.EDIT && editTool == "restyle")) {
+            // ---- prompt editor
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Describe it", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = SInk, modifier = Modifier.weight(1f))
+                TextButton(onClick = { showHistory = true }) { Text("History") }
+            }
+            OutlinedTextField(
+                value = prompt,
+                onValueChange = { prompt = it },
+                minLines = 3,
+                maxLines = 10,
+                placeholder = {
+                    Text(
+                        if (source != null) "Describe the WHOLE picture as you want it, e.g. \"four friends at a party, balloons, house wall, oil painting\". Not an instruction like \"make her dress red\"."
+                        else "What should Easel paint? Main subject first, then style, light, details.",
+                    )
+                },
+                shape = RoundedCornerShape(16.dp),
+                colors = easelFieldColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (showAdvanced) Text("Leave out", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = SInk)
+            if (showAdvanced) OutlinedTextField(
+                value = negative,
+                onValueChange = { negative = it },
+                minLines = 3,
+                maxLines = 8,
+                shape = RoundedCornerShape(16.dp),
+                colors = easelFieldColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            if (enhance && prompt.isNotBlank()) {
+                val adds = remember(prompt, negative) { EaselStyles.guardAdds(prompt, negative) }
+                if (adds.isNotEmpty()) {
+                    Text(
+                        "Enhance will also leave out: " + adds.joinToString(", "),
+                        fontSize = 12.sp, color = SInkSoft,
+                    )
+                }
+            }
+            }
+
+            // ---- options (Create: four main choices, the rest under Advanced; Edit > Restyle: what affects a restyle)
+            if (mode == EaselMode.CREATE || (mode == EaselMode.EDIT && editTool == "restyle")) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (mode == EaselMode.CREATE) FilterChip(selected = auto, onClick = { auto = !auto; homePrefs.edit().putBoolean("auto", auto).apply() },
+                        label = { Text(if (auto) "Auto: on" else "Auto: off") })
+                    FilterChip(selected = activeStyle != null, onClick = { showStyles = true }, label = { Text(activeStyle?.let { "Style: $it" } ?: "Style") })
+                    if (mode == EaselMode.CREATE) FilterChip(selected = loraCount > 0, onClick = { showLora = true }, label = { Text(if (loraCount > 0) "LoRA ($loraCount)" else "LoRA") })
+                    if (mode == EaselMode.CREATE) FilterChip(selected = false, onClick = { sizeIdx = (sizeIdx + 1) % SIZES.size; persist() }, label = { Text("${size.label} ${size.w}×${size.h}") })
+                    FilterChip(selected = showAdvanced, onClick = { showAdvanced = !showAdvanced }, label = { Text(if (showAdvanced) "Advanced ▴" else "Advanced ▾") })
+                }
+                if (showAdvanced) {
+                    Text("Advanced", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = SInkSoft)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        FilterChip(selected = false, onClick = { showTune = true }, label = { Text("Steps, CFG, seed · $steps steps") })
+                        FilterChip(selected = enhance, onClick = { enhance = !enhance; EaselStyles.setEnhance(context, enhance) }, label = { Text(if (enhance) "Enhance on" else "Enhance off") })
+                        FilterChip(selected = faceFix, onClick = { faceFix = !faceFix; prefs.edit().putBoolean("face_fix", faceFix).apply() }, label = { Text(if (faceFix) "Face fix on" else "Face fix") })
+                FilterChip(
+                        selected = fast && hasLcm,
+                        onClick = {
+                            if (!hasLcm) Toast.makeText(context, "Fast needs the LCM LoRA. Ask Claude to install it, or add a LoRA with \"lcm\" in its name.", Toast.LENGTH_LONG).show()
+                            else { fast = !fast; prefs.edit().putBoolean("fast", fast).apply() }
+                        },
+                        label = { Text(if (fast && hasLcm) "Fast (6 steps)" else "Fast") },
+                    )
+                        if (mode == EaselMode.CREATE) FilterChip(selected = false, onClick = { showGallery = true }, label = { Text("Style gallery") })
+                    }
+                    if (mode == EaselMode.CREATE) {
+                        Text("Game and app art", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = SInkSoft)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            FilterChip(selected = uiPiece != null, onClick = { showUiSheet = true }, label = { Text(uiPiece?.let { "UI: ${it.first.name}" } ?: "UI piece") })
+                            FilterChip(selected = showKit, onClick = { showKit = true }, label = { Text("UI kit") })
+                            FilterChip(selected = false, onClick = { showChar = true }, label = { Text("Character sheet") })
+                        }
+                    }
+                }
+            }
+
+            if (recent.isNotEmpty()) {
+                Text("This session", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = SInk)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    recent.forEach { b ->
+                        Image(
+                            b.asImageBitmap(), null, contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(84.dp).clip(RoundedCornerShape(12.dp)).clickable { result = b },
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        // ---- fixed action bar: Paint in Create, Restyle in Edit > Restyle, none elsewhere
+        if (mode == EaselMode.CREATE || (mode == EaselMode.EDIT && editTool == "restyle")) Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth().background(Color(0xFFFFFFFF)).border(1.dp, SLine).padding(horizontal = 16.dp, vertical = 10.dp),
+        ) {
+            val canPaint = !running && prompt.isNotBlank() && model != null
+            if (mode == EaselMode.CREATE) {
+                EaselGoldButton(if (running) "Painting…" else if (auto && uiPiece == null) "Paint (Auto)" else "Paint", canPaint, { paintAuto(1) }, Modifier.weight(1f).height(54.dp))
+                EaselWoodButton("Paint 4", canPaint, { paintAuto(4) }, Modifier.width(118.dp).height(54.dp))
+            } else {
+                EaselGoldButton(if (running) "Restyling…" else "Restyle", canPaint && (result ?: source) != null,
+                    { source = result ?: source; generate(1) }, Modifier.weight(1f).height(54.dp))
+            }
+        }
+    }
+
+    if (showLora) {
+        LoraDialog(onDismiss = {
+            showLora = false
+            loraCount = LoraLibrary.selection(context).size
+            enhance = EaselStyles.enhance(context)
+            activeStyle = EaselStyles.active(context)
+        })
+    }
+    if (showStyles) {
+        val names = remember { EaselStyles.names(context) }
+        AlertDialog(
+            onDismissRequest = { showStyles = false },
+            title = { Text("Style") },
+            text = {
+                Column {
+                    (listOf<String?>(null) + names).forEach { n ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                activeStyle = n; EaselStyles.setActive(context, n); showStyles = false
+                            }.padding(vertical = 12.dp),
+                        ) {
+                            Text(n ?: "No style", modifier = Modifier.weight(1f), fontWeight = if (activeStyle == n) FontWeight.Bold else FontWeight.Normal)
+                        }
+                    }
+                    if (names.isEmpty()) Text("No styles yet. Save one in LoRA, or ask Claude.", fontSize = 13.sp, color = SInkSoft)
+                }
+            },
+            confirmButton = { TextButton(onClick = { showStyles = false }) { Text("Close") } },
+        )
+    }
+    if (showTune) {
+        ModalBottomSheet(onDismissRequest = { showTune = false; persist() }, containerColor = SCream) {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Tune", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = SInk)
+                Text("Steps: $steps (more = finer, slower)", color = SInk)
+                Slider(value = steps.toFloat(), onValueChange = { steps = it.roundToInt() }, valueRange = 4f..50f)
+                Text("Prompt strength (CFG): ${"%.1f".format(cfg)}", color = SInk)
+                Slider(value = cfg, onValueChange = { cfg = (it * 2).roundToInt() / 2f }, valueRange = 1f..15f)
+                Text("Sampler", color = SInk)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SCHEDULERS.forEach { s -> FilterChip(selected = scheduler == s, onClick = { scheduler = s }, label = { Text(s) }) }
+                }
+                OutlinedTextField(
+                    value = seedText,
+                    onValueChange = { v -> seedText = v.filter { it.isDigit() } },
+                    label = { Text("Seed (empty = random)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+
+@Composable
+internal fun easelFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = SCard, unfocusedContainerColor = SCard, disabledContainerColor = SCard,
+    focusedTextColor = SInk, unfocusedTextColor = SInk, disabledTextColor = SInkSoft,
+    focusedPlaceholderColor = SInkSoft, unfocusedPlaceholderColor = SInkSoft,
+    focusedLabelColor = STeal, unfocusedLabelColor = SInkSoft,
+    focusedBorderColor = STeal, unfocusedBorderColor = Color(0xFFB9A992),
+    cursorColor = STeal,
+)
+
+
+/** One tool tile in the Edit and Video tabs. */
+data class EaselTool(val name: String, val desc: String, val enabled: Boolean, val selected: Boolean = false, val onClick: () -> Unit)
+
+@Composable
+fun EaselToolGrid(tools: List<EaselTool>) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        tools.chunked(2).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                row.forEach { t ->
+                    Column(
+                        Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                            .background(if (t.selected) Color(0xFFE3F0F3) else Color.White)
+                            .border(if (t.selected) 2.dp else 1.dp, if (t.selected) Color(0xFF145F74) else Color(0xFFD6C8B3), RoundedCornerShape(14.dp))
+                            .clickable(enabled = t.enabled) { t.onClick() }.padding(12.dp),
+                    ) {
+                        Text(t.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = if (t.enabled) Color(0xFF1A1410) else Color(0x661A1410))
+                        Text(t.desc, fontSize = 12.sp, lineHeight = 15.sp, color = if (t.enabled) Color(0xFF4A3F35) else Color(0x554A3F35))
+                    }
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}

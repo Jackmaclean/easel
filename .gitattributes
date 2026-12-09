@@ -1,1 +1,2 @@
 *tokenizer.json binary
+app/src/main/assets/easel/lama.mnn filter=lfs diff=lfs merge=lfs -text

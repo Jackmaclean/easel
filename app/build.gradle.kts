@@ -2,40 +2,21 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
-    alias(libs.plugins.ktlint)
-    alias(libs.plugins.detekt)
 }
 
-ktlint {
-    android.set(true)
-    version.set("1.8.0")
-    ignoreFailures.set(false)
-    filter {
-        exclude { it.file.path.contains("/build/") }
-        exclude { it.file.path.contains("/cpp/3rdparty/") }
-    }
-}
 
-detekt {
-    toolVersion = "1.23.7"
-    config.setFrom("$projectDir/detekt.yml")
-    buildUponDefaultConfig = true
-    parallel = true
-    baseline = file("$projectDir/detekt-baseline.xml")
-    source.setFrom(files("src/main/java", "src/main/kotlin"))
-}
 
 android {
     namespace = "io.github.xororz.localdream"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "io.github.xororz.localdream"
+        applicationId = "com.geoffrey.atelier"
         minSdk = 28
 //        minSdk = 31
         targetSdk = 37
-        versionCode = 74
-        versionName = "3.0.0-alpha.8"
+        versionCode = 137
+        versionName = "1.27"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -118,7 +99,7 @@ androidComponents {
         variant.outputs.forEach { output ->
             val versionName = output.versionName.orNull
             if (output is com.android.build.api.variant.impl.VariantOutputImpl) {
-                output.outputFileName.set("LocalDream_armv8a_$versionName.apk")
+                output.outputFileName.set("Easel-$versionName.apk")
             }
         }
     }
@@ -139,6 +120,8 @@ dependencies {
     implementation(libs.androidx.graphics.shapes)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.okhttp)
+    implementation("com.caverock:androidsvg-aar:1.4")
+    implementation("androidx.documentfile:documentfile:1.1.0")
     implementation(libs.androidx.material.icons.core)
     implementation(libs.androidx.material.icons.extended)
     implementation(libs.androidx.datastore.preferences)
@@ -162,5 +145,4 @@ dependencies {
 
     // Adds the ktlint-rule wrappers to detekt; we only enable UnusedImports
     // (the standalone ktlint plugin's no-unused-imports does not flag them).
-    detektPlugins(libs.detekt.formatting)
 }

@@ -58,14 +58,9 @@ private inline val ThemeState.systemFollowsDark: Boolean
 @Composable
 fun LocalDreamTheme(themeState: ThemeState, content: @Composable () -> Unit) {
     val darkTheme = themeState.systemFollowsDark
-    val colorScheme = when {
-        themeState.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-
-        else -> themeState.preset.scheme(darkTheme)
-    }
+    // Easel: one house color scheme (light/dark); wallpaper colors and the
+    // old presets are no longer used.
+    val colorScheme = easelDayScheme  // Easel: one light, high-contrast look, always
 
     MaterialExpressiveTheme(
         colorScheme = colorScheme,

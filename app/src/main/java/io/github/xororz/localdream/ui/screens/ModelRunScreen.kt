@@ -115,6 +115,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
@@ -374,6 +375,8 @@ fun ModelRunScreen(
     // begins). Gates tokenizer calls: "checking finished" alone also covers
     // the failure case, where firing tokenize requests is pointless.
     var backendReady by remember { mutableStateOf(false) }
+    // Easel: lets the Create screen hand over a prompt and start generation here.
+    val easelGenerateRef = remember { mutableStateOf<(() -> Unit)?>(null) }
 
     LaunchedEffect(Unit) {
         if (isRemote) {
@@ -428,6 +431,7 @@ fun ModelRunScreen(
     var pendingResolution by remember { mutableStateOf<Resolution?>(null) }
     var backendRestartTrigger by remember { mutableIntStateOf(0) }
     var showAdvancedSettings by remember { mutableStateOf(false) }
+    var showLoraDialog by remember { mutableStateOf(false) }
 
     var isPreviewMode by remember { mutableStateOf(false) }
     val preferences = remember {
@@ -497,6 +501,16 @@ fun ModelRunScreen(
         embeddingSuggestionsFor = { embeddingSuggestionsFor(it) },
     )
     promptField.autocompleteAvailable = tagAutocompleteAvailable
+    LaunchedEffect(backendReady) {
+        if (backendReady) {
+            io.github.xororz.localdream.data.EaselHandoff.take(modelId)?.let { handoff ->
+                kotlinx.coroutines.delay(400)
+                promptField.replaceText(handoff)
+                kotlinx.coroutines.delay(300)
+                easelGenerateRef.value?.invoke()
+            }
+        }
+    }
     negativePromptField.autocompleteAvailable = tagAutocompleteAvailable
 
     LaunchedEffect(promptField.isFocused, negativePromptField.isFocused) {
@@ -2019,6 +2033,26 @@ fun ModelRunScreen(
                                         }
                                     }
                                 }
+                                if (model?.runOnCpu == true && model?.isSdxl != true) {
+                                    TextButton(
+                                        onClick = { showLoraDialog = true },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    ) {
+                                        val n = remember(showLoraDialog) {
+                                            io.github.xororz.localdream.data.LoraLibrary.selection(context).size
+                                        }
+                                        val enh = remember(showLoraDialog) {
+                                            io.github.xororz.localdream.data.EaselStyles.enhance(context)
+                                        }
+                                        Text(
+                                            (if (n > 0) "LoRA ($n)" else "LoRA") + (if (enh) " ✦" else ""),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                    }
+                                }
+                                if (showLoraDialog) {
+                                    LoraDialog(onDismiss = { showLoraDialog = false })
+                                }
                                 TextButton(
                                     onClick = { showAdvancedSettings = true },
                                     contentPadding = PaddingValues(
@@ -2185,8 +2219,8 @@ fun ModelRunScreen(
                             },
                         )
 
-                        Button(
-                            onClick = {
+                        val easelGenerate: () -> Unit = {
+
                                 focusManager.clearFocus()
                                 pendingUltrafix = false
                                 Log.d(
@@ -2356,7 +2390,10 @@ fun ModelRunScreen(
                                         "all batches completed, isRunning set to false",
                                     )
                                 }
-                            },
+                        }
+                        easelGenerateRef.value = easelGenerate
+                        Button(
+                            onClick = easelGenerate,
                             enabled = serviceState !is GenerationState.Progress &&
                                 !isRunning && !isUpscaling && !isUltrafixPreparing &&
                                 (selectedImageUri == null || base64EncodeDone),
@@ -2780,22 +2817,42 @@ fun ModelRunScreen(
                     title = {
                         // Hide title when collapsed
                         if (scrollBehavior.state.collapsedFraction < 0.5f) {
+                            val easelThumb = remember(modelId) {
+                                io.github.xororz.localdream.data.EaselModels.thumb(context, modelId)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (easelThumb != null) {
+                                androidx.compose.foundation.Image(
+                                    bitmap = easelThumb.asImageBitmap(),
+                                    contentDescription = null,
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                    modifier = Modifier.size(52.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp)),
+                                )
+                            } else {
+                                androidx.compose.foundation.Image(
+                                    painter = androidx.compose.ui.res.painterResource(io.github.xororz.localdream.R.drawable.ic_launcher_foreground),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(52.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
                             Column {
                                 Text(
                                     text = model?.name ?: "Running Model",
-                                    fontWeight = FontWeight.Normal,
+                                    fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false,
                                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                                 )
                                 Text(
-                                    text = model?.description ?: "",
+                                    text = "Easel studio · " + (if (model?.runOnCpu == true) "GPU / CPU" else "NPU"),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     softWrap = false,
                                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                                 )
+                            }
                             }
                         }
                     },

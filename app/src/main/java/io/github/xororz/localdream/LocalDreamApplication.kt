@@ -24,6 +24,18 @@ class LocalDreamApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Keep the last crash so the Claude tab can show it (and it can be pasted to Claude).
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            runCatching {
+                val sw = java.io.StringWriter(); e.printStackTrace(java.io.PrintWriter(sw))
+                java.io.File(filesDir, "easel_crash.txt").writeText(
+                    "Easel ${BuildConfig.VERSION_NAME} · " + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date()) +
+                        " · thread ${t.name}\n" + sw.toString().take(6000),
+                )
+            }
+            prev?.uncaughtException(t, e)
+        }
         startMigration()
     }
 

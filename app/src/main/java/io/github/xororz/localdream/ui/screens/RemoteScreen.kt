@@ -70,6 +70,7 @@ import io.github.xororz.localdream.data.RemoteRepository
 import io.github.xororz.localdream.navigation.popBackStackIfResumed
 import io.github.xororz.localdream.remote.RemoteProtocol
 import io.github.xororz.localdream.service.BackendService
+import io.github.xororz.localdream.service.RelayBridgeService
 import io.github.xororz.localdream.service.RemoteHostService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -150,6 +151,107 @@ fun RemoteScreen(navController: NavController, modifier: Modifier = Modifier) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
+            // === Claude link (Atelier) ===
+            Column {
+                val relayPrefs = remember {
+                    context.getSharedPreferences(RelayBridgeService.PREFS, android.content.Context.MODE_PRIVATE)
+                }
+                var relayUrl by remember {
+                    mutableStateOf(relayPrefs.getString(RelayBridgeService.KEY_URL, "") ?: "")
+                }
+                var relayToken by remember {
+                    mutableStateOf(relayPrefs.getString(RelayBridgeService.KEY_TOKEN, "") ?: "")
+                }
+                val relayState by RelayBridgeService.state.collectAsState()
+                SectionHeader(icon = Icons.Default.Wifi, title = "Claude link")
+                Text(
+                    "Lets Claude send image jobs to this phone. Paste the relay address and token Claude gave you.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 12.dp),
+                )
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = relayUrl,
+                            onValueChange = { relayUrl = it.trim() },
+                            label = { Text("Relay address") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = relayToken,
+                            onValueChange = { relayToken = it.trim() },
+                            label = { Text("Token") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            "Status: $relayState",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        val watchScope = rememberCoroutineScope()
+                        var watchLabel by remember {
+                            mutableStateOf(
+                                io.github.xororz.localdream.service.EaselImport.watchTree(context)
+                                    ?.lastPathSegment?.substringAfter(':') ?: "not set",
+                            )
+                        }
+                        val treePicker = androidx.activity.compose.rememberLauncherForActivityResult(
+                            androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
+                        ) { uri ->
+                            if (uri != null) {
+                                io.github.xororz.localdream.service.EaselImport.setWatchTree(context, uri)
+                                watchLabel = uri.lastPathSegment?.substringAfter(':') ?: "set"
+                                watchScope.launch {
+                                    val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        io.github.xororz.localdream.service.EaselImport.scanWatchFolder(context)
+                                    }
+                                    Toast.makeText(context, "Watch folder: $r", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                        Text(
+                            "Watch folder: $watchLabel — put .safetensors models and LoRAs anywhere in it and Easel imports them.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        OutlinedButton(
+                            onClick = { treePicker.launch(null) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Choose watch folder") }
+                        if (relayState == "Off" || relayState.startsWith("Missing") ||
+                            relayState.startsWith("Relay rejected")
+                        ) {
+                            Button(
+                                onClick = {
+                                    relayPrefs.edit()
+                                        .putString(RelayBridgeService.KEY_URL, relayUrl)
+                                        .putString(RelayBridgeService.KEY_TOKEN, relayToken)
+                                        .apply()
+                                    RelayBridgeService.start(context)
+                                },
+                                enabled = relayUrl.isNotEmpty() && relayToken.isNotEmpty(),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("Connect to Claude") }
+                        } else {
+                            OutlinedButton(
+                                onClick = { RelayBridgeService.stop(context) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("Disconnect") }
+                        }
+                    }
+                }
+            }
+
             // === Host mode (this device runs the models) ===
             Column {
                 SectionHeader(

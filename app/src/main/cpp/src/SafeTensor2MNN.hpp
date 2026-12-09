@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -15,6 +16,7 @@
 #include "FloatConversion.hpp"
 #include "LoraMapping.hpp"
 #include "SDStructure.hpp"
+#include "InpaintStructure.hpp"
 #include "SafeTensorReader.hpp"
 
 struct Shape {
@@ -384,10 +386,28 @@ void generateMNNModels(const std::string &dir,
   std::cout << "Generating CLIP model..." << std::endl;
   generateClipModel(dir, safetensor_file, clip_skip_2, loras, lora_weights);
 
-  std::cout << "Generating UNet model..." << std::endl;
-  generateModel(dir, safetensor_file, "unet", unet_structure, loras,
-                lora_weights);
-  patchModel(dir, safetensor_file, "unet", unet_small_weights);
+  bool inpaint = false;
+  {
+    SafeTensorReader probe(dir + "/" + safetensor_file);
+    auto shp = probe.shapeOf("model.diffusion_model.input_blocks.0.0.weight");
+    inpaint = shp.size() == 4 && shp[1] == 9;
+  }
+  if (inpaint) {
+    std::cout << "Generating UNet model (inpainting, 9 channels)..." << std::endl;
+    std::filesystem::copy_file(dir + "/unet_inpaint.mnn", dir + "/unet.mnn",
+                               std::filesystem::copy_options::overwrite_existing);
+    generateModel(dir, safetensor_file, "unet", unetInpaintStructure(), loras,
+                  lora_weights);
+    patchModel(dir, safetensor_file, "unet", unet_inpaint_small_weights);
+    std::ofstream(dir + "/inpaint").close();
+  } else {
+    std::cout << "Generating UNet model..." << std::endl;
+    generateModel(dir, safetensor_file, "unet", unet_structure, loras,
+                  lora_weights);
+    patchModel(dir, safetensor_file, "unet", unet_small_weights);
+  }
+  std::error_code rm_ec;
+  std::filesystem::remove(dir + "/unet_inpaint.mnn", rm_ec);
 
   std::cout << "Generating VAE Decoder model..." << std::endl;
   generateModel(dir, safetensor_file, "vae_decoder", vae_decoder_structure);
