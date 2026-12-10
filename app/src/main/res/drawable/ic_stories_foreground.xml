@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Easel Stories: an open book with a small picture on the left page -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#7A4A1E" android:pathData="M24,36 L54,40 L84,36 L84,76 L54,80 L24,76 Z"/>
+    <path android:fillColor="#FFFDF8" android:pathData="M27,38 L52,41.5 L52,76.5 L27,73 Z"/>
+    <path android:fillColor="#FFFDF8" android:pathData="M56,41.5 L81,38 L81,73 L56,76.5 Z"/>
+    <path android:fillColor="#9CC7E8" android:pathData="M31,44 L48,46.3 L48,60 L31,57.7 Z"/>
+    <path android:fillColor="#5E9B57" android:pathData="M31,57.7 L36,51 L41,56 L44,53 L48,58 L48,60 Z"/>
+    <path android:fillColor="#F2C14E" android:pathData="M42,48.5 m-2,0 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0"/>
+    <path android:strokeColor="#B9A88F" android:strokeWidth="1.4" android:pathData="M31,63 L48,65.3 M31,67 L46,69 M60,46 L77,43.7 M60,50.5 L77,48.2 M60,55 L77,52.7 M60,59.5 L77,57.2 M60,64 L74,62.1"/>
+</vector>

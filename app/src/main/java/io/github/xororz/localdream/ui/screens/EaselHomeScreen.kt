@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.27"
+private const val WHATS_NEW_VERSION = "1.28"
 private val WHATS_NEW = listOf(
+    "New in 1.28" to "Easel Stories: a new app icon on your home screen. Play any story; the on-phone storyteller writes it and Easel paints every scene by itself (no picture prompts to write). Characters keep their looks.",
     "New in 1.27" to "Guide cut-outs follow the guide line exactly by default (no grey rim).",
     "New in 1.26" to "Claude's game art can be cut out along its own guide drawing: exact shapes, nothing lost, nothing extra.",
     "New in 1.23" to "ControlNet uses much less memory (its 8-bit weights stay 8-bit on the GPU), so Android no longer closes Easel when ControlNet starts.",

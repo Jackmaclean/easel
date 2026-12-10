@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Infinite Worlds</title>
+  <link rel="stylesheet" href="styles.css">
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+</head>
+<body>
+  <!-- Home Screen -->
+  <div id="home-screen" class="screen active">
+    <header class="hero">
+      <div class="logo">
+        <svg width="80" height="40" viewBox="0 0 200 100">
+          <text x="10" y="60" font-family="Cinzel" font-size="36" fill="#e8c547" stroke="#8b6914" stroke-width="1">∞</text>
+          <text x="50" y="55" font-family="Cinzel" font-size="28" fill="#e8c547">WORLDS</text>
+        </svg>
+        <h1>INFINITE WORLDS</h1>
+      </div>
+      <p class="tagline">The AI game with unlimited freedom</p>
+      <button id="play-now-btn" class="gold-btn large">Play now</button>
+    </header>
+    <section class="features">
+      <div class="feature">
+        <h2>Cutting edge AI technology</h2>
+        <p>Infinite Worlds makes use of advanced AI to create amazing adventures and stories. (Image generation coming soon — add it yourself!)</p>
+      </div>
+      <div class="feature">
+        <h2>Do whatever you want</h2>
+        <p>When playing an adventure, you can do literally whatever you want (or at least you can try to — your character might fail!). The AI will make sense of your actions and build a compelling story.</p>
+      </div>
+      <div class="feature">
+        <h2>Create your own worlds — in minutes!</h2>
+        <p>Build your own adventures and share them. Whether a rom-com in a zombie world or a detective story in space, the AI understands the context you give it.</p>
+      </div>
+    </section>
+    <footer>
+      <p>© Friendly Fox Games inspired clone, 2026 · Text-only version (no image gen yet)</p>
+    </footer>
+  </div>
+
+  <!-- World Browser -->
+  <div id="world-browser" class="screen">
+    <header class="app-header">
+      <button class="back-btn" data-target="home-screen">← Home</button>
+      <h2>Choose a World</h2>
+      <button id="create-world-btn" class="gold-btn">Create your own</button>
+    </header>
+    <div class="world-tabs">
+      <button class="tab active" data-tab="examples">Example Worlds</button>
+      <button class="tab" data-tab="yours">Your Worlds</button>
+    </div>
+    <div id="world-list" class="world-list"></div>
+  </div>
+
+  <!-- Create World Modal -->
+  <div id="create-modal" class="modal hidden">
+    <div class="modal-content">
+      <h3>Create a New World</h3>
+      <input type="text" id="world-title" placeholder="World Title" />
+      <textarea id="world-prompt" placeholder="Describe your world in a few sentences (genre, setting, character, goals)..." rows="5"></textarea>
+      <div class="modal-actions">
+        <button id="generate-world-btn" class="gold-btn">Generate & Save</button>
+        <button class="cancel-btn" data-close="create-modal">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Screen -->
+  <div id="game-screen" class="screen">
+    <header class="game-header">
+      <div id="game-title">World Name — Character, turn 1</div>
+      <button id="menu-btn" class="icon-btn">☰</button>
+    </header>
+    <div class="game-layout">
+      <div class="story-panel">
+        <div id="story-history" class="story-history"></div>
+        <div id="suggested-actions" class="suggested"></div>
+        <div class="input-area">
+          <label>Or type any action you want:</label>
+          <textarea id="action-input" placeholder="What do you do?" rows="3"></textarea>
+          <div id="storyteller-input-wrapper" class="hidden">
+            <label>and/or tell the AI what should happen next:</label>
+            <textarea id="storyteller-input" rows="2"></textarea>
+          </div>
+          <button id="take-action-btn" class="gold-btn">→ Take action</button>
+          <div class="turn-controls">
+            <button id="prev-turn-btn">← Previous turn</button>
+            <button id="regen-btn">↻ Regenerate turn</button>
+          </div>
+        </div>
+      </div>
+      <div class="image-panel">
+        <div class="image-placeholder">
+          <div class="placeholder-content">
+            <span class="big-icon">🖼️</span>
+            <p>Image generation<br>coming soon</p>
+            <small>Add your own image gen here</small>
+          </div>
+        </div>
+        <div id="image-subject" class="image-subject">Scene</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Menu -->
+  <div id="game-menu" class="menu hidden">
+    <div class="menu-content">
+      <h3>Menu</h3>
+      <button data-action="new-adventure">Start new adventure</button>
+      <button data-action="create">Create your own adventure</button>
+      <button data-action="save">Save game</button>
+      <button data-action="load">Load game</button>
+      <button data-action="restart">Restart adventure</button>
+      <button data-action="storyteller">Storyteller mode: <span id="storyteller-status">Off</span></button>
+      <button data-action="model">AI Model: <span id="model-name">Mock Storyteller</span></button>
+      <button data-action="download">Download story as text</button>
+      <button class="cancel-btn" data-close="game-menu">Close</button>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

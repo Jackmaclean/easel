@@ -58,6 +58,23 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".StoriesActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden"
+            android:exported="true"
+            android:icon="@mipmap/ic_stories"
+            android:roundIcon="@mipmap/ic_stories"
+            android:label="Easel Stories"
+            android:screenOrientation="portrait"
+            android:taskAffinity="io.github.xororz.localdream.stories"
+            android:theme="@style/Theme.LocalDream"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".service.BackendService"
             android:enabled="true"

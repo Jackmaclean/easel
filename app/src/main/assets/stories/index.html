@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Easel Stories</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Home -->
+  <div id="home-screen" class="screen active">
+    <header class="hero">
+      <div class="logo-mark">📖</div>
+      <h1>Easel Stories</h1>
+      <p class="tagline">Play any story. Easel paints every scene.</p>
+      <button id="play-now-btn" class="gold-btn large">Play now</button>
+    </header>
+    <div id="status-box" class="status-box hidden"></div>
+    <section class="features">
+      <div class="feature">
+        <h2>Do whatever you want</h2>
+        <p>Type any action. The storyteller makes sense of it and the story goes on. Your character can fail.</p>
+      </div>
+      <div class="feature">
+        <h2>Every scene gets a picture</h2>
+        <p>The storyteller tells Easel what you see. Easel picks the model, keeps your characters looking the same and paints it on your phone.</p>
+      </div>
+      <div class="feature">
+        <h2>Make your own worlds</h2>
+        <p>Write a few lines about the setting and who you play. Pick an art style. Done.</p>
+      </div>
+    </section>
+    <footer>All on your phone. No account, no internet needed after setup.</footer>
+  </div>
+
+  <!-- World browser -->
+  <div id="world-browser" class="screen">
+    <header class="app-header">
+      <button class="back-btn" data-target="home-screen">←</button>
+      <h2>Choose a world</h2>
+      <button id="create-world-btn" class="gold-btn small">+ New</button>
+    </header>
+    <div class="world-tabs">
+      <button class="tab active" data-tab="examples">Examples</button>
+      <button class="tab" data-tab="yours">Your worlds</button>
+    </div>
+    <div id="world-list" class="world-list"></div>
+  </div>
+
+  <!-- Create world -->
+  <div id="create-modal" class="modal hidden">
+    <div class="modal-content">
+      <h3 id="create-heading">New world</h3>
+      <label>Title</label>
+      <input type="text" id="world-title" placeholder="The Lighthouse Keeper" maxlength="60" />
+      <label>The setting and your goal</label>
+      <textarea id="world-prompt" rows="5" placeholder="Genre, place, who is around, what you want. Example: A storm-wrecked island in 1890. You keep the lighthouse. Ships keep vanishing and the new assistant knows more than she says."></textarea>
+      <label>Who you play</label>
+      <input type="text" id="world-hero" placeholder="Name (example: Mara)" maxlength="40" />
+      <input type="text" id="world-look" placeholder="Looks, optional (example: old woman, grey braid, oilskin coat)" maxlength="140" />
+      <label>Art style</label>
+      <div id="style-chips" class="chips"></div>
+      <label>Picture shape</label>
+      <div id="shape-chips" class="chips"></div>
+      <label class="check"><input type="checkbox" id="world-fast" checked> Fast pictures (about 30–60 s each)</label>
+      <div class="modal-actions">
+        <button id="save-world-btn" class="gold-btn">Save world</button>
+        <button class="plain-btn" data-close="create-modal">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game -->
+  <div id="game-screen" class="screen">
+    <header class="game-header">
+      <button class="back-btn" data-target="world-browser">←</button>
+      <div id="game-title">World</div>
+      <button id="menu-btn" class="icon-btn">☰</button>
+    </header>
+    <div id="story-history" class="story-history"></div>
+    <div class="input-area">
+      <div id="suggested-actions" class="suggested"></div>
+      <textarea id="action-input" placeholder="What do you do? Type anything." rows="2"></textarea>
+      <div id="storyteller-input-wrapper" class="hidden">
+        <textarea id="storyteller-input" rows="2" placeholder="Storyteller: tell the AI what should happen next"></textarea>
+      </div>
+      <div class="action-row">
+        <button id="prev-turn-btn" class="plain-btn" title="Undo the last turn">↶ Undo</button>
+        <button id="regen-btn" class="plain-btn" title="Write the last turn again">↻ Again</button>
+        <button id="take-action-btn" class="gold-btn">Go →</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Menu -->
+  <div id="game-menu" class="modal hidden">
+    <div class="modal-content menu-content">
+      <h3>Menu</h3>
+      <button data-action="storyteller">Storyteller mode: <b id="storyteller-status">Off</b></button>
+      <button data-action="style">Art style: <b id="style-name">Painted</b></button>
+      <button data-action="fast">Fast pictures: <b id="fast-status">On</b></button>
+      <button data-action="pictures">Pictures: <b id="pics-status">On</b></button>
+      <button data-action="copy">Copy the story text</button>
+      <button data-action="restart">Restart this story</button>
+      <button data-action="new">Choose another world</button>
+      <button data-action="easel">Open Easel</button>
+      <div id="engine-note" class="note"></div>
+      <button class="plain-btn" data-close="game-menu">Close</button>
+    </div>
+  </div>
+
+  <!-- Picture viewer -->
+  <div id="viewer" class="viewer hidden">
+    <img id="viewer-img" alt="">
+    <div id="viewer-info" class="viewer-info"></div>
+    <div class="viewer-actions">
+      <button id="viewer-save" class="gold-btn small">Save to Gallery</button>
+      <button id="viewer-redo" class="plain-btn">↻ New picture</button>
+      <button id="viewer-close" class="plain-btn">Close</button>
+    </div>
+  </div>
+
+  <!-- Dialog -->
+  <div id="dialog" class="modal hidden">
+    <div class="modal-content">
+      <p id="dialog-text"></p>
+      <div id="dialog-buttons" class="modal-actions"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -112,7 +112,8 @@ object EaselLlm {
     fun delete(c: Context) = dir(c).deleteRecursively()
 
     /** Runs the model once with any system prompt; returns its raw text, or null when unavailable. */
-    fun chat(c: Context, system: String, user: String, maxTokens: Int = 200, timeoutSec: Long = 180, greedy: Boolean = true): String? {
+    fun chat(c: Context, system: String, user: String, maxTokens: Int = 200, timeoutSec: Long = 180, greedy: Boolean = true,
+             sampling: JSONObject? = null): String? {
         if (!installed(c) || user.isBlank()) return null
         val exe = File(c.applicationInfo.nativeLibraryDir, "libeasel_llm.so")
         if (!exe.exists()) return null
@@ -125,6 +126,8 @@ object EaselLlm {
             val req = JSONObject().put("system", system).put("user", user).put("max_tokens", maxTokens)
             // plans want the single most likely answer: no word penalty (JSON repeats its keys)
             if (greedy) req.put("penalty", 1.0).put("top_k", 1).put("temperature", 0.0)
+            // story writing wants some variety: the caller gives its own sampling
+            sampling?.keys()?.forEach { k -> req.put(k, sampling.get(k)) }
             // the 3B helper reads its weights from storage instead of copying them into memory, so the picture model can stay loaded
             if (d == dir3(c)) req.put("use_mmap", true)
             p.outputStream.use { it.write(req.toString().toByteArray()) }

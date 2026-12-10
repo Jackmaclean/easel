@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.withLock
 object EaselEngine {
     const val STUDIO = "studio"
     const val CLAUDE = "claude"
+    const val STORIES = "stories"
 
     private val lock = Mutex()
     private val _owner = MutableStateFlow<String?>(null)
@@ -26,7 +27,7 @@ object EaselEngine {
     suspend fun <T> use(who: String, block: suspend () -> T): T = lock.withLock {
         _owner.value = who
         try { block() } finally {
-            if (who == CLAUDE) claudeTouched = true
+            if (who != STUDIO) claudeTouched = true
             _owner.value = null
         }
     }
