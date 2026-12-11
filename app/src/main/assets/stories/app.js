@@ -909,12 +909,12 @@ function friendlyMsg(msg) {
 }
 function jobFor(key) { return painting.jobs.find(j => j.key === key); }
 
-const PIC_DEFAULTS = { sdxl_steps: 6, sdxl_cfg: 1, sdxl_scheduler: 'lcm', styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, max_loras: 2, skip_loras: '' };
+const PIC_DEFAULTS = { sdxl_steps: 6, sdxl_cfg: 1, sdxl_scheduler: 'lcm', styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, max_loras: 2, skip_loras: '', safety_mode: 'explicit', safety_negative: null, safety_triggers: '', safety_swap: true };
 function picSettings() {
   const p = Object.assign({}, PIC_DEFAULTS, state.prefs.pics || {});
   const out = Object.assign({}, p);
   if (p.negative == null) delete out.negative;          // engine default
-  ['styles', 'framing', 'skip_lora_words'].forEach(k => { if (p[k] == null) delete out[k]; });
+  ['styles', 'framing', 'skip_lora_words', 'safety_negative'].forEach(k => { if (p[k] == null) delete out[k]; });
   if (!p.quality) delete out.quality;
   return out;
 }
@@ -1280,7 +1280,11 @@ function openSettings() {
   const p = Object.assign({}, PIC_DEFAULTS, state.prefs.pics || {});
   $('s-negative').value = p.negative == null ? (st.default_negative || '') : p.negative;
   $('s-quality').value = p.quality || st.default_quality || '';
-  $('s-safety').textContent = `Only for pictures with sexual or nude words: ${st.safety_negative || 'child-safety words'} are added, and a picture that also names a child or teen is not painted. Normal scenes, kids included, have no limits.`;
+  $('s-safety-mode').value = p.safety_mode || 'explicit';
+  $('s-safety-neg').value = p.safety_negative ?? (st.safety_negative || '');
+  $('s-safety-trig').value = p.safety_triggers || '';
+  $('s-safety-swap').checked = p.safety_swap !== false;
+  $('s-safety').textContent = 'Fixed, cannot be changed: a picture that is sexual and names a child or teen is not painted, and the story AI never writes sexual content with anyone under 18.';
   $('s-fast-steps').value = p.fast_steps; $('s-fast-cfg').value = p.fast_cfg;
   $('s-use-card').checked = p.use_card; $('s-steps').value = p.steps; $('s-cfg').value = p.cfg;
   $('s-scheduler').innerHTML = SCHEDULERS.map(x => `<option${x === p.scheduler ? ' selected' : ''}>${x}</option>`).join('');
@@ -1365,6 +1369,9 @@ function saveSettings() {
     face: $('s-face').checked, loras_auto: $('s-loras-auto').checked, max_loras: parseInt($('s-max-loras').dataset.value, 10),
     skip_loras: $('s-skip').value.split('\n').map(x => x.trim()).filter(Boolean).join(', '),
     skip_lora_words: $('s-skip-words').value.trim() === (st.default_skip_lora_words || '') ? null : $('s-skip-words').value.trim(),
+    safety_mode: $('s-safety-mode').value,
+    safety_negative: $('s-safety-neg').value.trim() === (st.safety_negative || '') ? null : $('s-safety-neg').value.trim(),
+    safety_triggers: $('s-safety-trig').value.trim(), safety_swap: $('s-safety-swap').checked,
     styles: readStyleEditors(),
     framing: (() => {
       const d = st.default_framing || {}, f = { solo: $('s-frame-solo').value.trim(), group: $('s-frame-group').value.trim(), scene: $('s-frame-scene').value.trim() };

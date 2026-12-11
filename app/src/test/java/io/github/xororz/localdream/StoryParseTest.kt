@@ -3,6 +3,7 @@ package io.github.xororz.localdream
 import io.github.xororz.localdream.service.EaselStoryEngine
 import org.json.JSONObject
 import org.junit.Test
+import org.junit.Assert.*
 
 class StoryParseTest {
     @Test fun parsesBadSmallModelAnswer() {
@@ -66,5 +67,16 @@ END: WIN
         var refused = false
         try { EaselStoryEngine.safety("nude, a teen on a bed") } catch (e: IllegalStateException) { refused = true }
         check(refused)
+    }
+
+    @Test fun safetyIsUserControlled() {
+        val off = org.json.JSONObject().put("safety_mode", "off")
+        assertEquals(false, EaselStoryEngine.safety("naked woman, two girls", off).second)
+        val always = org.json.JSONObject().put("safety_mode", "always").put("safety_swap", false)
+        val r = EaselStoryEngine.safety("a picnic with two girls", always)
+        assertEquals(true, r.second); assertTrue(r.first.contains("two girls"))
+        val trig = org.json.JSONObject().put("safety_triggers", "bikini")
+        assertEquals(true, EaselStoryEngine.safety("woman in a bikini", trig).second)
+        try { EaselStoryEngine.safety("nude, a teen", off); fail("must refuse") } catch (e: IllegalStateException) {}
     }
 }

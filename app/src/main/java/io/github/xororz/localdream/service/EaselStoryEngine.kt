@@ -440,10 +440,17 @@ object EaselStoryEngine {
      * Returns the prompt to paint and whether child-safety words go in the negative. A sexual prompt that also names a
      * child is refused. Non-sexual prompts are left alone.
      */
-    fun safety(prompt: String): Pair<String, Boolean> {
-        if (!EXPLICIT.containsMatchIn(prompt)) return prompt to false
-        if (MINOR.containsMatchIn(prompt)) throw IllegalStateException("Not painted: this picture mixes sexual content with a child or teen.")
-        return adultWords(prompt) to true
+    fun safety(prompt: String, set: JSONObject? = null): Pair<String, Boolean> {
+        val sexual = EXPLICIT.containsMatchIn(prompt)
+        // Fixed: a sexual picture that names a child or teen is never painted.
+        if (sexual && MINOR.containsMatchIn(prompt)) throw IllegalStateException("Not painted: this picture mixes sexual content with a child or teen.")
+        // Everything below is the user's choice (Stories Settings > Safety words).
+        val mode = set?.optString("safety_mode", "explicit") ?: "explicit"   // explicit | always | off
+        val custom = set?.optString("safety_triggers", "")?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
+        val triggered = sexual || custom.any { Regex("\\b" + Regex.escape(it) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(prompt) }
+        val guard = when (mode) { "off" -> false; "always" -> true; else -> triggered }
+        val swap = set?.optBoolean("safety_swap", true) ?: true
+        return (if (guard && swap) adultWords(prompt) else prompt) to guard
     }
 
     private fun adultWords(t: String) = t
@@ -545,9 +552,9 @@ object EaselStoryEngine {
         val baseNeg = set.optString("negative").takeIf { set.has("negative") } ?: NEGATIVE
         val styleOv = set.optJSONObject("styles")?.optJSONObject(w.optString("style"))
         val styleNeg = styleOv?.optString("neg")?.takeIf { styleOv.has("neg") } ?: STYLE_NEG[w.optString("style")] ?: ""
-        val (safePrompt, guard) = safety(prompt)
+        val (safePrompt, guard) = safety(prompt, set)
         prompt = safePrompt
-        val negative = listOf(if (guard) SAFETY_NEG else "", baseNeg.take(600), styleNeg, w.optString("negative").take(300))
+        val negative = listOf(if (guard) (set.optString("safety_negative").takeIf { set.has("safety_negative") } ?: SAFETY_NEG) else "", baseNeg.take(600), styleNeg, w.optString("negative").take(300))
             .filter { it.isNotBlank() }.joinToString(", ")
         val started = System.currentTimeMillis()
         val img: Bitmap = EaselEngine.use(EaselEngine.STORIES) {

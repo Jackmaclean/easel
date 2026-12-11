@@ -171,6 +171,14 @@
       <h4>Pictures: prompts</h4>
       <label>Negative prompt (what every story picture leaves out)</label>
       <textarea id="s-negative" rows="4"></textarea>
+      <h3>Safety words</h3>
+      <label>When to add them</label>
+      <select id="s-safety-mode"><option value="explicit">Only sexual or nude pictures (default)</option><option value="always">Every picture</option><option value="off">Never</option></select>
+      <label>Words added to the negative prompt</label>
+      <textarea id="s-safety-neg" rows="2"></textarea>
+      <label>Extra trigger words (comma list, added to the built-in sexual words)</label>
+      <textarea id="s-safety-trig" rows="2" placeholder="e.g. bikini, swimsuit"></textarea>
+      <label class="row"><input type="checkbox" id="s-safety-swap"> Change girl/boy to young woman/man when the words are added</label>
       <p class="muted small" id="s-safety"></p>
       <button class="soft-btn" id="s-neg-reset" style="margin-top:6px">Reset to default</button>
       <label>Quality words (added to every story picture)</label>
