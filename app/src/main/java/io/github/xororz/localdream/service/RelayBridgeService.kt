@@ -365,7 +365,9 @@ class RelayBridgeService : Service() {
         val mask = if (blankInpaint) Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.WHITE) }
             else p.optString("mask_svg").takeIf { it.isNotBlank() }
             ?.let { EaselTools.renderSvg(it, width, height, android.graphics.Color.BLACK) }
-        val loras = parseLoras(p)
+        // SDXL runs without LoRAs in this engine: leave them out instead of failing the job
+        val sdxl = io.github.xororz.localdream.data.EaselModels.isSdxl(this, model)
+        val loras = if (sdxl) null else parseLoras(p)
         var usedControlMode: String? = null
         // ControlNet: the source picture becomes the control picture (and only that, unless asked)
         val ctrlType = p.optString("control_type").takeIf { it.isNotBlank() }
@@ -665,6 +667,8 @@ class RelayBridgeService : Service() {
         val isLora = kind == "install_lora"
         val isEmb = kind == "install_embedding"
         var name = p.optString("name").ifBlank { url.substringAfterLast('/').substringBefore('?') }
+        // ready-made MNN packages (SDXL from Fancy AI, SD 1.5 from Local Dream): unpack while downloading
+        if (!isLora && !isEmb && url.substringBefore('?').endsWith(".zip", true)) return installZipModel(relay, id, url, name)
         if (!name.endsWith(".safetensors", true)) name += ".safetensors"
         name = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val what = if (isLora) "LoRA" else if (isEmb) "embedding" else "model"
@@ -702,6 +706,59 @@ class RelayBridgeService : Service() {
         target.delete()
         return null to JSONObject().put("installed", r.isSuccess).put("model_id", r.getOrNull() ?: JSONObject.NULL)
             .put("error", r.exceptionOrNull()?.message ?: JSONObject.NULL)
+    }
+
+    /**
+     * Installs a ready-made MNN model package (.zip) by streaming it straight into the models folder, so it needs no
+     * extra space for the zip. SDXL packages carry an "SDXL" marker; SD 1.5 CPU packages get a "finished" marker.
+     */
+    private suspend fun installZipModel(relay: String, id: String, url: String, name0: String): Pair<String?, JSONObject> {
+        val modelId = EaselImport.modelIdFor(name0.removeSuffix(".zip").removeSuffix(".ZIP") + ".x")
+        val dir = File(io.github.xororz.localdream.data.Model.getModelsDir(this), modelId)
+        if (File(dir, "SDXL").exists() || File(dir, "finished").exists())
+            return null to JSONObject().put("installed", true).put("model_id", modelId).put("note", "already installed")
+        val tmp = File(dir.parentFile, "$modelId.part").apply { deleteRecursively(); mkdirs() }
+        setState("Job $id: downloading and unpacking $modelId")
+        var bytes = 0L; var lastPost = 0L
+        try {
+            EaselImport.heavy.withLock {
+                val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                conn.connectTimeout = 20_000; conn.readTimeout = 120_000; conn.instanceFollowRedirects = true
+                conn.inputStream.use { raw ->
+                    val counting = object : java.io.FilterInputStream(raw.buffered(1 shl 20)) {
+                        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) bytes += it }
+                    }
+                    java.util.zip.ZipInputStream(counting).use { zip ->
+                        var e = zip.nextEntry
+                        while (e != null) {
+                            val fname = e.name.substringAfterLast('/')
+                            if (!e.isDirectory && fname.isNotEmpty() && !fname.startsWith(".") && !e.name.contains("__MACOSX")) {
+                                File(tmp, fname).outputStream().buffered(1 shl 20).use { zip.copyTo(it) }
+                            }
+                            val now = System.currentTimeMillis()
+                            if (now - lastPost > 3000) {
+                                lastPost = now
+                                runCatching { post("$relay/progress/$id", JSONObject().put("downloaded_mb", bytes / 1_000_000).put("file", fname)) }
+                                setState("Job $id: $modelId ${bytes / 1_000_000} MB")
+                            }
+                            e = zip.nextEntry
+                        }
+                    }
+                }
+            }
+            val sdxl = File(tmp, "SDXL").exists()
+            if (!File(tmp, "unet.mnn").exists() && !sdxl) throw IllegalStateException("not an MNN model package (no unet.mnn)")
+            if (!sdxl) File(tmp, "finished").createNewFile()
+            dir.deleteRecursively()
+            if (!tmp.renameTo(dir)) throw IllegalStateException("could not move the model into place")
+            io.github.xororz.localdream.data.ModelRepository.getInstance(this).refreshAllModels()
+            return null to JSONObject().put("installed", true).put("model_id", modelId).put("type", if (sdxl) "sdxl" else "sd15")
+                .put("size_mb", io.github.xororz.localdream.data.EaselModels.sizeBytes(this, modelId) / 1_000_000)
+                .put("note", if (sdxl) "SDXL runs on CPU/GPU here; no LoRAs; draw at 1024 (e.g. 1024x1024, 1024x768)" else "")
+        } catch (e: Exception) {
+            tmp.deleteRecursively()
+            throw IllegalStateException("zip install failed after ${bytes / 1_000_000} MB: ${e.message}")
+        }
     }
 
     /** Installs ControlNet types on the phone (download ~720 MB each, converted to ~400 MB 8-bit MNN). */

@@ -58,6 +58,13 @@ END: WIN
         val p2 = EaselStoryEngine.buildPrompt(w, "two girls in smoke, temple", "scene")
         println(p1); println(p2)
         check(p1.contains("full body") && !p1.contains("portrait")) { p1 }
-        check(!p2.contains("girls") && p2.contains("young women")) { p2 }
+        check(p2.contains("two girls")) { "normal scenes are left alone: $p2" }
+        // child safety only for sexual pictures
+        check(EaselStoryEngine.safety("a family picnic, a little girl with a kite").second.not())
+        val (sp, guard) = EaselStoryEngine.safety("naked woman, two girls, bedroom")
+        check(guard && sp.contains("young women") && !sp.contains("girls")) { sp }
+        var refused = false
+        try { EaselStoryEngine.safety("nude, a teen on a bed") } catch (e: IllegalStateException) { refused = true }
+        check(refused)
     }
 }

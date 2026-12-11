@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.29"
+private const val WHATS_NEW_VERSION = "1.42"
 private val WHATS_NEW = listOf(
+    "New in 1.42" to "Storage screen (Models tab, Storage button): see what uses space and delete it. SDXL models: Claude can install ready-made SDXL packages; they run on CPU/GPU at 1024 px (no LoRAs).",
     "New in 1.29" to "Easel Stories looks like a chat app now and has the full Infinite Worlds feature set: success or fail, place and time, secrets, tracked items, events, skills, a character sheet with portraits, story summary, AI world builder, picture options, story copies, PDF and world sharing.",
     "New in 1.28" to "Easel Stories: a new app icon on your home screen. Play any story; the on-phone storyteller writes it and Easel paints every scene by itself (no picture prompts to write). Characters keep their looks.",
     "New in 1.27" to "Guide cut-outs follow the guide line exactly by default (no grey rim).",
@@ -442,6 +443,8 @@ private fun LibraryTab(navController: NavController, goCreate: () -> Unit) {
     }
 
     var showMix by remember { mutableStateOf(false) }
+    var showStorage by remember { mutableStateOf(false) }
+    if (showStorage) EaselStorageDialog(onClose = { showStorage = false; scope.launch { repo.refreshAllModels() }; loras = LoraLibrary.list(context) })
     var cardTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     var cardTick by remember { mutableIntStateOf(0) }
     cardTarget?.let { (k, id, t) -> EaselCardDialog(k, id, t) { cardTarget = null; cardTick++ } }
@@ -479,7 +482,9 @@ private fun LibraryTab(navController: NavController, goCreate: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Header("Models")
+        Header("Models") {
+            OutlinedButton(onClick = { showStorage = true }) { Text("Storage", color = Teal) }
+        }
         Row(
             modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
                 .background(Color(0xFFF1E8DA)).padding(4.dp),

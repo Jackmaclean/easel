@@ -114,6 +114,7 @@ object EaselStoryEngine {
             .put("fast", EaselLlm.fastInstalled(c))
             .put("models", names.size)
             .put("model_names", JSONArray(names))
+            .put("sdxl_models", JSONArray(names.filter { EaselModels.isSdxl(c, it) }))
             .put("lcm", LoraLibrary.resolve(c, "lcm_lora") != null)
             .put("styles", JSONArray(STYLES.keys.toList()))
             .put("default_styles", JSONObject().apply { STYLES.forEach { (k, v) -> put(k, JSONObject().put("words", v).put("neg", STYLE_NEG[k] ?: "")) } })
@@ -128,8 +129,7 @@ object EaselStoryEngine {
     // ------------------------------------------------------------------ the storyteller
 
     /** Always added to the storyteller's instructions, also when the player edits them. */
-    private const val ADULTS_RULE = "Every character is an adult unless the world clearly says otherwise, and there is never " +
-        "sexual content involving anyone under 18."
+    private const val ADULTS_RULE = "Characters can be any age, but there is never sexual content involving anyone under 18."
 
     const val SYSTEM = "You are the storyteller of an interactive story game. The player plays the main character, " +
         "and you always write to the player as \"you\" (\"you open the door\"). Never call the player \"the hero\" or " +
@@ -416,9 +416,6 @@ object EaselStoryEngine {
             }
         }
         val solo = looks.size == 1 && focus.isNotEmpty() && !focus.equals("scene", true)
-        // pictures show adults: "girl"/"boy" become young woman/man
-        tags = adultWords(tags)
-        looks.keys.toList().forEach { k -> looks[k] = adultWords(looks.getValue(k)) }
         val scene = tags.split(' ').take(if (looks.isEmpty()) 36 else 26).joinToString(" ")
         val people = looks.values.joinToString(", ") { it.split(' ').take(16).joinToString(" ").trimEnd(',', '.') }
         val extra = w.optString("extra_style").trim()
@@ -430,6 +427,23 @@ object EaselStoryEngine {
         }
         return listOf(style, framing, people, scene, extra, w.optString("quality", QUALITY))
             .filter { it.isNotBlank() }.joinToString(", ")
+    }
+
+    // ---- child safety, only for sexual pictures: children in normal scenes are fine
+    private val EXPLICIT = Regex("\\b(nude|nudity|naked|nsfw|sex|sexy|sexual|topless|bottomless|nipples?|breasts?|boobs?|genitals?|penis|vagina|pussy|" +
+        "erotic|porn\\w*|lewd|orgasm|cum|bdsm|bondage|undress\\w*|lingerie|panties|fetish|seductive|aroused)\\b", RegexOption.IGNORE_CASE)
+    private val MINOR = Regex("\\b(child|children|kids?|toddlers?|bab(y|ies)|infants?|pre-?teens?|teens?|teenage(r|rs)?|tweens?|schoolgirls?|schoolboys?|" +
+        "loli\\w*|shota\\w*|underage|minors?|little (girls?|boys?)|young girls?|young boys?|elementary|middle school|high school student|" +
+        "(1[0-7]|[1-9])[- ]year[- ]old)\\b", RegexOption.IGNORE_CASE)
+
+    /**
+     * Returns the prompt to paint and whether child-safety words go in the negative. A sexual prompt that also names a
+     * child is refused. Non-sexual prompts are left alone.
+     */
+    fun safety(prompt: String): Pair<String, Boolean> {
+        if (!EXPLICIT.containsMatchIn(prompt)) return prompt to false
+        if (MINOR.containsMatchIn(prompt)) throw IllegalStateException("Not painted: this picture mixes sexual content with a child or teen.")
+        return adultWords(prompt) to true
     }
 
     private fun adultWords(t: String) = t
@@ -470,10 +484,12 @@ object EaselStoryEngine {
         set.optJSONObject("styles")?.let { w.put("style_overrides", it) }
         set.optJSONObject("framing")?.let { w.put("framing", it) }
         val prompt0 = buildPrompt(w, tags, req.optString("focus"))
+        val chosen = w.optString("image_model").takeIf { it.isNotBlank() } ?: w.optString("model")
+        val sdxlPick = chosen.isNotBlank() && EaselModels.isSdxl(c, chosen)
         val (width, height) = when (w.optString("shape")) {
-            "square" -> 512 to 512
-            "tall" -> 512 to 768
-            else -> 768 to 512
+            "square" -> if (sdxlPick) 1024 to 1024 else 512 to 512
+            "tall" -> if (sdxlPick) 768 to 1024 else 512 to 768
+            else -> if (sdxlPick) 1024 to 768 else 768 to 512
         }
         progress("Starting the picture engine")
         RemoteHostService.start(c)
@@ -489,7 +505,8 @@ object EaselStoryEngine {
         // One model per story keeps the look steady and saves reload time.
         val fixed = (w.optString("image_model").takeIf { it.isNotBlank() } ?: w.optString("model"))
             .takeIf { id -> models.any { it.first == id } }
-        val pool = if (fixed != null) models.filter { it.first == fixed } else models
+        // Auto keeps to SD 1.5 (SDXL is much slower here); pick an SDXL model in Picture model to use it
+        val pool = if (fixed != null) models.filter { it.first == fixed } else models.filter { !EaselModels.isSdxl(c, it.first) }.ifEmpty { models }
         val skip = set.optString("skip_loras").split(',', '\n').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
         val loraPool = if (set.optBoolean("loras_auto", true))
             LoraLibrary.names(c).filter { n -> !n.lowercase().contains("lcm") && !skipByWords(n, set.optString("skip_lora_words", SKIP_LORA_WORDS)) && n.lowercase() !in skip }
@@ -500,7 +517,7 @@ object EaselStoryEngine {
         val kept = plan.loras.take(maxLoras)
         var prompt = prompt0
         // trigger words only when every planned LoRA is used (they are not tied to one LoRA)
-        if (kept.size == plan.loras.size && plan.triggers.isNotEmpty()) prompt += ", " + plan.triggers.take(3).joinToString(", ")
+        if (!EaselModels.isSdxl(c, plan.modelId) && kept.size == plan.loras.size && plan.triggers.isNotEmpty()) prompt += ", " + plan.triggers.take(3).joinToString(", ")
         val loras = JSONArray()
         kept.forEach { (n, wt) -> loras.put(JSONObject().put("name", n).put("weight", wt.toDouble())) }
         var steps = plan.steps; var cfg = plan.cfg; var sch = plan.scheduler
@@ -509,7 +526,15 @@ object EaselStoryEngine {
             cfg = set.optDouble("cfg", 7.0).toFloat().coerceIn(1f, 15f)
             sch = set.optString("scheduler", "dpm_karras").ifBlank { "dpm_karras" }
         }
-        val fast = w.optBoolean("fast", true) && LoraLibrary.resolve(c, "lcm_lora") != null
+        val isSdxl = EaselModels.isSdxl(c, plan.modelId)
+        if (isSdxl) {
+            // SDXL packages here are distilled (DMD2/Lightning/LCM) and the engine cannot add LoRAs
+            loras.let { a -> while (a.length() > 0) a.remove(0) }
+            steps = set.optInt("sdxl_steps", 6).coerceIn(1, 40)
+            cfg = set.optDouble("sdxl_cfg", 1.0).toFloat().coerceIn(1f, 12f)
+            sch = set.optString("sdxl_scheduler", "lcm").ifBlank { "lcm" }
+        }
+        val fast = !isSdxl && w.optBoolean("fast", true) && LoraLibrary.resolve(c, "lcm_lora") != null
         if (fast) {
             loras.put(JSONObject().put("name", "lcm_lora").put("weight", 1.0))
             steps = set.optInt("fast_steps", 8).coerceIn(4, 16); cfg = set.optDouble("fast_cfg", 1.5).toFloat().coerceIn(1f, 3f); sch = "lcm"
@@ -520,7 +545,9 @@ object EaselStoryEngine {
         val baseNeg = set.optString("negative").takeIf { set.has("negative") } ?: NEGATIVE
         val styleOv = set.optJSONObject("styles")?.optJSONObject(w.optString("style"))
         val styleNeg = styleOv?.optString("neg")?.takeIf { styleOv.has("neg") } ?: STYLE_NEG[w.optString("style")] ?: ""
-        val negative = listOf(SAFETY_NEG, baseNeg.take(600), styleNeg, w.optString("negative").take(300))
+        val (safePrompt, guard) = safety(prompt)
+        prompt = safePrompt
+        val negative = listOf(if (guard) SAFETY_NEG else "", baseNeg.take(600), styleNeg, w.optString("negative").take(300))
             .filter { it.isNotBlank() }.joinToString(", ")
         val started = System.currentTimeMillis()
         val img: Bitmap = EaselEngine.use(EaselEngine.STORIES) {
@@ -537,7 +564,8 @@ object EaselStoryEngine {
                 .apply { loraReq?.let { put("loras", it) } }
             var img = EaselTools.decodeB64(generate(request(prompt, seed), "Painting", progress).getString("image"))
             // Face fix: repaint small faces at full size (any picture shape).
-            if (w.optBoolean("face", true) && set.optBoolean("face", true) && plan.faceFix && w.optString("style") != "anime") {
+            // SDXL draws faces well at 1024, and a second SDXL pass costs minutes: no face fix there
+            if (!isSdxl && w.optBoolean("face", true) && set.optBoolean("face", true) && plan.faceFix && w.optString("style") != "anime") {
                 for (f in EaselTools.findFaces(img).take(2)) {
                     if (cancelled) break
                     val box = EaselTools.faceBoxAspect(f, img.width, img.height)

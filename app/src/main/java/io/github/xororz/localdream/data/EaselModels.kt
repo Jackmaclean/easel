@@ -77,6 +77,9 @@ object EaselModels {
     }
 
     /** True for SD 1.5 inpainting checkpoints (the converter leaves an "inpaint" marker). */
+    fun isSdxl(context: Context, id: String): Boolean =
+        java.io.File(io.github.xororz.localdream.data.Model.getModelsDir(context), "$id/SDXL").exists()
+
     fun isInpaint(context: Context, id: String): Boolean =
         java.io.File(io.github.xororz.localdream.data.Model.getModelsDir(context), "$id/inpaint").exists()
 }

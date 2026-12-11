@@ -428,7 +428,8 @@ function chipRow(boxId, items, value) {
 }
 function modelSelect(sel, value) {
   const names = engineStatus().model_names || [];
-  sel.innerHTML = `<option value="">Auto (Easel picks the best one)</option>` + names.map(n => `<option value="${esc(n)}"${n === value ? ' selected' : ''}>${esc(n)}</option>`).join('');
+  const xl = engineStatus().sdxl_models || [];
+  sel.innerHTML = `<option value="">Auto (Easel picks, SD 1.5)</option>` + names.map(n => `<option value="${esc(n)}"${n === value ? ' selected' : ''}>${esc(n)}${xl.includes(n) ? ' · SDXL' : ''}</option>`).join('');
 }
 const FIELDS = ['title', 'premise', 'hero', 'look', 'background', 'objective', 'firstAction', 'skills', 'track', 'characters', 'events', 'victory', 'victoryText', 'defeat', 'defeatText', 'writing', 'rules', 'extra', 'negative'];
 
@@ -908,7 +909,7 @@ function friendlyMsg(msg) {
 }
 function jobFor(key) { return painting.jobs.find(j => j.key === key); }
 
-const PIC_DEFAULTS = { styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, max_loras: 2, skip_loras: '' };
+const PIC_DEFAULTS = { sdxl_steps: 6, sdxl_cfg: 1, sdxl_scheduler: 'lcm', styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, max_loras: 2, skip_loras: '' };
 function picSettings() {
   const p = Object.assign({}, PIC_DEFAULTS, state.prefs.pics || {});
   const out = Object.assign({}, p);
@@ -1279,12 +1280,14 @@ function openSettings() {
   const p = Object.assign({}, PIC_DEFAULTS, state.prefs.pics || {});
   $('s-negative').value = p.negative == null ? (st.default_negative || '') : p.negative;
   $('s-quality').value = p.quality || st.default_quality || '';
-  $('s-safety').textContent = `Always added, cannot be removed: ${st.safety_negative || 'child-safety words'}.`;
+  $('s-safety').textContent = `Only for pictures with sexual or nude words: ${st.safety_negative || 'child-safety words'} are added, and a picture that also names a child or teen is not painted. Normal scenes, kids included, have no limits.`;
   $('s-fast-steps').value = p.fast_steps; $('s-fast-cfg').value = p.fast_cfg;
   $('s-use-card').checked = p.use_card; $('s-steps').value = p.steps; $('s-cfg').value = p.cfg;
   $('s-scheduler').innerHTML = SCHEDULERS.map(x => `<option${x === p.scheduler ? ' selected' : ''}>${x}</option>`).join('');
   $('s-manual').classList.toggle('hidden', p.use_card);
   $('s-face').checked = p.face; $('s-loras-auto').checked = p.loras_auto;
+  $('s-sdxl-steps').value = p.sdxl_steps; $('s-sdxl-cfg').value = p.sdxl_cfg;
+  $('s-sdxl-scheduler').innerHTML = ['lcm', ...SCHEDULERS].map(x => `<option${x === p.sdxl_scheduler ? ' selected' : ''}>${x}</option>`).join('');
   chipRow('s-max-loras', [['0', 'None'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']], String(p.max_loras));
   $('s-skip').value = p.skip_loras.split(',').map(x => x.trim()).filter(Boolean).join('\n');
   $('s-lora-note').textContent = `Installed LoRAs: ${(st.lora_names || []).join(', ') || 'none'}. Face, skin, portrait, UI, map and texture LoRAs are always skipped in stories.`;
@@ -1295,7 +1298,7 @@ function openSettings() {
   const sto = state.prefs.story || {};
   $('s-system').value = sto.system || st.default_system || '';
   $('s-opening').value = sto.opening || st.default_opening || '';
-  $('s-adults').textContent = st.adults_rule ? `Always added after your instructions, cannot be removed: "${st.adults_rule}"` : '';
+  $('s-adults').textContent = st.adults_rule ? `Always added after your instructions: "${st.adults_rule}"` : '';
   renderLlmList();
   show('screen-settings');
   $('screen-settings').querySelector('.editor-body').scrollTop = 0;
@@ -1358,6 +1361,7 @@ function saveSettings() {
     quality: q === (st.default_quality || '') ? '' : q,
     fast_steps: Math.round(num('s-fast-steps', 8)), fast_cfg: num('s-fast-cfg', 1.5),
     use_card: $('s-use-card').checked, steps: Math.round(num('s-steps', 20)), cfg: num('s-cfg', 7), scheduler: $('s-scheduler').value,
+    sdxl_steps: Math.round(num('s-sdxl-steps', 6)), sdxl_cfg: num('s-sdxl-cfg', 1), sdxl_scheduler: $('s-sdxl-scheduler').value,
     face: $('s-face').checked, loras_auto: $('s-loras-auto').checked, max_loras: parseInt($('s-max-loras').dataset.value, 10),
     skip_loras: $('s-skip').value.split('\n').map(x => x.trim()).filter(Boolean).join(', '),
     skip_lora_words: $('s-skip-words').value.trim() === (st.default_skip_lora_words || '') ? null : $('s-skip-words').value.trim(),
@@ -1421,7 +1425,8 @@ function pictureMenu() {
     { icon: '▭', label: 'Shape', opt: lab(SHAPES, w.shape), run: () => pick('Picture shape', SHAPES, w.shape, v => updateWorld(w.id, { shape: v })) },
     { icon: '🧠', label: 'Picture model', opt: w.imageModel || (w.model ? w.model + ' (auto)' : 'Auto'), run: () => {
       const names = engineStatus(true).model_names || [];
-      pick('Picture model', [['', 'Auto (Easel picks)'], ...names.map(n => [n, n])], w.imageModel, v => updateWorld(w.id, { imageModel: v, model: '' }));
+      const xl = engineStatus().sdxl_models || [];
+      pick('Picture model', [['', 'Auto (Easel picks, SD 1.5)'], ...names.map(n => [n, xl.includes(n) ? n + ' · SDXL (slower, 1024 px, no LoRAs)' : n])], w.imageModel, v => updateWorld(w.id, { imageModel: v, model: '' }));
     } },
     { icon: '⚡', label: 'Fast pictures', opt: w.fast !== false ? 'On' : 'Off', run: () => { updateWorld(w.id, { fast: w.fast === false }); pictureMenu(); } },
     { icon: '🙂', label: 'Fix faces', opt: w.face !== false ? 'On' : 'Off', run: () => { updateWorld(w.id, { face: w.face === false }); pictureMenu(); } },
