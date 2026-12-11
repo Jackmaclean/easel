@@ -429,7 +429,7 @@ function chipRow(boxId, items, value) {
 function modelSelect(sel, value) {
   const names = engineStatus().model_names || [];
   const xl = engineStatus().sdxl_models || [];
-  sel.innerHTML = `<option value="">Auto (Easel picks, SD 1.5)</option>` + names.map(n => `<option value="${esc(n)}"${n === value ? ' selected' : ''}>${esc(n)}${xl.includes(n) ? ' · SDXL' : ''}</option>`).join('');
+  sel.innerHTML = `<option value="">Auto (see Settings: Auto picture engine)</option>` + names.map(n => `<option value="${esc(n)}"${n === value ? ' selected' : ''}>${esc(n)}${xl.includes(n) ? ' · SDXL' : ''}</option>`).join('');
 }
 const FIELDS = ['title', 'premise', 'hero', 'look', 'background', 'objective', 'firstAction', 'skills', 'track', 'characters', 'events', 'victory', 'victoryText', 'defeat', 'defeatText', 'writing', 'rules', 'extra', 'negative'];
 
@@ -909,7 +909,7 @@ function friendlyMsg(msg) {
 }
 function jobFor(key) { return painting.jobs.find(j => j.key === key); }
 
-const PIC_DEFAULTS = { sdxl_steps: 6, sdxl_cfg: 1, sdxl_scheduler: 'lcm', styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, max_loras: 2, skip_loras: '', safety_mode: 'explicit', safety_negative: null, safety_triggers: '', safety_swap: true };
+const PIC_DEFAULTS = { auto_engine: 'sdxl', sdxl_steps: 6, sdxl_cfg: 1, sdxl_scheduler: 'lcm', styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, max_loras: 2, skip_loras: '', safety_mode: 'explicit', safety_negative: null, safety_triggers: '', safety_swap: true };
 function picSettings() {
   const p = Object.assign({}, PIC_DEFAULTS, state.prefs.pics || {});
   const out = Object.assign({}, p);
@@ -1280,6 +1280,7 @@ function openSettings() {
   const p = Object.assign({}, PIC_DEFAULTS, state.prefs.pics || {});
   $('s-negative').value = p.negative == null ? (st.default_negative || '') : p.negative;
   $('s-quality').value = p.quality || st.default_quality || '';
+  $('s-auto-engine').value = p.auto_engine || 'sdxl';
   $('s-safety-mode').value = p.safety_mode || 'explicit';
   $('s-safety-neg').value = p.safety_negative ?? (st.safety_negative || '');
   $('s-safety-trig').value = p.safety_triggers || '';
@@ -1369,6 +1370,7 @@ function saveSettings() {
     face: $('s-face').checked, loras_auto: $('s-loras-auto').checked, max_loras: parseInt($('s-max-loras').dataset.value, 10),
     skip_loras: $('s-skip').value.split('\n').map(x => x.trim()).filter(Boolean).join(', '),
     skip_lora_words: $('s-skip-words').value.trim() === (st.default_skip_lora_words || '') ? null : $('s-skip-words').value.trim(),
+    auto_engine: $('s-auto-engine').value,
     safety_mode: $('s-safety-mode').value,
     safety_negative: $('s-safety-neg').value.trim() === (st.safety_negative || '') ? null : $('s-safety-neg').value.trim(),
     safety_triggers: $('s-safety-trig').value.trim(), safety_swap: $('s-safety-swap').checked,
@@ -1433,7 +1435,7 @@ function pictureMenu() {
     { icon: '🧠', label: 'Picture model', opt: w.imageModel || (w.model ? w.model + ' (auto)' : 'Auto'), run: () => {
       const names = engineStatus(true).model_names || [];
       const xl = engineStatus().sdxl_models || [];
-      pick('Picture model', [['', 'Auto (Easel picks, SD 1.5)'], ...names.map(n => [n, xl.includes(n) ? n + ' · SDXL (slower, 1024 px, no LoRAs)' : n])], w.imageModel, v => updateWorld(w.id, { imageModel: v, model: '' }));
+      pick('Picture model', [['', 'Auto (see Settings: Auto picture engine)'], ...names.map(n => [n, xl.includes(n) ? n + ' · SDXL (slower, 1024 px, no LoRAs)' : n])], w.imageModel, v => updateWorld(w.id, { imageModel: v, model: '' }));
     } },
     { icon: '⚡', label: 'Fast pictures', opt: w.fast !== false ? 'On' : 'Off', run: () => { updateWorld(w.id, { fast: w.fast === false }); pictureMenu(); } },
     { icon: '🙂', label: 'Fix faces', opt: w.face !== false ? 'On' : 'Off', run: () => { updateWorld(w.id, { face: w.face === false }); pictureMenu(); } },

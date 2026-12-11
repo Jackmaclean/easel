@@ -171,6 +171,8 @@
       <h4>Pictures: prompts</h4>
       <label>Negative prompt (what every story picture leaves out)</label>
       <textarea id="s-negative" rows="4"></textarea>
+      <h3>Auto picture engine</h3>
+      <select id="s-auto-engine"><option value="sdxl">SDXL first (best pictures, about 4 min each)</option><option value="sd15">SD 1.5 only (fast, LoRAs, face fix)</option><option value="any">Any (model cards decide)</option></select>
       <h3>Safety words</h3>
       <label>When to add them</label>
       <select id="s-safety-mode"><option value="explicit">Only sexual or nude pictures (default)</option><option value="always">Every picture</option><option value="off">Never</option></select>

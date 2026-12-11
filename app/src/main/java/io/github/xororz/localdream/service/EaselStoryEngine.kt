@@ -491,13 +491,6 @@ object EaselStoryEngine {
         set.optJSONObject("styles")?.let { w.put("style_overrides", it) }
         set.optJSONObject("framing")?.let { w.put("framing", it) }
         val prompt0 = buildPrompt(w, tags, req.optString("focus"))
-        val chosen = w.optString("image_model").takeIf { it.isNotBlank() } ?: w.optString("model")
-        val sdxlPick = chosen.isNotBlank() && EaselModels.isSdxl(c, chosen)
-        val (width, height) = when (w.optString("shape")) {
-            "square" -> if (sdxlPick) 1024 to 1024 else 512 to 512
-            "tall" -> if (sdxlPick) 768 to 1024 else 512 to 768
-            else -> if (sdxlPick) 1024 to 768 else 768 to 512
-        }
         progress("Starting the picture engine")
         RemoteHostService.start(c)
         waitControl()
@@ -512,8 +505,16 @@ object EaselStoryEngine {
         // One model per story keeps the look steady and saves reload time.
         val fixed = (w.optString("image_model").takeIf { it.isNotBlank() } ?: w.optString("model"))
             .takeIf { id -> models.any { it.first == id } }
-        // Auto keeps to SD 1.5 (SDXL is much slower here); pick an SDXL model in Picture model to use it
-        val pool = if (fixed != null) models.filter { it.first == fixed } else models.filter { !EaselModels.isSdxl(c, it.first) }.ifEmpty { models }
+        // Auto engine (Stories Settings): sdxl = SDXL models first (better, about 4 min a picture on CPU),
+        // sd15 = SD 1.5 only (fast, LoRAs, face fix), any = let the model cards decide.
+        val autoEngine = set.optString("auto_engine", "sdxl")
+        val xl = models.filter { EaselModels.isSdxl(c, it.first) }
+        val pool = when {
+            fixed != null -> models.filter { it.first == fixed }
+            autoEngine == "sdxl" -> xl.ifEmpty { models }
+            autoEngine == "sd15" -> models.filter { !EaselModels.isSdxl(c, it.first) }.ifEmpty { models }
+            else -> models
+        }
         val skip = set.optString("skip_loras").split(',', '\n').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
         val loraPool = if (set.optBoolean("loras_auto", true))
             LoraLibrary.names(c).filter { n -> !n.lowercase().contains("lcm") && !skipByWords(n, set.optString("skip_lora_words", SKIP_LORA_WORDS)) && n.lowercase() !in skip }
@@ -535,11 +536,19 @@ object EaselStoryEngine {
         }
         val isSdxl = EaselModels.isSdxl(c, plan.modelId)
         if (isSdxl) {
-            // SDXL packages here are distilled (DMD2/Lightning/LCM) and the engine cannot add LoRAs
+            // SDXL packages here are distilled (DMD2/Lightning/Turbo) and the engine cannot add LoRAs.
+            // The model's card wins when it has fast settings (each SDXL model needs its own); else Stories Settings.
             loras.let { a -> while (a.length() > 0) a.remove(0) }
-            steps = set.optInt("sdxl_steps", 6).coerceIn(1, 40)
-            cfg = set.optDouble("sdxl_cfg", 1.0).toFloat().coerceIn(1f, 12f)
-            sch = set.optString("sdxl_scheduler", "lcm").ifBlank { "lcm" }
+            if (!(set.optBoolean("use_card", true) && plan.steps in 1..12)) {
+                steps = set.optInt("sdxl_steps", 6).coerceIn(1, 40)
+                cfg = set.optDouble("sdxl_cfg", 1.0).toFloat().coerceIn(1f, 12f)
+                sch = set.optString("sdxl_scheduler", "lcm").ifBlank { "lcm" }
+            }
+        }
+        val (width, height) = when (w.optString("shape")) {
+            "square" -> if (isSdxl) 1024 to 1024 else 512 to 512
+            "tall" -> if (isSdxl) 768 to 1024 else 512 to 768
+            else -> if (isSdxl) 1024 to 768 else 768 to 512
         }
         val fast = !isSdxl && w.optBoolean("fast", true) && LoraLibrary.resolve(c, "lcm_lora") != null
         if (fast) {

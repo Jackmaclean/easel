@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.44"
+private const val WHATS_NEW_VERSION = "1.45"
 private val WHATS_NEW = listOf(
+    "New in 1.45" to "SDXL runs on the CPU (your GPU cannot run SDXL). Stories Auto uses SDXL models first; change it in Stories Settings > Auto picture engine.",
     "New in 1.44" to "Stories face fix now works like Easel's: sharper crop, face-only prompt, repaints only the face, and finds broken faces by finding the person. SDXL pictures keep the wide or tall shape you ask for.",
     "New in 1.43" to "Stories Settings > Safety words: choose when they are added (sexual pictures only, every picture, or never), edit the words, add your own trigger words, and turn the girl/boy swap on or off.",
     "New in 1.42" to "Storage screen (Models tab, Storage button): see what uses space and delete it. SDXL models: Claude can install ready-made SDXL packages; they run on CPU/GPU at 1024 px (no LoRAs).",

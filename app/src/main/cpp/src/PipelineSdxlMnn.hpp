@@ -17,6 +17,10 @@ class PipelineSdxlMnn : public PipelineSdxl {
     // scratch value and keep the default when the file is empty or garbage.
     int tile_pixels = 0;
     if (tile_file >> tile_pixels && tile_pixels > 0) tile_pixels_ = tile_pixels;
+    // Easel: on Tensor G4 (Mali-G715) the OpenCL SDXL UNet fails with CL error -36
+    // (queue lost) and kills the engine, so SDXL runs on CPU unless a "gpu_ok" file
+    // is put in the model folder.
+    gpu_ok_ = std::ifstream(model_dir_ + "/gpu_ok").good();
     if (!lowram_) loadClipsIfNeeded();
     return true;
   }
@@ -33,16 +37,17 @@ class PipelineSdxlMnn : public PipelineSdxl {
     // was built for. Everything else reuses it: beginDenoise runs once per
     // request and twice per ultrafix pass, and a rebuild costs a multi-GB
     // reload.
-    if (nets_[0] && mnn_unet_tokens_ == tokens && mnn_unet_opencl_ == req.use_opencl) return;
+    const bool gpu = req.use_opencl && gpu_ok_;
+    if (nets_[0] && mnn_unet_tokens_ == tokens && mnn_unet_opencl_ == gpu) return;
     nets_[0].reset();
     auto &net = loadStage(0, unet_path_, req);
     auto context = net.getSessionInput(sessions_[0], "encoder_hidden_states");
     net.resizeTensor(context, {1, tokens, 2048});
     net.resizeSession(sessions_[0]);
-    if (req.use_opencl) net.updateCacheFile(sessions_[0]);
+    if (gpu) net.updateCacheFile(sessions_[0]);
     net.releaseModel();
     mnn_unet_tokens_ = tokens;
-    mnn_unet_opencl_ = req.use_opencl;
+    mnn_unet_opencl_ = gpu;
   }
 
   void runUnetStep(const GenerationRequest &, const float *latents_batch2,
@@ -137,7 +142,7 @@ class PipelineSdxlMnn : public PipelineSdxl {
     backend.precision = MNN::BackendConfig::Precision_Low;
     backend.power = MNN::BackendConfig::Power_High;
     config.backendConfig = &backend;
-    config.type = stage == 0 && req.use_opencl ? MNN_FORWARD_OPENCL : MNN_FORWARD_CPU;
+    config.type = stage == 0 && req.use_opencl && gpu_ok_ ? MNN_FORWARD_OPENCL : MNN_FORWARD_CPU;
     config.numThread = 4;
     if (config.type == MNN_FORWARD_OPENCL) {
       config.mode = MNN_GPU_MEMORY_BUFFER | MNN_GPU_TUNING_FAST;
@@ -151,6 +156,7 @@ class PipelineSdxlMnn : public PipelineSdxl {
   }
 
   int tile_pixels_ = 640;
+  bool gpu_ok_ = false;
   // Only meaningful while nets_[0] is live; every reset path goes through the
   // null check in beginDenoise.
   int mnn_unet_tokens_ = 0;
