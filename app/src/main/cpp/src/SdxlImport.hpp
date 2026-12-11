@@ -196,11 +196,19 @@ inline void convert(const std::string &dir, const std::function<void(float, cons
     for (auto *rp : list) {
       auto &r = *rp;
       const long long off = std::stoll(r[2]);
+      // Gaps hold model-independent data (CLIP-G: the 77x77 attention mask in each layer): copy from the template
+      if ((long long)out.tellp() < off) {
+        const long long at = out.tellp();
+        std::string b(off - at, '\0');
+        tw.clear(); tw.seekg(at);
+        tw.read(&b[0], b.size());
+        out.write(b.data(), b.size());
+      }
       if ((long long)out.tellp() != off) throw std::runtime_error(file + ": slot offset mismatch at " + r[2]);
       const std::string &kind = r[3];
       auto copyTemplate = [&](size_t n) {
         std::string b(n, '\0');
-        tw.seekg(off);
+        tw.clear(); tw.seekg(off);
         tw.read(&b[0], n);
         out.write(b.data(), n);
         ++missing;
@@ -244,6 +252,15 @@ inline void convert(const std::string &dir, const std::function<void(float, cons
         }
       }
       if (++done % 25 == 0) progress(0.9f * done / total, "Converting " + file);
+    }
+    {
+      const long long at = out.tellp(), end = (long long)fs::file_size(T / file);
+      if (at < end) {
+        std::string b(end - at, '\0');
+        tw.clear(); tw.seekg(at);
+        tw.read(&b[0], b.size());
+        out.write(b.data(), b.size());
+      }
     }
     out.close();
     if (fs::file_size(d / (file + ".part")) != fs::file_size(T / file)) throw std::runtime_error(file + ": size differs from the template");
