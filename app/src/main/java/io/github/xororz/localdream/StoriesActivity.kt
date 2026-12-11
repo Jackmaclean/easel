@@ -1,7 +1,14 @@
 package io.github.xororz.localdream
 
 import android.annotation.SuppressLint
+import android.content.ContentValues
 import android.content.Intent
+import android.os.Build
+import android.os.Environment
+import android.print.PrintAttributes
+import android.print.PrintManager
+import android.provider.MediaStore
+import androidx.activity.result.contract.ActivityResultContracts
 import android.os.Bundle
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
@@ -42,7 +49,35 @@ class StoriesActivity : ComponentActivity() {
             textZoom = 100
         }
         web.addJavascriptInterface(Bridge(), "EaselStories")
-        web.webViewClient = object : WebViewClient() {
+        web.webViewClient = client()
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                web.evaluateJavascript("window.easelBack ? easelBack() : false") { r ->
+                    if (r != "true") finish()
+                }
+            }
+        })
+        web.loadUrl("https://$HOST/index.html")
+    }
+
+    private var importId: String? = null
+    private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val id = importId ?: return@registerForActivityResult
+        importId = null
+        if (uri == null) { send("easelDone", id, "error", JSONObject().put("error", "No file picked").toString()); return@registerForActivityResult }
+        try {
+            val text = contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }
+            send("easelDone", id, "ok", JSONObject().put("text", text).toString())
+        } catch (e: Exception) {
+            send("easelDone", id, "error", JSONObject().put("error", e.message ?: "Could not read the file").toString())
+        }
+    }
+
+    private var printView: WebView? = null
+
+    private fun client(onLoaded: ((WebView) -> Unit)? = null) = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String?) { onLoaded?.invoke(view) }
+
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val u = request.url
                 if (u.host != HOST) return null
@@ -70,15 +105,6 @@ class StoriesActivity : ComponentActivity() {
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.url.host != HOST
         }
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                web.evaluateJavascript("window.easelBack ? easelBack() : false") { r ->
-                    if (r != "true") finish()
-                }
-            }
-        })
-        web.loadUrl("https://$HOST/index.html")
-    }
 
     override fun onDestroy() {
         web.destroy()
@@ -131,6 +157,56 @@ class StoriesActivity : ComponentActivity() {
         @JavascriptInterface fun deletePic(file: String) {
             File(EaselStoryEngine.picsDir(this@StoriesActivity), File(file).name).delete()
         }
+
+        @JavascriptInterface fun summarize(id: String, json: String) =
+            work(id) { EaselStoryEngine.summarize(this@StoriesActivity, JSONObject(json)) }
+
+        @JavascriptInterface fun worldGen(id: String, json: String) =
+            work(id) { EaselStoryEngine.worldGen(this@StoriesActivity, JSONObject(json)) }
+
+        @JavascriptInterface fun tags(id: String, json: String) =
+            work(id) { EaselStoryEngine.tags(this@StoriesActivity, JSONObject(json)) }
+
+        /** Download the story as a PDF: Android's print screen has "Save as PDF". */
+        @JavascriptInterface fun printStory(title: String, html: String) = runOnUiThread {
+            val pv = WebView(this@StoriesActivity)
+            printView = pv
+            pv.webViewClient = client { v ->
+                val pm = getSystemService(PRINT_SERVICE) as PrintManager
+                pm.print(title, v.createPrintDocumentAdapter(title), PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.NA_LETTER).build())
+            }
+            pv.loadDataWithBaseURL("https://$HOST/", html, "text/html", "utf-8", null)
+        }
+
+        /** Saves a world file to Downloads/EaselStories and opens the share sheet. */
+        @JavascriptInterface fun exportWorld(name: String, json: String): String {
+            val c = this@StoriesActivity
+            val file = name.replace(Regex("[^A-Za-z0-9 _-]"), "").trim().ifEmpty { "world" } + ".easelworld.json"
+            val where = try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    val v = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, file)
+                        put(MediaStore.Downloads.MIME_TYPE, "application/json")
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/EaselStories")
+                    }
+                    val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)!!
+                    contentResolver.openOutputStream(uri)!!.use { it.write(json.toByteArray()) }
+                    "Download/EaselStories/$file"
+                } else {
+                    val f = File(c.getExternalFilesDir(null), file); f.writeText(json); f.absolutePath
+                }
+            } catch (e: Exception) { "" }
+            runOnUiThread {
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_SUBJECT, name).putExtra(Intent.EXTRA_TEXT, json), "Share world"))
+            }
+            return where
+        }
+
+        @JavascriptInterface fun importWorld(id: String) = runOnUiThread { importId = id; picker.launch("*/*") }
+
+        @JavascriptInterface fun listPics(): String =
+            org.json.JSONArray(EaselStoryEngine.picsDir(this@StoriesActivity).list()?.toList() ?: emptyList<String>()).toString()
 
         @JavascriptInterface fun openEasel() {
             startActivity(Intent(this@StoriesActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

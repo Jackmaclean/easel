@@ -2,133 +2,175 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
   <title>Easel Stories</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <!-- Home -->
-  <div id="home-screen" class="screen active">
-    <header class="hero">
-      <div class="logo-mark">📖</div>
-      <h1>Easel Stories</h1>
-      <p class="tagline">Play any story. Easel paints every scene.</p>
-      <button id="play-now-btn" class="gold-btn large">Play now</button>
-    </header>
-    <div id="status-box" class="status-box hidden"></div>
-    <section class="features">
-      <div class="feature">
-        <h2>Do whatever you want</h2>
-        <p>Type any action. The storyteller makes sense of it and the story goes on. Your character can fail.</p>
-      </div>
-      <div class="feature">
-        <h2>Every scene gets a picture</h2>
-        <p>The storyteller tells Easel what you see. Easel picks the model, keeps your characters looking the same and paints it on your phone.</p>
-      </div>
-      <div class="feature">
-        <h2>Make your own worlds</h2>
-        <p>Write a few lines about the setting and who you play. Pick an art style. Done.</p>
-      </div>
+
+<!-- ============ HOME: Stories (chat list) and Worlds (grid) ============ -->
+<div id="screen-home" class="screen active">
+  <header class="topbar">
+    <div class="brand">📖 <span>Easel Stories</span></div>
+    <button id="import-btn" class="icon-btn hidden" title="Import a world">⤓</button>
+  </header>
+  <div id="status-box" class="status-box hidden"></div>
+  <main class="home-main">
+    <section id="tab-stories" class="tab-page active">
+      <div id="story-list" class="story-list"></div>
     </section>
-    <footer>All on your phone. No account, no internet needed after setup.</footer>
-  </div>
+    <section id="tab-worlds" class="tab-page">
+      <div class="seg">
+        <button class="seg-btn active" data-seg="all">All</button>
+        <button class="seg-btn" data-seg="examples">Examples</button>
+        <button class="seg-btn" data-seg="yours">Yours</button>
+      </div>
+      <div id="world-grid" class="world-grid"></div>
+    </section>
+  </main>
+  <button id="fab" class="fab">+</button>
+  <nav class="bottom-nav">
+    <button class="nav-btn active" data-tab="stories"><span>💬</span>Stories</button>
+    <button class="nav-btn" data-tab="worlds"><span>🌍</span>Worlds</button>
+  </nav>
+</div>
 
-  <!-- World browser -->
-  <div id="world-browser" class="screen">
-    <header class="app-header">
-      <button class="back-btn" data-target="home-screen">←</button>
-      <h2>Choose a world</h2>
-      <button id="create-world-btn" class="gold-btn small">+ New</button>
-    </header>
-    <div class="world-tabs">
-      <button class="tab active" data-tab="examples">Examples</button>
-      <button class="tab" data-tab="yours">Your worlds</button>
+<!-- ============ CHAT: one story ============ -->
+<div id="screen-chat" class="screen">
+  <header class="chatbar">
+    <button class="icon-btn" id="chat-back">←</button>
+    <div class="avatar" id="chat-avatar"></div>
+    <div class="chat-titles" id="chat-titles">
+      <div id="chat-title" class="chat-title">Story</div>
+      <div id="chat-sub" class="chat-sub"></div>
     </div>
-    <div id="world-list" class="world-list"></div>
+    <button class="icon-btn" id="sheet-btn" title="Character sheet">👤</button>
+    <button class="icon-btn" id="menu-btn" title="Menu">⋮</button>
+  </header>
+  <div id="track-strip" class="track-strip hidden"></div>
+  <div id="feed" class="feed"></div>
+  <div class="composer">
+    <div id="chips" class="chips-row"></div>
+    <div id="director" class="director hidden">
+      <span class="director-label">🎬 Storyteller</span>
+      <textarea id="director-input" rows="1" placeholder="What should happen next? (optional)"></textarea>
+    </div>
+    <div class="input-row">
+      <button id="director-btn" class="round-btn ghost" title="Storyteller mode">🎬</button>
+      <textarea id="action-input" rows="1" placeholder="What do you do?"></textarea>
+      <button id="send-btn" class="round-btn send" title="Send">➤</button>
+    </div>
   </div>
+</div>
 
-  <!-- Create world -->
-  <div id="create-modal" class="modal hidden">
-    <div class="modal-content">
-      <h3 id="create-heading">New world</h3>
+<!-- ============ Character sheet (slides in from the right) ============ -->
+<div id="sheet-backdrop" class="backdrop hidden"></div>
+<aside id="sheet" class="drawer">
+  <header class="drawer-head"><h3>Character sheet</h3><button class="icon-btn" id="sheet-close">✕</button></header>
+  <div id="sheet-body" class="drawer-body"></div>
+</aside>
+
+<!-- ============ World details (bottom sheet) ============ -->
+<div id="world-sheet" class="modal hidden">
+  <div class="sheet-card">
+    <div id="ws-cover" class="ws-cover"></div>
+    <div class="sheet-pad">
+      <h2 id="ws-title"></h2>
+      <p id="ws-desc" class="muted"></p>
+      <p id="ws-meta" class="meta"></p>
+      <div id="ws-actions" class="ws-actions"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ World editor (full screen) ============ -->
+<div id="screen-editor" class="screen">
+  <header class="topbar">
+    <button class="icon-btn" id="editor-back">←</button>
+    <h2 id="editor-heading">New world</h2>
+    <button id="editor-save" class="pill-btn">Save</button>
+  </header>
+  <div class="editor-body">
+    <section class="card">
       <label>Title</label>
-      <input type="text" id="world-title" placeholder="The Lighthouse Keeper" maxlength="60" />
-      <label>The setting and your goal</label>
-      <textarea id="world-prompt" rows="5" placeholder="Genre, place, who is around, what you want. Example: A storm-wrecked island in 1890. You keep the lighthouse. Ships keep vanishing and the new assistant knows more than she says."></textarea>
+      <input type="text" id="f-title" maxlength="60" placeholder="The Lighthouse Keeper">
+      <label>Setting and story</label>
+      <textarea id="f-premise" rows="5" placeholder="Genre, place, who is around, what is going on. Example: A storm-wrecked island in 1890. You keep the lighthouse. Ships keep vanishing and the new assistant knows more than she says."></textarea>
       <label>Who you play</label>
-      <input type="text" id="world-hero" placeholder="Name (example: Mara)" maxlength="40" />
-      <input type="text" id="world-look" placeholder="Looks, optional (example: old woman, grey braid, oilskin coat)" maxlength="140" />
+      <input type="text" id="f-hero" maxlength="40" placeholder="Name (example: Mara)">
+      <input type="text" id="f-look" maxlength="160" placeholder="Looks (example: old woman, grey braid, oilskin coat)">
+      <button id="f-generate" class="soft-btn">✨ Fill in the rest with AI</button>
+      <p id="f-gen-msg" class="muted small"></p>
+    </section>
+
+    <section class="card">
+      <h4>Story details</h4>
+      <label>Background (what happened before)</label>
+      <textarea id="f-background" rows="3"></textarea>
+      <label>Your goal</label>
+      <input type="text" id="f-objective" maxlength="200">
+      <label>Skills, one per line (0 weak to 10 great)</label>
+      <textarea id="f-skills" rows="3" placeholder="Fighting = 4&#10;Charm = 7"></textarea>
+      <label>Things to track, one per line</label>
+      <textarea id="f-track" rows="3" placeholder="Health = 10&#10;Gold = 5&#10;Inventory = lantern, rope"></textarea>
+      <label>Other characters, one per line</label>
+      <textarea id="f-characters" rows="3" placeholder="Edda = young woman, red hair, sailor coat; the assistant"></textarea>
+      <label>Events, one per line</label>
+      <textarea id="f-events" rows="3" placeholder="When the hero opens the cellar -> a stranger is waiting inside"></textarea>
+      <label>Writing style</label>
+      <input type="text" id="f-writing" maxlength="200" placeholder="Short sentences, gentle humour">
+      <label>Rules for the storyteller</label>
+      <textarea id="f-rules" rows="3" placeholder="Anything the storyteller must always do or never do"></textarea>
+    </section>
+
+    <section class="card">
+      <h4>Pictures</h4>
       <label>Art style</label>
-      <div id="style-chips" class="chips"></div>
+      <div id="f-style" class="chips"></div>
+      <label>Extra style words (optional)</label>
+      <input type="text" id="f-extra" maxlength="120" placeholder="oil painting, golden hour">
+      <label>When to paint</label>
+      <div id="f-illustrate" class="chips"></div>
       <label>Picture shape</label>
-      <div id="shape-chips" class="chips"></div>
-      <label class="check"><input type="checkbox" id="world-fast" checked> Fast pictures (about 30–60 s each)</label>
-      <div class="modal-actions">
-        <button id="save-world-btn" class="gold-btn">Save world</button>
-        <button class="plain-btn" data-close="create-modal">Cancel</button>
-      </div>
-    </div>
+      <div id="f-shape" class="chips"></div>
+      <label>Picture model</label>
+      <select id="f-model"></select>
+      <label class="check"><input type="checkbox" id="f-fast" checked> Fast pictures (about 30–60 s)</label>
+      <label class="check"><input type="checkbox" id="f-face" checked> Fix faces</label>
+    </section>
   </div>
+</div>
 
-  <!-- Game -->
-  <div id="game-screen" class="screen">
-    <header class="game-header">
-      <button class="back-btn" data-target="world-browser">←</button>
-      <div id="game-title">World</div>
-      <button id="menu-btn" class="icon-btn">☰</button>
-    </header>
-    <div id="story-history" class="story-history"></div>
-    <div class="input-area">
-      <div id="suggested-actions" class="suggested"></div>
-      <textarea id="action-input" placeholder="What do you do? Type anything." rows="2"></textarea>
-      <div id="storyteller-input-wrapper" class="hidden">
-        <textarea id="storyteller-input" rows="2" placeholder="Storyteller: tell the AI what should happen next"></textarea>
-      </div>
-      <div class="action-row">
-        <button id="prev-turn-btn" class="plain-btn" title="Undo the last turn">↶ Undo</button>
-        <button id="regen-btn" class="plain-btn" title="Write the last turn again">↻ Again</button>
-        <button id="take-action-btn" class="gold-btn">Go →</button>
-      </div>
-    </div>
+<!-- ============ Action sheet (menus) ============ -->
+<div id="action-sheet" class="modal hidden">
+  <div class="sheet-card">
+    <div id="as-title" class="as-title"></div>
+    <div id="as-items" class="as-items"></div>
+    <button class="as-cancel" id="as-cancel">Cancel</button>
   </div>
+</div>
 
-  <!-- Menu -->
-  <div id="game-menu" class="modal hidden">
-    <div class="modal-content menu-content">
-      <h3>Menu</h3>
-      <button data-action="storyteller">Storyteller mode: <b id="storyteller-status">Off</b></button>
-      <button data-action="style">Art style: <b id="style-name">Painted</b></button>
-      <button data-action="fast">Fast pictures: <b id="fast-status">On</b></button>
-      <button data-action="pictures">Pictures: <b id="pics-status">On</b></button>
-      <button data-action="copy">Copy the story text</button>
-      <button data-action="restart">Restart this story</button>
-      <button data-action="new">Choose another world</button>
-      <button data-action="easel">Open Easel</button>
-      <div id="engine-note" class="note"></div>
-      <button class="plain-btn" data-close="game-menu">Close</button>
-    </div>
+<!-- ============ Picture viewer ============ -->
+<div id="viewer" class="viewer hidden">
+  <img id="viewer-img" alt="">
+  <div id="viewer-info" class="viewer-info"></div>
+  <div class="viewer-actions">
+    <button id="viewer-save" class="pill-btn">Save to Gallery</button>
+    <button id="viewer-redo" class="soft-btn">↻ New picture</button>
+    <button id="viewer-close" class="soft-btn">Close</button>
   </div>
+</div>
 
-  <!-- Picture viewer -->
-  <div id="viewer" class="viewer hidden">
-    <img id="viewer-img" alt="">
-    <div id="viewer-info" class="viewer-info"></div>
-    <div class="viewer-actions">
-      <button id="viewer-save" class="gold-btn small">Save to Gallery</button>
-      <button id="viewer-redo" class="plain-btn">↻ New picture</button>
-      <button id="viewer-close" class="plain-btn">Close</button>
-    </div>
+<!-- ============ Dialog ============ -->
+<div id="dialog" class="modal center hidden">
+  <div class="dialog-card">
+    <p id="dialog-text"></p>
+    <textarea id="dialog-input" class="hidden" rows="3"></textarea>
+    <div id="dialog-buttons" class="dialog-buttons"></div>
   </div>
+</div>
 
-  <!-- Dialog -->
-  <div id="dialog" class="modal hidden">
-    <div class="modal-content">
-      <p id="dialog-text"></p>
-      <div id="dialog-buttons" class="modal-actions"></div>
-    </div>
-  </div>
-
-  <div id="toast" class="toast hidden"></div>
-  <script src="app.js"></script>
+<div id="toast" class="toast hidden"></div>
+<script src="app.js"></script>
 </body>
 </html>

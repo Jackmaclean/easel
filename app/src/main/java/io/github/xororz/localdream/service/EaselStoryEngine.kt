@@ -55,15 +55,16 @@ object EaselStoryEngine {
     // ------------------------------------------------------------------ status
 
     fun status(c: Context): JSONObject {
-        val models = runCatching {
+        val names = runCatching {
             io.github.xororz.localdream.data.Model.getModelsDir(c).listFiles()
-                ?.count { it.isDirectory && !EaselModels.isInpaint(c, it.name) } ?: 0
-        }.getOrDefault(0)
+                ?.filter { it.isDirectory && !EaselModels.isInpaint(c, it.name) }?.map { it.name }?.sorted() ?: emptyList()
+        }.getOrDefault(emptyList())
         return JSONObject()
             .put("llm", EaselLlm.installed(c))
             .put("smart", EaselLlm.smartInstalled(c))
             .put("fast", EaselLlm.fastInstalled(c))
-            .put("models", models)
+            .put("models", names.size)
+            .put("model_names", JSONArray(names))
             .put("lcm", LoraLibrary.resolve(c, "lcm_lora") != null)
             .put("styles", JSONArray(STYLES.keys.toList()))
     }
@@ -71,77 +72,162 @@ object EaselStoryEngine {
     // ------------------------------------------------------------------ the storyteller
 
     private const val SYSTEM = "You are the storyteller of an interactive story game. The player plays the hero. " +
-        "Write in second person (\"you\") and present tense. Continue the story from the player's action in " +
-        "2 short paragraphs (80 to 160 words). The player can fail; the world reacts in a fair, interesting way. " +
-        "Keep every name, place and fact consistent with the story so far. Never decide the player's next action. " +
-        "After the story write these lines, exactly in this form:\n" +
+        "Follow the STORYTELLER RULES and WRITING STYLE when they are given. First judge if the player's action can " +
+        "work (use the hero's skills and the situation), then write what happens in second person (\"you\") and " +
+        "present tense, in 2 short paragraphs (80 to 160 words). Actions can fail or be impossible; the world reacts " +
+        "in a fair, interesting way. Keep every name, place and fact consistent. Never decide the player's next action.\n" +
+        "Answer in exactly this form:\n" +
+        "RESULT: SUCCESS or FAILURE or DENIED\n" +
+        "PLACE: <where the hero is now, and the time of day>\n" +
+        "<the story paragraphs>\n" +
         "CHOICES:\n1. <short action the player could take>\n2. <short action>\n3. <short action>\n" +
-        "PICTURE: <one line of comma-separated visual tags for what the player sees right now: the place, the " +
-        "people in view (use their names), what they do, the main objects, the time of day and the light. Write " +
-        "\"the hero\" if the player is in view. Under 30 words. No story words, no feelings, no dialogue.>\n" +
-        "If a new named character appears, add one line for each: NEW: <Name> = <looks: age, gender, hair, " +
-        "clothes, one feature>"
+        "SECRET: <one sentence the hero does not know: a hidden motive or something happening elsewhere>\n" +
+        "FOCUS: <name of the one character the picture should show, or the word scene>\n" +
+        "PICTURE: <comma-separated visual tags for the picture: the place, the people in view (use their names), " +
+        "what they do and their expression, main objects, time of day, light. Write \"the hero\" if the player is " +
+        "in view. Under 30 words. No story words, no dialogue.>\n" +
+        "Add these lines only when they apply:\n" +
+        "NEW: <Name> = <looks: age, gender, hair, clothes, one feature>   (for each new named character)\n" +
+        "CHANGED: <Name or HERO> = <new full looks and clothes>   (when someone's looks or clothes change)\n" +
+        "TRACK: <name>=<new value>; <name>=<new value>   (when a TRACKED value changes)\n" +
+        "EVENT: <number>   (when one of the EVENTS happens in this turn)"
 
-    private const val OPENING = "Write the opening scene of the story: where the hero is and what is happening, " +
-        "ending on a moment where the hero must act. Use the same format: story, CHOICES, PICTURE, NEW lines."
+    private const val OPENING = "Write the opening scene: where the hero is and what is happening, ending on a " +
+        "moment where the hero must act. Use RESULT: SUCCESS. Use the same form."
+
+    private fun kv(o: JSONObject?, sep: String = ": "): String =
+        o?.keys()?.asSequence()?.joinToString("\n") { "- $it$sep${o.opt(it)}" } ?: ""
 
     /**
-     * One story turn. [req]: world {title, premise, hero, hero_look, cast{name:look}, facts[]}, history
-     * [{action, narrative}], action, note (storyteller direction), opening (bool).
+     * One story turn. [req]: world {title, premise, background, objective, hero, hero_look, skills{}, style_rules,
+     * writing, events[{n,text}]}, state {cast{}, track{}, place}, summary, history [{action, narrative}],
+     * action, note, opening.
      */
     fun turn(c: Context, req: JSONObject): JSONObject {
         if (!EaselLlm.installed(c)) throw IllegalStateException("The story AI is not installed yet.")
         val w = req.getJSONObject("world")
+        val st = req.optJSONObject("state") ?: JSONObject()
         val opening = req.optBoolean("opening")
+        val heroLook = st.optString("hero_look").ifBlank { w.optString("hero_look") }
         val sys = buildString {
             append(SYSTEM)
-            if (w.optString("hero_look").isBlank()) append("\nIn the opening, also add one line: HERO: <the hero's looks: age, gender, hair, clothes>")
+            if (heroLook.isBlank()) append("\nAlso add one line: CHANGED: HERO = <the hero's looks: age, gender, hair, clothes>")
         }
         val user = buildString {
             append("STORY: ").append(w.optString("title")).append('\n')
             append("SETTING: ").append(w.optString("premise").take(900)).append('\n')
+            w.optString("background").takeIf { it.isNotBlank() }?.let { append("BACKGROUND: ").append(it.take(600)).append('\n') }
             append("HERO: ").append(w.optString("hero").ifBlank { "the player" })
-            w.optString("hero_look").takeIf { it.isNotBlank() }?.let { append(" (").append(it).append(')') }
+            if (heroLook.isNotBlank()) append(" (").append(heroLook).append(')')
             append('\n')
-            w.optJSONObject("cast")?.let { cast ->
-                if (cast.length() > 0) {
-                    append("CHARACTERS:\n")
-                    cast.keys().asSequence().take(10).forEach { append("- ").append(it).append(": ").append(cast.optString(it)).append('\n') }
-                }
+            w.optString("objective").takeIf { it.isNotBlank() }?.let { append("HERO'S GOAL: ").append(it.take(300)).append('\n') }
+            w.optJSONObject("skills")?.takeIf { it.length() > 0 }?.let { append("HERO'S SKILLS (0 weak to 10 great):\n").append(kv(it)).append('\n') }
+            w.optString("writing").takeIf { it.isNotBlank() }?.let { append("WRITING STYLE: ").append(it.take(300)).append('\n') }
+            w.optString("rules").takeIf { it.isNotBlank() }?.let { append("STORYTELLER RULES: ").append(it.take(700)).append('\n') }
+            st.optJSONObject("track")?.takeIf { it.length() > 0 }?.let { append("TRACKED (current values):\n").append(kv(it, " = ")).append('\n') }
+            w.optJSONArray("events")?.takeIf { it.length() > 0 }?.let { ev ->
+                append("EVENTS (make one happen only when its condition is met, then add EVENT: <number>):\n")
+                for (i in 0 until ev.length()) { val e = ev.getJSONObject(i); append("${e.optInt("n")}. ").append(e.optString("text")).append('\n') }
             }
+            st.optJSONObject("cast")?.takeIf { it.length() > 0 }?.let { cast ->
+                append("CHARACTERS MET:\n")
+                cast.keys().asSequence().take(12).forEach { append("- ").append(it).append(": ").append(cast.optString(it).take(140)).append('\n') }
+            }
+            req.optString("summary").takeIf { it.isNotBlank() }?.let { append("\nEARLIER IN THE STORY: ").append(it.take(1200)).append('\n') }
             val hist = req.optJSONArray("history") ?: JSONArray()
             if (hist.length() > 0) {
-                append("\nSTORY SO FAR (latest last):\n")
+                append("\nLATEST TURNS (latest last):\n")
                 for (i in maxOf(0, hist.length() - 4) until hist.length()) {
                     val t = hist.getJSONObject(i)
                     t.optString("action").takeIf { it.isNotBlank() }?.let { append("Player: ").append(it).append('\n') }
                     append(t.optString("narrative").take(1200)).append("\n\n")
                 }
             }
+            st.optString("place").takeIf { it.isNotBlank() }?.let { append("HERO IS NOW AT: ").append(it).append('\n') }
             if (opening) append('\n').append(OPENING)
             else append("\nPLAYER ACTION: ").append(req.optString("action"))
             req.optString("note").takeIf { it.isNotBlank() }?.let {
-                append("\nSTORYTELLER DIRECTION (make this happen): ").append(it)
+                append("\nSTORYTELLER DIRECTION (make this happen next): ").append(it)
             }
         }
         val sampling = JSONObject().put("temperature", 0.8).put("top_k", 40).put("penalty", 1.12)
-        val raw = EaselLlm.chat(c, sys, user, maxTokens = 420, timeoutSec = 300, greedy = false, sampling = sampling)
+        val raw = EaselLlm.chat(c, sys, user, maxTokens = 560, timeoutSec = 360, greedy = false, sampling = sampling)
             ?: throw IllegalStateException("The story AI did not answer. Try again.")
         val out = parse(raw)
-        // the small helper sometimes forgets the picture line: ask for it on its own
-        if (out.optString("picture").isBlank()) {
-            pictureTags(c, out.optString("narrative"))?.let { out.put("picture", it) }
-        }
-        if (out.optJSONArray("choices")?.length() ?: 0 == 0) {
+        if (out.optString("narrative").isBlank()) throw IllegalStateException("The story AI gave an empty turn. Try again.")
+        if (out.optString("picture").isBlank()) pictureTags(c, out.optString("narrative"))?.let { out.put("picture", it) }
+        if ((out.optJSONArray("choices")?.length() ?: 0) == 0) {
             out.put("choices", JSONArray(listOf("Look around carefully", "Talk to someone nearby", "Try something bold")))
         }
-        out.put("raw_len", raw.length)
         return out
     }
 
+    /** Summary AI: folds the older turns into a short summary (Infinite Worlds does this every 6 turns from turn 8). */
+    fun summarize(c: Context, req: JSONObject): JSONObject {
+        val sys = "Summarize this interactive story so far in under 150 words, in past tense. Keep names, places, " +
+            "promises, enemies, items and open goals. Output only the summary."
+        val user = buildString {
+            req.optString("summary").takeIf { it.isNotBlank() }?.let { append("SUMMARY SO FAR: ").append(it).append("\n\n") }
+            val t = req.optJSONArray("turns") ?: JSONArray()
+            for (i in 0 until t.length()) {
+                val o = t.getJSONObject(i)
+                o.optString("action").takeIf { it.isNotBlank() }?.let { append("Player: ").append(it).append('\n') }
+                append(o.optString("narrative").take(900)).append("\n\n")
+            }
+        }
+        val s = EaselLlm.chat(c, sys, user.take(6000), maxTokens = 260, timeoutSec = 240)
+            ?: throw IllegalStateException("The summary did not finish.")
+        return JSONObject().put("summary", s.trim())
+    }
+
+    /** World Toolkit: fills in a world from a title and a short idea. */
+    fun worldGen(c: Context, req: JSONObject): JSONObject {
+        val sys = "You design worlds for an interactive story game. From the title and idea, write these lines, " +
+            "exactly in this form:\n" +
+            "SETTING: <3 to 5 sentences: genre, place, era, what is going on>\n" +
+            "BACKGROUND: <2 sentences: what happened before the story starts>\n" +
+            "HERO: <name of the player's character>\n" +
+            "LOOKS: <the hero's looks: age, gender, hair, clothes>\n" +
+            "GOAL: <the hero's goal>\n" +
+            "SKILLS: <3 skills with values 0-10, like Fighting=4; Charm=7; Magic=2>\n" +
+            "TRACK: <2 or 3 things to track with start values, like Health=10; Gold=5>\n" +
+            "CHARACTER: <Name> = <looks and role>   (3 lines like this)\n" +
+            "EVENT: <When something happens -> what follows>   (2 lines like this)\n" +
+            "STYLE: <one line about the writing style>\n" +
+            "ART: painted or realistic or anime or comic or storybook or dark"
+        val user = "TITLE: ${req.optString("title")}\nIDEA: ${req.optString("idea").take(1200)}"
+        val raw = EaselLlm.chat(c, sys, user, maxTokens = 520, timeoutSec = 300, greedy = false,
+            sampling = JSONObject().put("temperature", 0.7).put("top_k", 30).put("penalty", 1.1))
+            ?: throw IllegalStateException("The story AI did not answer.")
+        val o = JSONObject()
+        val chars = JSONArray(); val events = JSONArray()
+        for (line0 in raw.lines()) {
+            val line = line0.trim().trim('*').trim()
+            val key = line.substringBefore(':').trim().uppercase()
+            val v = line.substringAfter(':', "").trim()
+            if (v.isEmpty()) continue
+            when (key) {
+                "SETTING" -> o.put("premise", v); "BACKGROUND" -> o.put("background", v)
+                "HERO" -> o.put("hero", v); "LOOKS" -> o.put("look", v); "GOAL" -> o.put("objective", v)
+                "SKILLS" -> o.put("skills", v.replace(";", "\n").replace(",", "\n"))
+                "TRACK" -> o.put("track", v.replace(";", "\n"))
+                "CHARACTER" -> chars.put(v); "EVENT" -> events.put(v)
+                "STYLE" -> o.put("writing", v)
+                "ART" -> STYLES.keys.firstOrNull { v.lowercase().contains(it) }?.let { o.put("style", it) }
+            }
+        }
+        o.put("characters", (0 until chars.length()).joinToString("\n") { chars.getString(it) })
+        o.put("events", (0 until events.length()).joinToString("\n") { events.getString(it) })
+        return o
+    }
+
+    /** Visual tags for any text (used for cover art). */
+    fun tags(c: Context, req: JSONObject): JSONObject =
+        JSONObject().put("tags", pictureTags(c, req.optString("text")) ?: throw IllegalStateException("No tags"))
+
     private fun pictureTags(c: Context, narrative: String): String? {
         if (narrative.isBlank()) return null
-        val sys = "Turn the scene into one line of comma-separated visual tags for a picture: the place, the " +
+        val sys = "Turn the text into one line of comma-separated visual tags for a picture: the place, the " +
             "people in view, what they do, main objects, time of day, light. Write \"the hero\" for \"you\". " +
             "Under 30 words. Output only the tags."
         return EaselLlm.chat(c, sys, narrative.take(1500), maxTokens = 70, timeoutSec = 120)
@@ -149,68 +235,96 @@ object EaselStoryEngine {
             ?.removePrefix("PICTURE:")?.trim()?.trim('"')
     }
 
-    /** Splits the storyteller's answer into story, choices, picture tags, new characters and hero looks. */
+    private fun nameLook(body: String): Pair<String, String>? {
+        val name = body.substringBefore('=').substringBefore(':').trim().trim('*', '"')
+        val look = body.substringAfter('=', body.substringAfter(':', "")).trim()
+        return if (name.isNotEmpty() && name.length < 30 && look.isNotEmpty()) name to look.take(160) else null
+    }
+
+    /** Splits the storyteller's answer into its parts. Every part is optional; the story is required. */
     fun parse(raw: String): JSONObject {
         val story = StringBuilder()
         val choices = ArrayList<String>()
-        var picture = ""
-        var hero = ""
-        val cast = JSONObject()
-        var inChoices = false
+        var picture = ""; var result = ""; var place = ""; var secret = ""; var focus = ""
+        val cast = JSONObject(); val changed = JSONObject(); val track = JSONObject(); val events = JSONArray()
+        var inChoices = false; var storyDone = false
+        val num = Regex("^([0-9]+[.)]|[-•])\\s*")
         for (line0 in raw.lines()) {
             val line = line0.trim().trim('*').trim()
-            val up = line.uppercase()
+            val key = line.substringBefore(':', "").trim().uppercase()
+            val v = line.substringAfter(':', "").trim()
             when {
-                up.startsWith("CHOICES") -> inChoices = true
-                up.startsWith("PICTURE:") -> { picture = line.substringAfter(':').trim().trim('"'); inChoices = false }
-                up.startsWith("HERO:") -> { hero = line.substringAfter(':').trim(); inChoices = false }
-                up.startsWith("NEW:") -> {
-                    val body = line.substringAfter(':')
-                    val name = body.substringBefore('=').substringBefore(':').trim().trim('*')
-                    val look = body.substringAfter('=', body.substringAfter(':', "")).trim()
-                    if (name.isNotEmpty() && name.length < 30 && look.isNotEmpty()) cast.put(name, look.take(140))
+                key.startsWith("CHOICES") -> { inChoices = true; storyDone = true }
+                key == "RESULT" -> result = Regex("SUCCESS|FAILURE|DENIED").find(v.uppercase())?.value ?: ""
+                key == "PLACE" -> place = v.take(80)
+                key == "SECRET" -> { secret = v.take(300); inChoices = false }
+                key == "FOCUS" -> { focus = v.trim('"', '.').take(30); inChoices = false }
+                key == "PICTURE" -> { picture = v.trim('"'); inChoices = false; storyDone = true }
+                key == "NEW" -> { nameLook(v)?.let { cast.put(it.first, it.second) }; inChoices = false }
+                key == "CHANGED" -> { nameLook(v)?.let { changed.put(it.first, it.second) }; inChoices = false }
+                key == "HERO" -> { if (v.isNotEmpty()) changed.put("HERO", v.take(160)); inChoices = false }
+                key == "TRACK" -> {
+                    v.split(';', ',').forEach { p ->
+                        val k = p.substringBefore('=').trim(); val x = p.substringAfter('=', "").trim()
+                        if (k.isNotEmpty() && x.isNotEmpty() && k.length < 30) track.put(k, x.take(80))
+                    }
                     inChoices = false
                 }
-                inChoices && Regex("^([0-9]+[.)]|[-•])\\s*").containsMatchIn(line) -> {
-                    val ch = line.replace(Regex("^([0-9]+[.)]|[-•])\\s*"), "").trim()
+                key == "EVENT" -> { Regex("[0-9]+").findAll(v).forEach { events.put(it.value.toInt()) }; inChoices = false }
+                inChoices && num.containsMatchIn(line) -> {
+                    val ch = line.replace(num, "").trim()
                     if (ch.isNotEmpty() && choices.size < 4) choices.add(ch.take(90))
                 }
-                inChoices && line.isEmpty() -> Unit
-                !inChoices -> if (picture.isEmpty() && choices.isEmpty()) story.append(line0).append('\n')
+                inChoices -> Unit
+                !storyDone -> story.append(line0).append('\n')
             }
         }
-        val narrative = story.toString().trim().replace(Regex("\n{3,}"), "\n\n")
-            .removePrefix("STORY:").trim()
+        val narrative = story.toString().trim().replace(Regex("\n{3,}"), "\n\n").removePrefix("STORY:").trim()
         return JSONObject().put("narrative", narrative).put("choices", JSONArray(choices))
-            .put("picture", picture).put("hero_look", hero).put("new_cast", cast)
+            .put("picture", picture).put("result", result.ifEmpty { "SUCCESS" }).put("place", place)
+            .put("secret", secret).put("focus", focus).put("new_cast", cast).put("changed", changed)
+            .put("track", track).put("events", events)
     }
 
     // ------------------------------------------------------------------ the picture
 
-    /** Builds the final picture prompt: style + scene tags with character names swapped for their looks. */
-    fun buildPrompt(w: JSONObject, tags0: String): String {
+    /**
+     * Builds the final picture prompt: style + (focus character's looks first) + scene tags with
+     * character names swapped for their looks + the world's extra style words.
+     */
+    fun buildPrompt(w: JSONObject, tags0: String, focus0: String = ""): String {
         val style = STYLES[w.optString("style")] ?: STYLES.getValue("painted")
         var tags = tags0.replace(Regex("\\s+"), " ").trim().trimEnd('.')
-        val looks = ArrayList<String>()
+        val looks = LinkedHashMap<String, String>()
         val heroLook = w.optString("hero_look")
-        if (heroLook.isNotBlank() && Regex("\\b(the hero|you|your)\\b", RegexOption.IGNORE_CASE).containsMatchIn(tags)) {
-            tags = tags.replace(Regex("\\b(the hero|you)\\b", RegexOption.IGNORE_CASE), "a person")
-            looks.add(heroLook)
-        } else {
-            tags = tags.replace(Regex("\\bthe hero\\b", RegexOption.IGNORE_CASE), "a person")
-        }
-        w.optJSONObject("cast")?.let { cast ->
-            for (name in cast.keys()) {
-                if (looks.size >= 3) break
-                if (Regex("\\b${Regex.escape(name)}\\b", RegexOption.IGNORE_CASE).containsMatchIn(tags)) {
-                    tags = tags.replace(Regex("\\b${Regex.escape(name)}\\b", RegexOption.IGNORE_CASE), "a person")
-                    looks.add(cast.optString(name))
-                }
+        val heroName = w.optString("hero").takeIf { it.length > 2 && it.lowercase() !in setOf("you", "the player") }
+        val cast = w.optJSONObject("cast") ?: JSONObject()
+        val focus = focus0.trim()
+        // the picture's main subject goes first, so SD gives it the most weight
+        if (focus.isNotEmpty() && !focus.equals("scene", true)) {
+            when {
+                focus.equals("hero", true) || focus.equals(heroName ?: "\u0000", true) -> if (heroLook.isNotBlank()) looks["hero"] = heroLook
+                else -> cast.keys().asSequence().firstOrNull { it.equals(focus, true) }?.let { looks[it] = cast.optString(it) }
             }
         }
-        val scene = tags.split(' ').take(34).joinToString(" ")
-        val people = looks.joinToString(", ") { it.split(' ').take(14).joinToString(" ").trimEnd(',', '.') }
-        return listOf(style, scene, people, "highly detailed").filter { it.isNotBlank() }.joinToString(", ")
+        val heroRx = Regex("\\b(the hero|you|your" + (heroName?.let { "|" + Regex.escape(it) } ?: "") + ")\\b", RegexOption.IGNORE_CASE)
+        if (heroRx.containsMatchIn(tags)) {
+            tags = tags.replace(heroRx, "a person")
+            if (heroLook.isNotBlank() && looks.size < 2) looks.putIfAbsent("hero", heroLook)
+        }
+        for (name in cast.keys()) {
+            val rx = Regex("\\b${Regex.escape(name)}\\b", RegexOption.IGNORE_CASE)
+            if (rx.containsMatchIn(tags)) {
+                tags = tags.replace(rx, "a person")
+                if (looks.size < 2) looks.putIfAbsent(name, cast.optString(name))
+            }
+        }
+        val solo = looks.size == 1 && focus.isNotEmpty() && !focus.equals("scene", true)
+        val scene = tags.split(' ').take(if (looks.isEmpty()) 36 else 26).joinToString(" ")
+        val people = looks.values.joinToString(", ") { it.split(' ').take(16).joinToString(" ").trimEnd(',', '.') }
+        val extra = w.optString("extra_style").trim()
+        return listOf(style, if (solo) "portrait of one person" else "", people, scene, extra, "highly detailed")
+            .filter { it.isNotBlank() }.joinToString(", ")
     }
 
     fun cancel() {
@@ -226,7 +340,7 @@ object EaselStoryEngine {
         cancelled = false
         val w = req.getJSONObject("world")
         val tags = req.optString("tags").ifBlank { throw IllegalArgumentException("no scene to paint") }
-        val prompt0 = buildPrompt(w, tags)
+        val prompt0 = buildPrompt(w, tags, req.optString("focus"))
         val (width, height) = when (w.optString("shape")) {
             "square" -> 512 to 512
             "tall" -> 512 to 768
@@ -244,7 +358,8 @@ object EaselStoryEngine {
             .filter { it.first.isNotEmpty() && !EaselModels.isInpaint(c, it.first) }
         if (models.isEmpty()) throw IllegalStateException("No picture models are installed in Easel.")
         // One model per story keeps the look steady and saves reload time.
-        val fixed = w.optString("model").takeIf { id -> models.any { it.first == id } }
+        val fixed = (w.optString("image_model").takeIf { it.isNotBlank() } ?: w.optString("model"))
+            .takeIf { id -> models.any { it.first == id } }
         val pool = if (fixed != null) models.filter { it.first == fixed } else models
         val plan = EaselCards.plan(c, prompt0, pool, serving, LoraLibrary.names(c).filter { !it.lowercase().contains("lcm") }, 20, 7f, "dpm_karras")
             ?: throw IllegalStateException("Easel could not plan the picture.")
@@ -276,7 +391,7 @@ object EaselStoryEngine {
                 .apply { loraReq?.let { put("loras", it) } }
             var img = EaselTools.decodeB64(generate(request(prompt, seed), "Painting", progress).getString("image"))
             // Face fix: repaint small faces at full size (any picture shape).
-            if (plan.faceFix && w.optString("style") != "anime") {
+            if (w.optBoolean("face", true) && plan.faceFix && w.optString("style") != "anime") {
                 for (f in EaselTools.findFaces(img).take(2)) {
                     if (cancelled) break
                     val box = EaselTools.faceBoxAspect(f, img.width, img.height)

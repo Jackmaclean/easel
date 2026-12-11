@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.28"
+private const val WHATS_NEW_VERSION = "1.29"
 private val WHATS_NEW = listOf(
+    "New in 1.29" to "Easel Stories looks like a chat app now and has the full Infinite Worlds feature set: success or fail, place and time, secrets, tracked items, events, skills, a character sheet with portraits, story summary, AI world builder, picture options, story copies, PDF and world sharing.",
     "New in 1.28" to "Easel Stories: a new app icon on your home screen. Play any story; the on-phone storyteller writes it and Easel paints every scene by itself (no picture prompts to write). Characters keep their looks.",
     "New in 1.27" to "Guide cut-outs follow the guide line exactly by default (no grey rim).",
     "New in 1.26" to "Claude's game art can be cut out along its own guide drawing: exact shapes, nothing lost, nothing extra.",
