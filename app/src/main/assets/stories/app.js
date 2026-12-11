@@ -223,7 +223,7 @@ function currentLlm() {
 const LLM_NAME = { big: 'Big (7B)', smart: 'Smart (3B)', fast: 'Fast (1.5B)', none: 'none' };
 function engineStatus(fresh) {
   if (statusCache && !fresh) return statusCache;
-  if (!NATIVE) statusCache = { default_negative: 'text, words, blurry, lowres', default_quality: 'detailed background, highly detailed', safety_negative: 'child, kid, minor, teen, loli, young girl', free_gb: 21.4, lora_names: ['add_detail', 'ghibli_style', 'good_hands'], llm: true, fast: true, smart: false, big: false, models: 2, model_names: ['DreamShaper8_pruned', 'revAnimated_V2_Rebirth_fp16'], lcm: true };
+  if (!NATIVE) statusCache = { default_styles: { realistic: { words: 'photo, realistic', neg: 'drawing' }, painted: { words: 'digital painting', neg: 'photo' } }, default_framing: { solo: 'full body shot', group: 'full body, wide shot', scene: 'wide shot' }, default_skip_lora_words: 'lcm, face, skin', default_system: 'You are the storyteller...', default_opening: 'Start the story now...', adults_rule: 'Every character is an adult...', default_negative: 'text, words, blurry, lowres', default_quality: 'detailed background, highly detailed', safety_negative: 'child, kid, minor, teen, loli, young girl', free_gb: 21.4, lora_names: ['add_detail', 'ghibli_style', 'good_hands'], llm: true, fast: true, smart: false, big: false, models: 2, model_names: ['DreamShaper8_pruned', 'revAnimated_V2_Rebirth_fp16'], lcm: true };
   else { try { statusCache = JSON.parse(NATIVE.status()); } catch (e) { statusCache = { llm: false, models: 0, model_names: [] }; } }
   return statusCache;
 }
@@ -807,6 +807,7 @@ async function runTurn({ opening = false, action = '', note = '', regenTurnId = 
     const r = await nativeCall('turn', {
       world: worldForNative(before), state: { cast: before.cast, track: before.track, hero_look: before.heroLook, place: before.place },
       summary: g.summary, history: history.slice(-4), action, note, opening, llm: state.prefs.llm,
+      story_settings: state.prefs.story || {},
     });
     const st = clone(before);
     const changes = [];
@@ -907,11 +908,12 @@ function friendlyMsg(msg) {
 }
 function jobFor(key) { return painting.jobs.find(j => j.key === key); }
 
-const PIC_DEFAULTS = { quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, max_loras: 2, skip_loras: '' };
+const PIC_DEFAULTS = { styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, max_loras: 2, skip_loras: '' };
 function picSettings() {
   const p = Object.assign({}, PIC_DEFAULTS, state.prefs.pics || {});
   const out = Object.assign({}, p);
   if (p.negative == null) delete out.negative;          // engine default
+  ['styles', 'framing', 'skip_lora_words'].forEach(k => { if (p[k] == null) delete out[k]; });
   if (!p.quality) delete out.quality;
   return out;
 }
@@ -1286,9 +1288,37 @@ function openSettings() {
   chipRow('s-max-loras', [['0', 'None'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']], String(p.max_loras));
   $('s-skip').value = p.skip_loras.split(',').map(x => x.trim()).filter(Boolean).join('\n');
   $('s-lora-note').textContent = `Installed LoRAs: ${(st.lora_names || []).join(', ') || 'none'}. Face, skin, portrait, UI, map and texture LoRAs are always skipped in stories.`;
+  $('s-skip-words').value = p.skip_lora_words == null ? (st.default_skip_lora_words || '') : p.skip_lora_words;
+  const fr = Object.assign({}, st.default_framing || {}, p.framing || {});
+  $('s-frame-solo').value = fr.solo || ''; $('s-frame-group').value = fr.group || ''; $('s-frame-scene').value = fr.scene || '';
+  renderStyleEditors(p.styles);
+  const sto = state.prefs.story || {};
+  $('s-system').value = sto.system || st.default_system || '';
+  $('s-opening').value = sto.opening || st.default_opening || '';
+  $('s-adults').textContent = st.adults_rule ? `Always added after your instructions, cannot be removed: "${st.adults_rule}"` : '';
   renderLlmList();
   show('screen-settings');
   $('screen-settings').querySelector('.editor-body').scrollTop = 0;
+}
+function renderStyleEditors(over) {
+  const st = engineStatus(), def = st.default_styles || {};
+  $('s-styles').innerHTML = STYLES.filter(([k]) => k !== 'custom').map(([k, label]) => {
+    const d = def[k] || { words: '', neg: '' }, o = (over || {})[k] || {};
+    return `<div class="style-edit" data-style="${k}"><b>${esc(label)}</b>
+      <textarea rows="2" class="sw" placeholder="style words">${esc(o.words != null ? o.words : d.words)}</textarea>
+      <textarea rows="2" class="sn" placeholder="leaves out">${esc(o.neg != null ? o.neg : d.neg)}</textarea></div>`;
+  }).join('');
+}
+function readStyleEditors() {
+  const def = engineStatus().default_styles || {}, out = {};
+  document.querySelectorAll('#s-styles .style-edit').forEach(e => {
+    const k = e.dataset.style, d = def[k] || {}, w = e.querySelector('.sw').value.trim(), n = e.querySelector('.sn').value.trim();
+    const o = {};
+    if (w !== (d.words || '')) o.words = w;
+    if (n !== (d.neg || '')) o.neg = n;
+    if (Object.keys(o).length) out[k] = o;
+  });
+  return Object.keys(out).length ? out : null;
 }
 function renderLlmList() {
   const st = engineStatus(true), cur = currentLlm();
@@ -1330,6 +1360,17 @@ function saveSettings() {
     use_card: $('s-use-card').checked, steps: Math.round(num('s-steps', 20)), cfg: num('s-cfg', 7), scheduler: $('s-scheduler').value,
     face: $('s-face').checked, loras_auto: $('s-loras-auto').checked, max_loras: parseInt($('s-max-loras').dataset.value, 10),
     skip_loras: $('s-skip').value.split('\n').map(x => x.trim()).filter(Boolean).join(', '),
+    skip_lora_words: $('s-skip-words').value.trim() === (st.default_skip_lora_words || '') ? null : $('s-skip-words').value.trim(),
+    styles: readStyleEditors(),
+    framing: (() => {
+      const d = st.default_framing || {}, f = { solo: $('s-frame-solo').value.trim(), group: $('s-frame-group').value.trim(), scene: $('s-frame-scene').value.trim() };
+      return (f.solo === d.solo && f.group === d.group && f.scene === d.scene) ? null : f;
+    })(),
+  };
+  const sys = $('s-system').value.trim(), op = $('s-opening').value.trim();
+  state.prefs.story = {
+    system: sys === (st.default_system || '').trim() ? '' : sys,
+    opening: op === (st.default_opening || '').trim() ? '' : op,
   };
   savePrefs();
   toast('Settings saved');
@@ -1445,6 +1486,10 @@ document.addEventListener('DOMContentLoaded', () => {
   $('settings-save').onclick = saveSettings;
   $('s-use-card').onchange = () => $('s-manual').classList.toggle('hidden', $('s-use-card').checked);
   $('s-neg-reset').onclick = () => { $('s-negative').value = engineStatus().default_negative || ''; };
+  document.querySelectorAll('[data-reset="s-skip-words"]').forEach(b => { b.onclick = () => { $('s-skip-words').value = engineStatus().default_skip_lora_words || ''; }; });
+  $('s-frame-reset').onclick = () => { const d = engineStatus().default_framing || {}; $('s-frame-solo').value = d.solo || ''; $('s-frame-group').value = d.group || ''; $('s-frame-scene').value = d.scene || ''; };
+  $('s-styles-reset').onclick = () => renderStyleEditors(null);
+  $('s-story-reset').onclick = () => { const st = engineStatus(); $('s-system').value = st.default_system || ''; $('s-opening').value = st.default_opening || ''; };
   $('editor-save').onclick = saveEditor;
   $('f-generate').onclick = generateWorld;
 

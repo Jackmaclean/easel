@@ -38,6 +38,19 @@ END: WIN
         check(o.getString("end") == "WIN")
     }
 
+    @Test fun loraSkipWords() {
+        val d = EaselStoryEngine.SKIP_LORA_WORDS
+        check(EaselStoryEngine.skipByWords("eyes_face_skin", d))
+        check(EaselStoryEngine.skipByWords("UI1", d))
+        check(EaselStoryEngine.skipByWords("game_interface", d))
+        check(EaselStoryEngine.skipByWords("GUI activity pop-up", d))
+        check(!EaselStoryEngine.skipByWords("fantasy_armors", d))
+        check(!EaselStoryEngine.skipByWords("ghibli_style", d))
+        check(!EaselStoryEngine.skipByWords("western_dragons", d))
+        check(EaselStoryEngine.skipByWords("CityLora10", "city"))
+        check(!EaselStoryEngine.skipByWords("silavra_creatures", d))
+    }
+
     @Test fun fullBodyAndAdults() {
         val w = JSONObject().put("style", "cgi").put("hero", "Rachel").put("hero_look", "woman, 35, khaki shirt")
             .put("cast", JSONObject().put("Amelia", "woman, 25, red hair").put("Twins", "identical twin girls, black hair"))

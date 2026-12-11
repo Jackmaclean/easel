@@ -196,9 +196,41 @@
       <label class="check"><input type="checkbox" id="s-loras-auto"> Let Easel add LoRAs that fit the scene</label>
       <label>Most LoRAs per picture (each one adds load time)</label>
       <div id="s-max-loras" class="chips"></div>
+      <label>Always skip LoRAs whose name has these words (comma separated; short words must be a whole part of the name)</label>
+      <textarea id="s-skip-words" rows="3"></textarea>
+      <button class="soft-btn" data-reset="s-skip-words" style="margin-top:6px">Reset to default</button>
       <label>Never use these LoRAs (one per line)</label>
       <textarea id="s-skip" rows="3"></textarea>
       <p class="muted small" id="s-lora-note"></p>
+    </section>
+    <section class="card">
+      <h4>Pictures: framing</h4>
+      <p class="muted small">Shot words put at the start of each story picture.</p>
+      <label>When the picture shows one character</label>
+      <textarea id="s-frame-solo" rows="2"></textarea>
+      <label>When it shows several people</label>
+      <textarea id="s-frame-group" rows="2"></textarea>
+      <label>When it shows no people</label>
+      <textarea id="s-frame-scene" rows="2"></textarea>
+      <button class="soft-btn" id="s-frame-reset" style="margin-top:6px">Reset framing</button>
+    </section>
+
+    <section class="card">
+      <h4>Art styles</h4>
+      <p class="muted small">The words each art style adds to the picture, and what it leaves out.</p>
+      <div id="s-styles"></div>
+      <button class="soft-btn" id="s-styles-reset" style="margin-top:6px">Reset all styles</button>
+    </section>
+
+    <section class="card">
+      <h4>Storyteller instructions</h4>
+      <p class="muted small">What the story AI is told before every turn. The story answer must keep the RESULT, PLACE, CHOICES, SECRET, FOCUS and PICTURE lines, or pictures and choices stop working.</p>
+      <label>Main instructions</label>
+      <textarea id="s-system" rows="12"></textarea>
+      <label>Opening instruction (the first turn)</label>
+      <textarea id="s-opening" rows="3"></textarea>
+      <p class="muted small" id="s-adults"></p>
+      <button class="soft-btn" id="s-story-reset" style="margin-top:6px">Reset instructions</button>
     </section>
   </div>
 </div>

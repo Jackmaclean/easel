@@ -235,3 +235,8 @@ button { font: inherit; cursor: pointer; color: inherit; }
 .llm-row .t b { display: block; }
 .llm-row .t span { font-size: .8rem; color: var(--muted); }
 .llm-row button { flex-shrink: 0; }
+
+.style-edit { border-top: 1px solid var(--line); padding: 10px 0 4px; }
+.style-edit:first-child { border-top: none; }
+.style-edit b { font-size: .92rem; }
+.style-edit textarea { margin-top: 6px; }

@@ -116,6 +116,10 @@ object EaselStoryEngine {
             .put("model_names", JSONArray(names))
             .put("lcm", LoraLibrary.resolve(c, "lcm_lora") != null)
             .put("styles", JSONArray(STYLES.keys.toList()))
+            .put("default_styles", JSONObject().apply { STYLES.forEach { (k, v) -> put(k, JSONObject().put("words", v).put("neg", STYLE_NEG[k] ?: "")) } })
+            .put("default_framing", JSONObject().put("solo", FRAME_SOLO).put("group", FRAME_GROUP).put("scene", FRAME_SCENE))
+            .put("default_skip_lora_words", SKIP_LORA_WORDS)
+            .put("default_system", SYSTEM).put("default_opening", OPENING).put("adults_rule", ADULTS_RULE)
             .put("default_negative", NEGATIVE).put("default_quality", QUALITY).put("safety_negative", SAFETY_NEG)
             .put("free_gb", c.filesDir.usableSpace / 1_000_000_000.0)
             .put("lora_names", JSONArray(LoraLibrary.names(c)))
@@ -123,14 +127,17 @@ object EaselStoryEngine {
 
     // ------------------------------------------------------------------ the storyteller
 
-    private const val SYSTEM = "You are the storyteller of an interactive story game. The player plays the main character, " +
+    /** Always added to the storyteller's instructions, also when the player edits them. */
+    private const val ADULTS_RULE = "Every character is an adult unless the world clearly says otherwise, and there is never " +
+        "sexual content involving anyone under 18."
+
+    const val SYSTEM = "You are the storyteller of an interactive story game. The player plays the main character, " +
         "and you always write to the player as \"you\" (\"you open the door\"). Never call the player \"the hero\" or " +
         "\"the protagonist\", and never talk about the story itself (no \"the opening scene\", no \"in this story\"). " +
         "Follow the STORYTELLER RULES and WRITING STYLE when given. First judge if the player's action can work (use " +
         "their skills and the situation), then write what happens in present tense, in 2 short paragraphs " +
         "(80 to 160 words). Actions can fail or be impossible; the world reacts in a fair, interesting way. Keep every " +
-        "name, place and fact consistent. Never decide the player's next action. Every character is an adult unless " +
-        "the world clearly says otherwise, and there is never sexual content involving anyone under 18.\n" +
+        "name, place and fact consistent. Never decide the player's next action.\n" +
         "Answer in exactly this form:\n" +
         "RESULT: SUCCESS or FAILURE or DENIED\n" +
         "PLACE: <where the player is now, and the time of day>\n" +
@@ -147,7 +154,7 @@ object EaselStoryEngine {
         "TRACK: <name>=<new value>; <name>=<new value>   (when a TRACKED value changes)\n" +
         "EVENT: <number>   (when one of the EVENTS happens in this turn)"
 
-    private const val OPENING = "Start the story now, written to the player as \"you\": where they are, what they see, " +
+    const val OPENING = "Start the story now, written to the player as \"you\": where they are, what they see, " +
         "and what is happening, ending on a moment where they must act. Use RESULT: SUCCESS. Use the same form."
 
     private fun kv(o: JSONObject?, sep: String = ": "): String =
@@ -165,7 +172,9 @@ object EaselStoryEngine {
         val opening = req.optBoolean("opening")
         val heroLook = st.optString("hero_look").ifBlank { w.optString("hero_look") }
         val sys = buildString {
-            append(SYSTEM)
+            val ss = req.optJSONObject("story_settings")
+            append(ss?.optString("system")?.takeIf { it.isNotBlank() } ?: SYSTEM)
+            append('\n').append(ADULTS_RULE)
             if (heroLook.isBlank()) append("\nAlso add one line: CHANGED: PLAYER = <the player's looks: age, gender, hair, clothes>")
         }
         val user = buildString {
@@ -205,7 +214,7 @@ object EaselStoryEngine {
                 w.optString("defeat").takeIf { it.isNotBlank() }?.let { append("GAME RULE - only if this has really happened in the story so far, add the line END: LOSE. The lose condition is: ").append(it.take(300)).append('\n') }
             }
             if (opening) {
-                append('\n').append(OPENING)
+                append('\n').append(req.optJSONObject("story_settings")?.optString("opening")?.takeIf { it.isNotBlank() } ?: OPENING)
                 req.optString("action").takeIf { it.isNotBlank() }?.let { append("\nThe player's first action (show what happens after it): ").append(it) }
             } else append("\nPLAYER ACTION: ").append(req.optString("action"))
             req.optString("note").takeIf { it.isNotBlank() }?.let {
@@ -378,7 +387,9 @@ object EaselStoryEngine {
      * character names swapped for their looks + the world's extra style words.
      */
     fun buildPrompt(w: JSONObject, tags0: String, focus0: String = ""): String {
-        val style = STYLES[w.optString("style")] ?: STYLES.getValue("painted")   // "custom" is empty: extra words carry it
+        val key = w.optString("style")
+        val custom = w.optJSONObject("style_overrides")?.optJSONObject(key)
+        val style = custom?.optString("words")?.takeIf { custom.has("words") } ?: STYLES[key] ?: STYLES.getValue("painted")   // "custom" is empty: extra words carry it
         var tags = tags0.replace(Regex("\\s+"), " ").trim().trimEnd('.')
         val looks = LinkedHashMap<String, String>()
         val heroLook = w.optString("hero_look")
@@ -411,10 +422,11 @@ object EaselStoryEngine {
         val scene = tags.split(' ').take(if (looks.isEmpty()) 36 else 26).joinToString(" ")
         val people = looks.values.joinToString(", ") { it.split(' ').take(16).joinToString(" ").trimEnd(',', '.') }
         val extra = w.optString("extra_style").trim()
+        val fr = w.optJSONObject("framing")
         val framing = when {
-            solo -> "full body shot of one person in the scene, wide shot"
-            looks.isNotEmpty() -> "full body, wide shot"
-            else -> "wide shot"
+            solo -> fr?.optString("solo", null) ?: FRAME_SOLO
+            looks.isNotEmpty() -> fr?.optString("group", null) ?: FRAME_GROUP
+            else -> fr?.optString("scene", null) ?: FRAME_SCENE
         }
         return listOf(style, framing, people, scene, extra, w.optString("quality", QUALITY))
             .filter { it.isNotBlank() }.joinToString(", ")
@@ -427,7 +439,17 @@ object EaselStoryEngine {
         .replace(Regex("\\b(little |young |teenage |teen )?boy\\b", RegexOption.IGNORE_CASE), "young man")
 
     /** LoRAs that crop to close-ups or are made for other jobs (UI, maps, textures, icons): not for story scenes. */
-    private val STORY_SKIP_LORA = Regex("lcm|face|skin|eye|portrait|cry|emotion|interface|\\bui\\d*\\b|gui|icon|map|texgen|texture|isometric|topdown|items_offset", RegexOption.IGNORE_CASE)
+    const val FRAME_SOLO = "full body shot of one person in the scene, wide shot"
+    const val FRAME_GROUP = "full body, wide shot"
+    const val FRAME_SCENE = "wide shot"
+    const val SKIP_LORA_WORDS = "lcm, face, skin, eye, portrait, cry, emotion, interface, ui, gui, icon, map, texgen, texture, isometric, topdown, items_offset"
+    /** Skip a LoRA when its name holds one of the words: short words (3 letters or less) must be a whole part of the name. */
+    fun skipByWords(name: String, words: String): Boolean {
+        val n = name.lowercase()
+        val parts = n.split(Regex("[^a-z]+")).filter { it.isNotEmpty() }
+        return words.split(',', '\n').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+            .any { w -> if (w.length <= 3) w in parts else n.contains(w) }
+    }
 
     fun cancel() {
         cancelled = true
@@ -445,6 +467,8 @@ object EaselStoryEngine {
         // the player's picture defaults from Stories settings (all optional)
         val set = req.optJSONObject("settings") ?: JSONObject()
         if (set.has("quality")) w.put("quality", set.optString("quality"))
+        set.optJSONObject("styles")?.let { w.put("style_overrides", it) }
+        set.optJSONObject("framing")?.let { w.put("framing", it) }
         val prompt0 = buildPrompt(w, tags, req.optString("focus"))
         val (width, height) = when (w.optString("shape")) {
             "square" -> 512 to 512
@@ -468,7 +492,8 @@ object EaselStoryEngine {
         val pool = if (fixed != null) models.filter { it.first == fixed } else models
         val skip = set.optString("skip_loras").split(',', '\n').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
         val loraPool = if (set.optBoolean("loras_auto", true))
-            LoraLibrary.names(c).filter { n -> !STORY_SKIP_LORA.containsMatchIn(n) && n.lowercase() !in skip } else emptyList()
+            LoraLibrary.names(c).filter { n -> !n.lowercase().contains("lcm") && !skipByWords(n, set.optString("skip_lora_words", SKIP_LORA_WORDS)) && n.lowercase() !in skip }
+            else emptyList()
         val plan = EaselCards.plan(c, prompt0, pool, serving, loraPool, 20, 7f, "dpm_karras")
             ?: throw IllegalStateException("Easel could not plan the picture.")
         val maxLoras = set.optInt("max_loras", 2).coerceIn(0, 4)
@@ -493,7 +518,9 @@ object EaselStoryEngine {
         val seed = if (req.optBoolean("redo")) (Math.random() * 2e9).toLong() else baseSeed + req.optInt("turn") * 7919L
 
         val baseNeg = set.optString("negative").takeIf { set.has("negative") } ?: NEGATIVE
-        val negative = listOf(SAFETY_NEG, baseNeg.take(600), STYLE_NEG[w.optString("style")] ?: "", w.optString("negative").take(300))
+        val styleOv = set.optJSONObject("styles")?.optJSONObject(w.optString("style"))
+        val styleNeg = styleOv?.optString("neg")?.takeIf { styleOv.has("neg") } ?: STYLE_NEG[w.optString("style")] ?: ""
+        val negative = listOf(SAFETY_NEG, baseNeg.take(600), styleNeg, w.optString("negative").take(300))
             .filter { it.isNotBlank() }.joinToString(", ")
         val started = System.currentTimeMillis()
         val img: Bitmap = EaselEngine.use(EaselEngine.STORIES) {
