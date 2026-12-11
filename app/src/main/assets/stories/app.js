@@ -401,12 +401,12 @@ function modelSelect(sel, value) {
 }
 const FIELDS = ['title', 'premise', 'hero', 'look', 'background', 'objective', 'skills', 'track', 'characters', 'events', 'writing', 'rules', 'extra'];
 
-function openEditor(id) {
-  let w = id ? findWorld(id) : defaults({ title: '' });
+function openEditor(id, data) {
+  let w = id ? findWorld(id) : defaults(Object.assign({ title: '' }, data || {}));
   state.editing = id && !isExample(id) ? id : null;
   $('editor-heading').textContent = state.editing ? 'Edit world' : (id ? 'Copy of ' + w.title : 'New world');
   FIELDS.forEach(f => { $('f-' + f).value = w[f] || ''; });
-  if (!id || w.hero === 'you') $('f-hero').value = id && w.hero !== 'you' ? w.hero : '';
+  if (w.hero === 'you') $('f-hero').value = '';
   if (id && isExample(id)) $('f-title').value = w.title + ' (mine)';
   chipRow('f-style', STYLES, w.style);
   chipRow('f-illustrate', ILLUSTRATE, w.illustrate);
@@ -442,7 +442,8 @@ function saveEditor() {
   if (!d.premise) { toast('Write the setting and story first'); return; }
   d.title = d.title || 'Untitled world';
   d.hero = d.hero || 'you';
-  d.description = d.premise.slice(0, 150) + (d.premise.length > 150 ? '…' : '');
+  d.description = (state.importedDesc || d.premise).slice(0, 150) + ((state.importedDesc || d.premise).length > 150 ? '…' : '');
+  state.importedDesc = '';
   d.style = $('f-style').dataset.value; d.illustrate = $('f-illustrate').dataset.value; d.shape = $('f-shape').dataset.value;
   d.imageModel = $('f-model').value; d.fast = $('f-fast').checked; d.face = $('f-face').checked;
   if (state.editing) {
@@ -470,16 +471,151 @@ function exportWorld(id) {
   const where = NATIVE.exportWorld(w.title, json);
   if (where) toast('Saved to ' + where);
 }
-async function importWorld() {
-  try {
-    const r = await nativeCall('importWorld', {});
-    let o = JSON.parse(r.text.slice(r.text.indexOf('{')));
-    if (!o.premise || !o.title) throw new Error('This is not an Easel Stories world file');
+function importMenu() {
+  actionSheet('Add a world', [
+    { icon: '📁', label: 'From a file (Easel Stories or Infinite Worlds)', run: importFromFile },
+    { icon: '📋', label: 'Paste the world text', run: async () => {
+      const t = await askText('Paste a world here: an Infinite Worlds export, or any world text.', '');
+      if (t && t.trim()) importText(t);
+    } },
+  ]);
+}
+async function importFromFile() {
+  try { const r = await nativeCall('importWorld', {}); await importText(r.text); }
+  catch (e) { if (e.message !== 'No file picked') toast('Import failed: ' + e.message); }
+}
+
+async function importText(text) {
+  let o = null;
+  try { const i = text.indexOf('{'), j = text.indexOf('['); o = JSON.parse(text.slice(Math.min(...[i, j].filter(x => x >= 0)))); } catch (e) { o = null; }
+  if (o && o.easelStoriesWorld) {          // our own format: add it straight away
     const w = { id: 'w' + uid(), seed: Math.floor(Math.random() * 2e9), model: '' };
     SHARE_FIELDS.forEach(f => { if (o[f] != null) w[f] = String(o[f]); });
-    state.worlds.push(w); saveWorlds(); state.seg = 'yours'; renderWorlds();
-    toast('World added: ' + w.title);
-  } catch (e) { if (e.message !== 'No file picked') toast('Import failed: ' + e.message); }
+    state.worlds.push(w); saveWorlds(); state.seg = 'yours'; goHome('worlds'); toast('World added: ' + w.title);
+    return;
+  }
+  let d = o ? mapForeignWorld(o) : {};
+  const found = Object.values(d).filter(v => v && String(v).trim()).length;
+  if (!d.premise || found < 3) {
+    // not enough known fields: let the story AI read it
+    if (!engineStatus().llm) { if (!d.premise) { toast('Could not read that world. Get the story AI first, then try again.'); return; } }
+    else {
+      toast('The story AI is reading the world (about a minute)…');
+      try {
+        const plain = o ? flatText(o).slice(0, 4000) : text.slice(0, 4000);
+        const r = await nativeCall('worldGen', { title: d.title || '', idea: plain });
+        for (const [k, v] of Object.entries(r)) if (v && !d[k]) d[k] = v;
+      } catch (e) { if (!d.premise) { toast('Import failed: ' + e.message); return; } }
+    }
+  }
+  if (!d.title) d.title = 'Imported world';
+  state.importedDesc = d.description || '';
+  openEditor(null, d);
+  $('editor-heading').textContent = 'Check the imported world';
+  toast('Check the fields, then tap Save');
+}
+
+// ---- reading other apps' world files (Infinite Worlds and similar). Field names vary, so match loosely.
+const norm = k => String(k).toLowerCase().replace(/[^a-z0-9]/g, '');
+function flatText(o, out = []) {
+  if (o == null) return out.join('\n');
+  if (typeof o === 'string') { if (o.trim()) out.push(o.trim()); }
+  else if (Array.isArray(o)) o.forEach(x => flatText(x, out));
+  else if (typeof o === 'object') for (const [k, v] of Object.entries(o)) {
+    if (typeof v === 'string' && v.trim() && !/^(https?:|data:)/.test(v)) out.push(`${k}: ${v.trim()}`);
+    else if (typeof v === 'object') flatText(v, out);
+  }
+  return out.join('\n');
+}
+// all (key, value) pairs anywhere in the file, nearest to the top first
+function walk(o, depth = 0, path = '', out = []) {
+  if (o && typeof o === 'object' && depth < 6) {
+    for (const [k, v] of Object.entries(o)) {
+      out.push({ k: norm(k), v, depth, path: path + '/' + norm(k) });
+      if (v && typeof v === 'object') walk(v, depth + 1, path + '/' + norm(k), out);
+    }
+  }
+  return out;
+}
+function pickStr(pairs, names, avoidPath) {
+  const ns = names.map(norm);
+  const hits = pairs.filter(p => ns.includes(p.k) && typeof p.v === 'string' && p.v.trim() && !(avoidPath && avoidPath.test(p.path)));
+  hits.sort((a, b) => a.depth - b.depth || ns.indexOf(a.k) - ns.indexOf(b.k));
+  return hits.length ? hits[0].v.trim() : '';
+}
+function pickArr(pairs, names) {
+  const ns = names.map(norm);
+  const h = pairs.filter(p => ns.includes(p.k) && p.v && typeof p.v === 'object').sort((a, b) => a.depth - b.depth)[0];
+  if (!h) return [];
+  return Array.isArray(h.v) ? h.v : Object.entries(h.v).map(([k, v]) => (v && typeof v === 'object' ? Object.assign({ name: k }, v) : { name: k, value: v }));
+}
+const field = (x, names) => {
+  if (x == null || typeof x !== 'object') return '';
+  for (const n of names) for (const [k, v] of Object.entries(x)) if (norm(k) === norm(n) && v != null && typeof v !== 'object' && String(v).trim()) return String(v).trim();
+  return '';
+};
+function mapForeignWorld(root) {
+  const o = Array.isArray(root) ? (root.find(x => x && typeof x === 'object') || {}) : root;
+  const pairs = walk(o);
+  const charPath = /\/(player|playercharacter|character|characters|possiblecharacters|othercharacters|npcs|npc)\b/;
+  const d = {};
+  d.title = pickStr(pairs, ['title', 'worldTitle', 'worldName', 'name', 'storyTitle'], charPath);
+  d.description = pickStr(pairs, ['shortDescription', 'blurb', 'tagline', 'summary', 'worldDescription', 'description'], charPath);
+  d.premise = pickStr(pairs, ['premise', 'setting', 'worldDescription', 'worldSetting', 'introduction', 'intro', 'firstInput', 'openingScene', 'scenario', 'prompt', 'story', 'description'], charPath);
+  d.background = pickStr(pairs, ['background', 'backgroundStory', 'backstory', 'history', 'lore']);
+  d.objective = pickStr(pairs, ['objective', 'goal', 'mainObjective', 'quest', 'mission']);
+  d.writing = pickStr(pairs, ['descriptionInstructions', 'writingStyle', 'writingInstructions', 'style', 'tone', 'authorsNote']);
+  const rules = [pickStr(pairs, ['instructions', 'mainInstructions', 'storytellerInstructions', 'aiInstructions', 'systemPrompt', 'gmInstructions', 'rules'])];
+  // keyword instruction blocks (lorebooks): keep their text as rules
+  pickArr(pairs, ['keywordInstructionBlocks', 'instructionBlocks', 'lorebook', 'loreBook', 'loreBooks', 'worldInfo', 'storyCards']).slice(0, 12).forEach(b => {
+    const t = typeof b === 'string' ? b : field(b, ['instructions', 'text', 'content', 'value', 'entry', 'description']);
+    const key = typeof b === 'object' ? field(b, ['keywords', 'keys', 'keyword', 'name', 'title']) : '';
+    if (t) rules.push((key ? `About ${key}: ` : '') + t);
+  });
+  d.rules = rules.filter(Boolean).join('\n').slice(0, 1500);
+  // player character (first playable one)
+  const players = pickArr(pairs, ['possibleCharacters', 'playerCharacters', 'playableCharacters']);
+  let pl = players[0] || (pairs.find(p => ['player', 'playercharacter', 'protagonist', 'mainCharacter'.toLowerCase()].includes(p.k) && p.v && typeof p.v === 'object') || {}).v || null;
+  d.hero = (pl && field(pl, ['name', 'playerName', 'characterName'])) || pickStr(pairs, ['playerName', 'characterName', 'protagonistName']);
+  d.look = (pl && field(pl, ['appearance', 'imageDescription', 'looks', 'portraitDescription', 'description'])) || pickStr(pairs, ['playerDescription', 'playerAppearance']);
+  if (pl && !d.objective) d.objective = field(pl, ['objective', 'goal']);
+  if (pl && !d.background) d.background = field(pl, ['background', 'backstory']);
+  // skills
+  let skills = pl && pl.skills ? pl.skills : null;
+  const skillList = skills ? (Array.isArray(skills) ? skills : Object.entries(skills).map(([k, v]) => ({ name: k, value: v }))) : pickArr(pairs, ['skills', 'abilities', 'stats', 'attributes']);
+  d.skills = skillList.map(x => typeof x === 'object' ? `${field(x, ['name', 'skill', 'title'])} = ${field(x, ['value', 'level', 'score', 'points', 'rank'])}` : '').filter(l => !/^ = |= $/.test(l) && l.length > 3).join('\n');
+  // tracked items
+  d.track = pickArr(pairs, ['trackedItems', 'stateVariables', 'trackedVariables', 'variables', 'items', 'inventory', 'resources']).map(x => {
+    if (typeof x !== 'object') return '';
+    const n = field(x, ['name', 'item', 'title', 'variable']); const v = field(x, ['initialValue', 'initValue', 'startValue', 'value', 'currentValue', 'default', 'amount', 'quantity']);
+    return n ? `${n} = ${v || field(x, ['description']) || '?'}` : '';
+  }).filter(Boolean).join('\n');
+  // other characters
+  d.characters = pickArr(pairs, ['otherCharacters', 'npcs', 'nonPlayerCharacters', 'characters', 'cast']).filter(x => x !== pl).map(x => {
+    if (typeof x !== 'object') return '';
+    const n = field(x, ['name']); if (!n || n === d.hero) return '';
+    const look = field(x, ['appearance', 'imageDescription', 'looks', 'portraitDescription']);
+    const role = field(x, ['description', 'role', 'personality', 'bio']);
+    return `${n} = ${look || role.slice(0, 120)}${look && role ? '; ' + role.slice(0, 120) : ''}`;
+  }).filter(Boolean).slice(0, 12).join('\n');
+  // triggers -> events
+  d.events = pickArr(pairs, ['triggers', 'triggerEvents', 'events', 'eventTriggers']).map(x => {
+    if (typeof x === 'string') return x;
+    const c = field(x, ['condition', 'when', 'trigger', 'description', 'name']); const e = field(x, ['effect', 'then', 'result', 'instructions', 'action', 'consequence', 'text']);
+    return c ? `When ${c.replace(/^when\s+/i, '')}${e ? ' -> ' + e : ''}` : e;
+  }).filter(Boolean).slice(0, 10).join('\n');
+  // image style
+  const img = [pickStr(pairs, ['imageStyle', 'imagePromptBeginning', 'imagePromptStart', 'artStyle', 'illustrationStyle']), pickStr(pairs, ['imagePromptEnding', 'imagePromptEnd'])].filter(Boolean).join(', ');
+  if (img) {
+    const low = img.toLowerCase();
+    const st = [['anime', /anime|manga/], ['comic', /comic|graphic novel/], ['realistic', /photo|realistic|cinematic/], ['storybook', /watercolor|storybook|children/], ['dark', /dark fantasy|grim|horror/], ['painted', /paint|illustration|fantasy art/]].find(([, rx]) => rx.test(low));
+    if (st) d.style = st[0];
+    d.extra = img.split(/\s+/).slice(0, 18).join(' ');
+  }
+  if (!d.premise) d.premise = d.description || d.background || '';
+  if (d.premise === d.description) d.description = '';
+  Object.keys(d).forEach(k => { if (!d[k]) delete d[k]; });
+  return d;
 }
 
 // ------------------------------------------------------------------ game model
@@ -1008,7 +1144,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('.nav-btn').forEach(b => { b.onclick = () => goHome(b.dataset.tab); });
   document.querySelectorAll('.seg-btn').forEach(b => { b.onclick = () => { state.seg = b.dataset.seg; renderWorlds(); }; });
   $('fab').onclick = () => state.tab === 'stories' ? goHome('worlds') : openEditor(null);
-  $('import-btn').onclick = importWorld;
+  $('import-btn').onclick = importMenu;
   $('world-sheet').onclick = e => { if (e.target.id === 'world-sheet') $('world-sheet').classList.add('hidden'); };
   $('action-sheet').onclick = e => { if (e.target.id === 'action-sheet') $('action-sheet').classList.add('hidden'); };
   $('as-cancel').onclick = () => $('action-sheet').classList.add('hidden');
