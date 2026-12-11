@@ -54,6 +54,20 @@ object EaselStoryEngine {
         "pixel" to "pixel art, 16-bit, retro game sprite art, limited palette",
         "dark" to "dark fantasy painting, moody, dramatic lighting, muted colors",
         "retro" to "1980s retro illustration, airbrush, vintage poster colors",
+        "candid" to "candid photo, amateur snapshot, natural light, realistic",
+        "dramatic" to "dramatic photo, high contrast, rim light, realistic, moody",
+        "beautiful" to "glamour photo, beautiful, flattering soft light, realistic, magazine photo",
+        "cgi" to "realistic cgi render, unreal engine, detailed, smooth shading",
+        "pulp" to "pulp fantasy illustration, vintage paperback cover art, bold colors",
+        "colorful" to "colorful fantasy art, vibrant saturated colors, magical glow",
+        "cyberpunk" to "cyberpunk art, neon lights, futuristic city, rain, high tech",
+        "noir" to "noir ink drawing, black and white, heavy shadows, film noir",
+        "digital" to "digital illustration, clean shading, concept illustration",
+        "vector" to "vector art, flat shapes, clean outlines, minimal shading",
+        "concept" to "concept art, matte painting, cinematic composition, detailed environment",
+        "popart" to "pop art poster, halftone dots, bold primary colors, thick outlines",
+        "lego" to "lego minifigure, lego bricks, toy photography, plastic",
+        "voxel" to "minecraft style, voxel art, blocky cubes, pixelated textures",
         "custom" to "",
     )
     /** What each style must avoid, so pictures do not drift into another style. */
@@ -69,6 +83,15 @@ object EaselStoryEngine {
         "3d" to "photo, drawing, sketch, flat",
         "pixel" to "photo, realistic, smooth, blurry",
         "retro" to "photo, modern",
+        "candid" to "drawing, painting, cartoon, anime",
+        "dramatic" to "drawing, painting, cartoon, anime",
+        "beautiful" to "drawing, painting, cartoon, anime, ugly",
+        "cgi" to "drawing, sketch, anime, flat",
+        "noir" to "color, photo",
+        "vector" to "photo, realistic, texture, noise",
+        "popart" to "photo, realistic",
+        "lego" to "realistic human, photo of a person",
+        "voxel" to "realistic, smooth, round",
     )
     private const val NEGATIVE = "text, words, letters, watermark, signature, logo, frame, border, blurry, lowres, " +
         "deformed, disfigured, bad anatomy, extra limbs, extra fingers, mutated hands, ugly, duplicate"
@@ -165,8 +188,12 @@ object EaselStoryEngine {
                 }
             }
             st.optString("place").takeIf { it.isNotBlank() }?.let { append("HERO IS NOW AT: ").append(it).append('\n') }
-            if (opening) append('\n').append(OPENING)
-            else append("\nPLAYER ACTION: ").append(req.optString("action"))
+            w.optString("victory").takeIf { it.isNotBlank() }?.let { append("THE HERO WINS WHEN: ").append(it.take(300)).append(" (then add a line END: WIN)\n") }
+            w.optString("defeat").takeIf { it.isNotBlank() }?.let { append("THE HERO LOSES WHEN: ").append(it.take(300)).append(" (then add a line END: LOSE)\n") }
+            if (opening) {
+                append('\n').append(OPENING)
+                req.optString("action").takeIf { it.isNotBlank() }?.let { append("\nThe opening scene ends with the hero's first action, and shows what happens: ").append(it) }
+            } else append("\nPLAYER ACTION: ").append(req.optString("action"))
             req.optString("note").takeIf { it.isNotBlank() }?.let {
                 append("\nSTORYTELLER DIRECTION (make this happen next): ").append(it)
             }
@@ -266,7 +293,7 @@ object EaselStoryEngine {
     fun parse(raw: String): JSONObject {
         val story = StringBuilder()
         val choices = ArrayList<String>()
-        var picture = ""; var result = ""; var place = ""; var secret = ""; var focus = ""
+        var picture = ""; var result = ""; var place = ""; var secret = ""; var focus = ""; var end = ""
         val cast = JSONObject(); val changed = JSONObject(); val track = JSONObject(); val events = JSONArray()
         var inChoices = false; var storyDone = false
         val num = Regex("^([0-9]+[.)]|[-•])\\s*")
@@ -291,6 +318,7 @@ object EaselStoryEngine {
                     }
                     inChoices = false
                 }
+                key == "END" -> { end = Regex("WIN|LOSE").find(v.uppercase())?.value ?: ""; inChoices = false }
                 key == "EVENT" -> { Regex("[0-9]+").findAll(v).forEach { events.put(it.value.toInt()) }; inChoices = false }
                 inChoices && num.containsMatchIn(line) -> {
                     val ch = line.replace(num, "").trim()
@@ -304,7 +332,7 @@ object EaselStoryEngine {
         return JSONObject().put("narrative", narrative).put("choices", JSONArray(choices))
             .put("picture", picture).put("result", result.ifEmpty { "SUCCESS" }).put("place", place)
             .put("secret", secret).put("focus", focus).put("new_cast", cast).put("changed", changed)
-            .put("track", track).put("events", events)
+            .put("track", track).put("events", events).put("end", end)
     }
 
     // ------------------------------------------------------------------ the picture

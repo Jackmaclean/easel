@@ -6,7 +6,12 @@
 
 const NATIVE = window.EaselStories || null;
 
-const STYLES = [['realistic', 'Realistic photo'], ['cinematic', 'Cinematic'], ['drawn', 'Drawn'], ['painted', 'Painted'], ['watercolor', 'Watercolor'], ['storybook', 'Storybook'], ['anime', 'Anime'], ['comic', 'Comic'], ['3d', '3D render'], ['pixel', 'Pixel art'], ['dark', 'Dark fantasy'], ['retro', 'Retro 80s'], ['custom', 'Custom (your words)']];
+const STYLES = [['realistic', 'Photorealistic'], ['cinematic', 'Hollywood movie'], ['beautiful', 'Everyone is beautiful'], ['dramatic', 'Dramatic photo'],
+  ['candid', 'Candid photo'], ['cgi', 'Realistic CGI'], ['3d', '3D render'], ['anime', 'Anime'], ['comic', 'Comic book'], ['pulp', 'Pulp fantasy'],
+  ['dark', 'Dark fantasy'], ['colorful', 'Colorful fantasy'], ['cyberpunk', 'Cyberpunk'], ['pixel', 'Retro video game'], ['noir', 'Noir drawing'],
+  ['drawn', 'Pencil drawing'], ['digital', 'Digital illustration'], ['vector', 'Vector art'], ['retro', 'Retro illustration'], ['concept', 'Concept art'],
+  ['popart', 'Pop art poster'], ['painted', 'Painted'], ['watercolor', 'Watercolor'], ['storybook', 'Storybook'], ['lego', 'Lego'], ['voxel', 'Minecraft'],
+  ['custom', 'Custom (your words)']];
 const SHAPES = [['wide', 'Wide'], ['square', 'Square'], ['tall', 'Tall']];
 const ILLUSTRATE = [['every', 'Every turn'], ['new', 'New things only'], ['off', 'Off']];
 const RESULT_TEXT = { SUCCESS: '✓ Success', FAILURE: '✗ Failed', DENIED: '⊘ Not possible' };
@@ -102,7 +107,7 @@ const allGames = () => state.gameIds.map(loadGame).filter(Boolean).sort((a, b) =
 function defaults(w) {
   return Object.assign({
     premise: '', background: '', objective: '', hero: 'you', look: '', skills: '', track: '', characters: '', events: '',
-    writing: '', rules: '', style: 'painted', extra: '', negative: '', shape: 'wide', illustrate: 'every', imageModel: '', fast: true, face: true,
+    writing: '', rules: '', style: 'painted', extra: '', negative: '', firstAction: '', victory: '', victoryText: '', defeat: '', defeatText: '', coverTags: '', shape: 'wide', illustrate: 'every', imageModel: '', fast: true, face: true,
     seed: 4242, model: '', cover: '', emoji: '📖',
   }, w);
 }
@@ -399,7 +404,7 @@ function modelSelect(sel, value) {
   const names = engineStatus().model_names || [];
   sel.innerHTML = `<option value="">Auto (Easel picks the best one)</option>` + names.map(n => `<option value="${esc(n)}"${n === value ? ' selected' : ''}>${esc(n)}</option>`).join('');
 }
-const FIELDS = ['title', 'premise', 'hero', 'look', 'background', 'objective', 'skills', 'track', 'characters', 'events', 'writing', 'rules', 'extra', 'negative'];
+const FIELDS = ['title', 'premise', 'hero', 'look', 'background', 'objective', 'firstAction', 'skills', 'track', 'characters', 'events', 'victory', 'victoryText', 'defeat', 'defeatText', 'writing', 'rules', 'extra', 'negative'];
 
 function openEditor(id, data) {
   let w = id ? findWorld(id) : defaults(Object.assign({ title: '' }, data || {}));
@@ -462,7 +467,7 @@ function saveEditor() {
 
 // ------------------------------------------------------------------ share / import worlds
 
-const SHARE_FIELDS = ['title', 'description', 'premise', 'background', 'objective', 'hero', 'look', 'skills', 'track', 'characters', 'events', 'writing', 'rules', 'style', 'extra', 'negative', 'shape', 'illustrate', 'emoji'];
+const SHARE_FIELDS = ['title', 'description', 'premise', 'background', 'objective', 'hero', 'look', 'skills', 'track', 'characters', 'events', 'writing', 'rules', 'style', 'extra', 'negative', 'shape', 'illustrate', 'emoji', 'firstAction', 'victory', 'victoryText', 'defeat', 'defeatText', 'coverTags'];
 function exportWorld(id) {
   const w = findWorld(id);
   const o = { easelStoriesWorld: 1 };
@@ -555,7 +560,68 @@ const field = (x, names) => {
   for (const n of names) for (const [k, v] of Object.entries(x)) if (norm(k) === norm(n) && v != null && typeof v !== 'object' && String(v).trim()) return String(v).trim();
   return '';
 };
+// Infinite Worlds world JSON (schemaVersion 2.x), read field by field.
+const NO_REAL_FACES = t => String(t || '').replace(/[^.,]*\b(face|looks?|likeness) (of|like)\s+[A-Z][\w.'-]+(\s+[A-Z][\w.'-]+)*[^.,]*[.,]?/g, '').replace(/\s+/g, ' ').trim();
+const IW_STYLE = [['sd1.5:anime', 'anime'], ['sd1.5:classic', 'painted'], ['sd1.5:extra', 'realistic'], ['sd1.5:dream', 'digital'],
+  ['pseudo', 'cgi'], ['cgi', 'cgi'], ['hollywood', 'cinematic'], ['cinematic', 'cinematic'], ['beautiful', 'beautiful'], ['dramatic', 'dramatic'],
+  ['candid', 'candid'], ['noir drawing', 'noir'], ['noir', 'noir'], ['anime', 'anime'], ['comic', 'comic'], ['pulp', 'pulp'], ['dark', 'dark'],
+  ['colorful', 'colorful'], ['cyberpunk', 'cyberpunk'], ['retro video', 'pixel'], ['pixel', 'pixel'], ['pencil', 'drawn'], ['digital', 'digital'],
+  ['vector', 'vector'], ['retro', 'retro'], ['concept', 'concept'], ['pop art', 'popart'], ['popart', 'popart'], ['lego', 'lego'],
+  ['minecraft', 'voxel'], ['2.5d', 'digital'], ['photo', 'realistic'], ['real', 'realistic']];
+function mapInfiniteWorlds(o) {
+  const looks = d => d ? [d.illustrAppearance, d.illustrClothes].filter(Boolean).join(', ') : '';
+  const d = { title: o.title || '', description: o.description || '' };
+  d.premise = (o.instructions || '').replace(/\bI am\b/g, 'the hero is').trim() || o.background || o.description || '';
+  d.background = o.background || '';
+  d.objective = (o.objective || '').trim();
+  d.writing = o.authorStyle || '';
+  d.firstAction = (o.firstInput || '').trim();
+  const pcs = o.possibleCharacters || [];
+  const pc = pcs[0];
+  if (pc) {
+    d.hero = pc.name || '';
+    d.look = looks(pc.portraitPromptDetails) || '';
+    if (pc.description) d.background = [d.background, `${pc.name}: ${pc.description}`].filter(Boolean).join('\n');
+    const sk = pc.skills || {};
+    d.skills = Object.entries(sk).map(([k, v]) => `${k} = ${v}`).join('\n');
+    const tiv = pc.initialTrackedItemValues || [];
+    if (tiv.length) d.track = tiv.map(t => typeof t === 'object' ? `${t.name || t.item || t.itemName} = ${t.value ?? t.initialValue ?? ''}` : '').filter(x => !/^undefined/.test(x)).join('\n');
+  }
+  if (!d.skills && Array.isArray(o.skills)) d.skills = o.skills.map(k => `${k} = 5`).join('\n');
+  const cast = [];
+  pcs.slice(1).forEach(c => cast.push(`${c.name} = ${looks(c.portraitPromptDetails) || (c.description || '').slice(0, 120)}; ${(c.description || '').slice(0, 140)}`));
+  const others = o.otherCharacters || o.npcs || o.nonPlayerCharacters || [];
+  (Array.isArray(others) ? others : []).forEach(c => { if (c && c.name) cast.push(`${c.name} = ${looks(c.portraitPromptDetails || c.imagePromptDetails) || field(c, ['appearance', 'description']).slice(0, 120)}; ${field(c, ['description', 'personality', 'role']).slice(0, 140)}`); });
+  d.characters = cast.join('\n');
+  const items = o.trackedItems || o.stateVariables || [];
+  if (!d.track && Array.isArray(items) && items.length) d.track = items.map(t => `${field(t, ['name', 'itemName', 'title'])} = ${field(t, ['initialValue', 'initValue', 'value', 'defaultValue']) || '?'}`).filter(x => !x.startsWith(' =')).join('\n');
+  d.events = (o.triggerEvents || []).map(t => typeof t === 'string' ? t : (() => {
+    const c = field(t, ['condition', 'triggerCondition', 'when', 'description', 'name']);
+    const e = field(t, ['instructions', 'effect', 'text', 'outcome', 'consequence', 'result']);
+    return c ? `When ${c.replace(/^when\s+/i, '')}${e ? ' -> ' + e : ''}` : e;
+  })()).filter(Boolean).join('\n');
+  const kib = o.keywordInstructionBlocks || o.instructionBlocks || o.extraInstructionBlocks || [];
+  const rules = (Array.isArray(kib) ? kib : []).map(b => typeof b === 'string' ? b : [field(b, ['keywords', 'keyword', 'name']), field(b, ['instructions', 'text', 'content'])].filter(Boolean).join(': ')).filter(Boolean);
+  d.rules = rules.join('\n').slice(0, 1500);
+  if (o.victoryCondition && o.victoryCondition.condition) { d.victory = o.victoryCondition.condition; d.victoryText = o.victoryCondition.text || ''; }
+  if (o.defeatCondition && o.defeatCondition.condition) { d.defeat = o.defeatCondition.condition; d.defeatText = o.defeatCondition.text || ''; }
+  // pictures
+  const styleText = [o.imageModel, o.imageStyle, o.imageStyleCharacterPre, o.imageStyleCharacterPost, o.imageStyleNonCharacterPre].filter(Boolean).join(' ').toLowerCase();
+  const key = (o.imageModel || '').toLowerCase().includes('sd1.5') ? 'sd1.5:' + (o.imageStyle || '').toLowerCase() : styleText;
+  const hit = IW_STYLE.find(([k]) => key.includes(k));
+  d.style = hit ? hit[1] : 'painted';
+  const tags = [o.illustrationStyleCharacterHighPriority, o.illustrationStyleNonCharacterHighPriority, o.illustrationStyleCharacterLowPriority, o.illustrationStyleNonCharacterLowPriority]
+    .flatMap(t => String(t || '').split(',')).map(t => t.trim()).filter(Boolean);
+  d.extra = NO_REAL_FACES([...new Set(tags)].join(', ')).slice(0, 160);
+  const ip = o.imagePromptDetails;
+  if (ip) d.coverTags = NO_REAL_FACES([ip.illustrSubject, ip.illustrAppearance, ip.illustrClothes, ip.illustrExpressionPosition, ip.illustrSetting].filter(Boolean).join(', '));
+  if (o.mature || o.nsfw) d.rules = (d.rules ? d.rules + '\n' : '') + 'Keep the story suitable for a general audience.';
+  Object.keys(d).forEach(k => { if (!d[k]) delete d[k]; });
+  return d;
+}
+
 function mapForeignWorld(root) {
+  if (root && !Array.isArray(root) && (root.schemaVersion != null || root.possibleCharacters || 'illustrationStyleCharacterLowPriority' in root || root.firstInput != null)) return mapInfiniteWorlds(root);
   const o = Array.isArray(root) ? (root.find(x => x && typeof x === 'object') || {}) : root;
   const pairs = walk(o);
   const charPath = /\/(player|playercharacter|character|characters|possiblecharacters|othercharacters|npcs|npc)\b/;
@@ -646,7 +712,7 @@ function worldForNative(st) {
   return {
     title: w.title, premise: w.premise, background: w.background, objective: w.objective,
     hero: w.hero, hero_look: st.heroLook || w.look || '', skills: parseKV(w.skills),
-    writing: w.writing, rules: w.rules, events: parseEvents(w.events).filter(e => !fired.includes(e.n)),
+    writing: w.writing, rules: w.rules, victory: w.victory, defeat: w.defeat, events: parseEvents(w.events).filter(e => !fired.includes(e.n)),
     cast: st.cast || {}, style: w.style, extra_style: w.extra, negative: w.negative || '', shape: w.shape, fast: w.fast !== false,
     face: w.face !== false, seed: w.seed || 4242, model: w.model || '', image_model: w.imageModel || '',
   };
@@ -688,9 +754,10 @@ async function runTurn({ opening = false, action = '', note = '', regenTurnId = 
   let turn, idx;
   if (regenTurnId) {
     idx = g.turns.findIndex(t => t.id === regenTurnId); turn = g.turns[idx];
-    opening = !turn.action; action = turn.action || ''; note = turn.note || '';
+    opening = turn.opening || !turn.action; action = turn.action || ''; note = turn.note || '';
   } else {
-    turn = { id: uid(), action: opening ? null : action, note, status: 'writing', v: 0, versions: [] };
+    if (opening && !action) action = state.world.firstAction || '';
+    turn = { id: uid(), opening, action: action || null, note, status: 'writing', v: 0, versions: [] };
     g.turns.push(turn); idx = g.turns.length - 1;
   }
   turn.status = 'writing'; turn.error = '';
@@ -721,7 +788,7 @@ async function runTurn({ opening = false, action = '', note = '', regenTurnId = 
     if (r.place) st.place = r.place;
     const ver = {
       narrative: r.narrative, choices: r.choices || [], result: r.result || 'SUCCESS', place: r.place || '', secret: r.secret || '',
-      focus: r.focus || '', tags: r.picture || '', events: firedNow.map(n => evs.find(e => e.n === n).text), changes, state: st, pic: null,
+      end: r.end || '', focus: r.focus || '', tags: r.picture || '', events: firedNow.map(n => evs.find(e => e.n === n).text), changes, state: st, pic: null,
     };
     if (ver.tags && wantPicture(g, idx, ver, placeChanged, Object.keys(r.new_cast || {}).length > 0)) ver.pic = { status: 'queued' };
     turn.versions.push(ver); turn.v = turn.versions.length - 1; turn.status = 'done';
@@ -814,9 +881,9 @@ async function paintCover(worldId) {
   if (!engineStatus().llm) { toast('Get the story AI first'); return; }
   toast('Painting the cover… (it shows up on the world when done)');
   try {
-    const { tags } = await nativeCall('tags', { text: `${w.title}. ${w.premise}` });
+    const tags = w.coverTags || (await nativeCall('tags', { text: `${w.title}. ${w.premise}` })).tags;
     const prev = state.world; state.world = w;
-    const payload = { world: worldForNative(initialState(w)), tags, focus: 'scene', turn: 0, redo: true, file: `cover_${w.id}_${uid()}` };
+    const payload = { world: worldForNative(initialState(w)), tags, focus: w.coverTags ? '' : 'scene', turn: 0, redo: true, file: `cover_${w.id}_${uid()}` };
     state.world = prev;
     const r = await paintJob(payload, () => {});
     updateWorld(worldId, { cover: r.file });
@@ -914,6 +981,7 @@ function turnEl(t, i, isLast) {
       ${v.place ? `<div class="place">📍 ${esc(v.place)}</div>` : ''}
       <div class="text">${paras(v.narrative)}</div>
       ${(v.changes.length || v.events.length) ? `<div class="changes">${v.changes.map(c => `<span>${esc(c)}</span>`).join('')}${v.events.map(e => `<span class="event">⚡ ${esc(e.split('->').pop().trim())}</span>`).join('')}</div>` : ''}
+      ${v.end ? `<div class="secret" style="background:${v.end === 'WIN' ? '#e9f4ec;color:#3f7d4f' : '#f8e9e5;color:#a3442f'}"><b>${v.end === 'WIN' ? '🏆 Victory!' : '💀 Defeat'}</b> ${esc((v.end === 'WIN' ? state.world.victoryText : state.world.defeatText) || (v.end === 'WIN' ? 'You won this story. You can keep playing if you like.' : 'Your adventure ends here. Go back a turn, or keep playing.'))}</div>` : ''}
       ${state.prefs.storyteller && v.secret ? `<div class="secret">🤫 ${esc(v.secret)}</div>` : ''}
       <div class="card-foot">
         ${isLast && n > 1 ? `<button class="prev">‹</button><span class="ver">${t.v + 1}/${n}</span><button class="next">›</button>` : ''}
@@ -925,7 +993,7 @@ function turnEl(t, i, isLast) {
   }
   wrap.innerHTML = html;
   const q = s => wrap.querySelector(s);
-  if (q('.retry')) q('.retry').onclick = () => { state.game.turns.splice(i, 1); runTurn(t.action ? { action: t.action, note: t.note } : { opening: true }); };
+  if (q('.retry')) q('.retry').onclick = () => { state.game.turns.splice(i, 1); runTurn(t.opening || !t.action ? { opening: true } : { action: t.action, note: t.note }); };
   if (q('.regen')) q('.regen').onclick = () => runTurn({ regenTurnId: t.id });
   if (q('.prev')) q('.prev').onclick = () => switchVersion(t, -1);
   if (q('.next')) q('.next').onclick = () => switchVersion(t, 1);
