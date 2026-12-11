@@ -477,14 +477,18 @@ function exportWorld(id) {
   const where = NATIVE.exportWorld(w.title, json);
   if (where) toast('Saved to ' + where);
 }
+const IW_STEPS = 'To copy a world from Infinite Worlds:\n\n1. On infiniteworlds.app, open Menu → World Browser.\n2. Find the world and tap Edit (for a shared world, play it once first so it is in Your Worlds).\n3. Tick "Show optional features" at the bottom.\n4. Open "Misc advanced features" and tick "Show raw JSON".\n5. Select all the text in that box and copy it.\n6. Tap "Discard changes" so nothing changes there.\n7. Come back here and paste it.';
 function importMenu() {
   actionSheet('Add a world', [
-    { icon: '📁', label: 'From a file (Easel Stories or Infinite Worlds)', run: importFromFile },
-    { icon: '📋', label: 'Paste the world text', run: async () => {
-      const t = await askText('Paste a world here: an Infinite Worlds export, or any world text.', '');
-      if (t && t.trim()) importText(t);
-    } },
+    { icon: '🌌', label: 'Paste from Infinite Worlds', run: pasteWorld },
+    { icon: '📋', label: 'Paste any world text', run: pasteWorld },
+    { icon: '📁', label: 'From a file (shared Easel Stories world)', run: importFromFile },
+    { icon: '❔', label: 'How to copy a world from Infinite Worlds', run: () => dialog(IW_STEPS, [['OK', true, 'pill-btn']]) },
   ]);
+}
+async function pasteWorld() {
+  const t = await askText('Paste the world here: the raw JSON from Infinite Worlds, or any world description. (Tap ❔ in the menu for the steps.)', '');
+  if (t && t.trim()) importText(t);
 }
 async function importFromFile() {
   try { const r = await nativeCall('importWorld', {}); await importText(r.text); }
@@ -492,6 +496,10 @@ async function importFromFile() {
 }
 
 async function importText(text) {
+  if (/infiniteworlds\.app\/(shared\/|#)/i.test(text) && !/[{]/.test(text)) {
+    await dialog('That is a link. The world inside it only opens on Infinite Worlds when you are signed in, so Easel cannot read it from here.\n\n' + IW_STEPS, [['OK', true, 'pill-btn']]);
+    return;
+  }
   let o = null;
   try { const i = text.indexOf('{'), j = text.indexOf('['); o = JSON.parse(text.slice(Math.min(...[i, j].filter(x => x >= 0)))); } catch (e) { o = null; }
   if (o && o.easelStoriesWorld) {          // our own format: add it straight away
