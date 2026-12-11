@@ -801,7 +801,7 @@ async function runTurn({ opening = false, action = '', note = '', regenTurnId = 
     if (r.place) st.place = r.place;
     const ver = {
       narrative: r.narrative, choices: r.choices || [], result: r.result || 'SUCCESS', place: r.place || '', secret: r.secret || '',
-      end: r.end || '', focus: r.focus || '', tags: r.picture || '', events: firedNow.map(n => evs.find(e => e.n === n).text), changes, state: st, pic: null,
+      end: (!opening && idx >= 3) ? (r.end || '') : '', focus: r.focus || '', tags: r.picture || '', events: firedNow.map(n => evs.find(e => e.n === n).text), changes, state: st, pic: null,
     };
     if (ver.tags && wantPicture(g, idx, ver, placeChanged, Object.keys(r.new_cast || {}).length > 0)) ver.pic = { status: 'queued' };
     turn.versions.push(ver); turn.v = turn.versions.length - 1; turn.status = 'done';

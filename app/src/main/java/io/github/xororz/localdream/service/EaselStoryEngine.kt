@@ -93,7 +93,7 @@ object EaselStoryEngine {
         "lego" to "realistic human, photo of a person",
         "voxel" to "realistic, smooth, round",
     )
-    private const val NEGATIVE = "text, words, letters, watermark, signature, logo, frame, border, blurry, lowres, " +
+    private const val NEGATIVE = "child, kid, minor, teen, loli, young girl, text, words, letters, watermark, signature, logo, frame, border, blurry, lowres, " +
         "deformed, disfigured, bad anatomy, extra limbs, extra fingers, mutated hands, ugly, duplicate"
 
     // ------------------------------------------------------------------ status
@@ -115,29 +115,32 @@ object EaselStoryEngine {
 
     // ------------------------------------------------------------------ the storyteller
 
-    private const val SYSTEM = "You are the storyteller of an interactive story game. The player plays the hero. " +
-        "Follow the STORYTELLER RULES and WRITING STYLE when they are given. First judge if the player's action can " +
-        "work (use the hero's skills and the situation), then write what happens in second person (\"you\") and " +
-        "present tense, in 2 short paragraphs (80 to 160 words). Actions can fail or be impossible; the world reacts " +
-        "in a fair, interesting way. Keep every name, place and fact consistent. Never decide the player's next action.\n" +
+    private const val SYSTEM = "You are the storyteller of an interactive story game. The player plays the main character, " +
+        "and you always write to the player as \"you\" (\"you open the door\"). Never call the player \"the hero\" or " +
+        "\"the protagonist\", and never talk about the story itself (no \"the opening scene\", no \"in this story\"). " +
+        "Follow the STORYTELLER RULES and WRITING STYLE when given. First judge if the player's action can work (use " +
+        "their skills and the situation), then write what happens in present tense, in 2 short paragraphs " +
+        "(80 to 160 words). Actions can fail or be impossible; the world reacts in a fair, interesting way. Keep every " +
+        "name, place and fact consistent. Never decide the player's next action. Every character is an adult unless " +
+        "the world clearly says otherwise, and there is never sexual content involving anyone under 18.\n" +
         "Answer in exactly this form:\n" +
         "RESULT: SUCCESS or FAILURE or DENIED\n" +
-        "PLACE: <where the hero is now, and the time of day>\n" +
+        "PLACE: <where the player is now, and the time of day>\n" +
         "<the story paragraphs>\n" +
         "CHOICES:\n1. <short action the player could take>\n2. <short action>\n3. <short action>\n" +
-        "SECRET: <one sentence the hero does not know: a hidden motive or something happening elsewhere>\n" +
+        "SECRET: <one sentence the player does not know: a hidden motive or something happening elsewhere>\n" +
         "FOCUS: <name of the one character the picture should show, or the word scene>\n" +
-        "PICTURE: <comma-separated visual tags for the picture: the place, the people in view (use their names), " +
-        "what they do and their expression, main objects, time of day, light. Write \"the hero\" if the player is " +
-        "in view. Under 30 words. No story words, no dialogue.>\n" +
+        "PICTURE: <comma-separated visual tags for the picture: the place, the people in view (use their names, or " +
+        "\"you\" for the player), what they do and their expression, main objects, time of day, light. Under 30 words. " +
+        "No story words, no dialogue.>\n" +
         "Add these lines only when they apply:\n" +
         "NEW: <Name> = <looks: age, gender, hair, clothes, one feature>   (for each new named character)\n" +
-        "CHANGED: <Name or HERO> = <new full looks and clothes>   (when someone's looks or clothes change)\n" +
+        "CHANGED: <Name or PLAYER> = <new full looks and clothes>   (when someone's looks or clothes change)\n" +
         "TRACK: <name>=<new value>; <name>=<new value>   (when a TRACKED value changes)\n" +
         "EVENT: <number>   (when one of the EVENTS happens in this turn)"
 
-    private const val OPENING = "Write the opening scene: where the hero is and what is happening, ending on a " +
-        "moment where the hero must act. Use RESULT: SUCCESS. Use the same form."
+    private const val OPENING = "Start the story now, written to the player as \"you\": where they are, what they see, " +
+        "and what is happening, ending on a moment where they must act. Use RESULT: SUCCESS. Use the same form."
 
     private fun kv(o: JSONObject?, sep: String = ": "): String =
         o?.keys()?.asSequence()?.joinToString("\n") { "- $it$sep${o.opt(it)}" } ?: ""
@@ -155,17 +158,17 @@ object EaselStoryEngine {
         val heroLook = st.optString("hero_look").ifBlank { w.optString("hero_look") }
         val sys = buildString {
             append(SYSTEM)
-            if (heroLook.isBlank()) append("\nAlso add one line: CHANGED: HERO = <the hero's looks: age, gender, hair, clothes>")
+            if (heroLook.isBlank()) append("\nAlso add one line: CHANGED: PLAYER = <the player's looks: age, gender, hair, clothes>")
         }
         val user = buildString {
             append("STORY: ").append(w.optString("title")).append('\n')
             append("SETTING: ").append(w.optString("premise").take(900)).append('\n')
             w.optString("background").takeIf { it.isNotBlank() }?.let { append("BACKGROUND: ").append(it.take(600)).append('\n') }
-            append("HERO: ").append(w.optString("hero").ifBlank { "the player" })
+            append("THE PLAYER IS: ").append(w.optString("hero").ifBlank { "an unnamed traveller" })
             if (heroLook.isNotBlank()) append(" (").append(heroLook).append(')')
-            append('\n')
-            w.optString("objective").takeIf { it.isNotBlank() }?.let { append("HERO'S GOAL: ").append(it.take(300)).append('\n') }
-            w.optJSONObject("skills")?.takeIf { it.length() > 0 }?.let { append("HERO'S SKILLS (0 weak to 10 great):\n").append(kv(it)).append('\n') }
+            append(" - always written as \"you\"\n")
+            w.optString("objective").takeIf { it.isNotBlank() }?.let { append("PLAYER'S GOAL: ").append(it.take(300)).append('\n') }
+            w.optJSONObject("skills")?.takeIf { it.length() > 0 }?.let { append("PLAYER'S SKILLS (0 weak to 10 great):\n").append(kv(it)).append('\n') }
             w.optString("writing").takeIf { it.isNotBlank() }?.let { append("WRITING STYLE: ").append(it.take(300)).append('\n') }
             w.optString("rules").takeIf { it.isNotBlank() }?.let { append("STORYTELLER RULES: ").append(it.take(700)).append('\n') }
             st.optJSONObject("track")?.takeIf { it.length() > 0 }?.let { append("TRACKED (current values):\n").append(kv(it, " = ")).append('\n') }
@@ -187,12 +190,15 @@ object EaselStoryEngine {
                     append(t.optString("narrative").take(1200)).append("\n\n")
                 }
             }
-            st.optString("place").takeIf { it.isNotBlank() }?.let { append("HERO IS NOW AT: ").append(it).append('\n') }
-            w.optString("victory").takeIf { it.isNotBlank() }?.let { append("THE HERO WINS WHEN: ").append(it.take(300)).append(" (then add a line END: WIN)\n") }
-            w.optString("defeat").takeIf { it.isNotBlank() }?.let { append("THE HERO LOSES WHEN: ").append(it.take(300)).append(" (then add a line END: LOSE)\n") }
+            st.optString("place").takeIf { it.isNotBlank() }?.let { append("THE PLAYER IS NOW AT: ").append(it).append('\n') }
+            // win and lose only come into play after a few turns, so the story is not ended at once
+            if (!opening && (req.optJSONArray("history")?.length() ?: 0) >= 3) {
+                w.optString("victory").takeIf { it.isNotBlank() }?.let { append("GAME RULE - only if this has really happened in the story so far, add the line END: WIN. The win condition is: ").append(it.take(300)).append('\n') }
+                w.optString("defeat").takeIf { it.isNotBlank() }?.let { append("GAME RULE - only if this has really happened in the story so far, add the line END: LOSE. The lose condition is: ").append(it.take(300)).append('\n') }
+            }
             if (opening) {
                 append('\n').append(OPENING)
-                req.optString("action").takeIf { it.isNotBlank() }?.let { append("\nThe opening scene ends with the hero's first action, and shows what happens: ").append(it) }
+                req.optString("action").takeIf { it.isNotBlank() }?.let { append("\nThe player's first action (show what happens after it): ").append(it) }
             } else append("\nPLAYER ACTION: ").append(req.optString("action"))
             req.optString("note").takeIf { it.isNotBlank() }?.let {
                 append("\nSTORYTELLER DIRECTION (make this happen next): ").append(it)
@@ -290,6 +296,10 @@ object EaselStoryEngine {
     }
 
     /** Splits the storyteller's answer into its parts. Every part is optional; the story is required. */
+    private val ECHO = Regex("^(STORY|SETTING|BACKGROUND|THE PLAYER IS|PLAYER'S GOAL|PLAYER'S SKILLS|HERO'S GOAL|HERO'S SKILLS|WRITING STYLE|" +
+        "STORYTELLER RULES|STORYTELLER DIRECTION|TRACKED|EVENTS|CHARACTERS MET|EARLIER IN THE STORY|LATEST TURNS|PLAYER ACTION|" +
+        "GAME RULE|THE HERO WINS WHEN|THE HERO LOSES WHEN|THE PLAYER IS NOW AT|HERO IS NOW AT|THE PLAYER'S FIRST ACTION)\\b[^:]*:", RegexOption.IGNORE_CASE)
+
     fun parse(raw: String): JSONObject {
         val story = StringBuilder()
         val choices = ArrayList<String>()
@@ -308,9 +318,11 @@ object EaselStoryEngine {
                 key == "SECRET" -> { secret = v.take(300); inChoices = false }
                 key == "FOCUS" -> { focus = v.trim('"', '.').take(30); inChoices = false }
                 key == "PICTURE" -> { picture = v.trim('"'); inChoices = false; storyDone = true }
+                key == "CHANGED" && v.trim().uppercase().startsWith("PLAYER") -> { nameLook(v)?.let { changed.put("HERO", it.second) }; inChoices = false }
                 key == "NEW" -> { nameLook(v)?.let { cast.put(it.first, it.second) }; inChoices = false }
                 key == "CHANGED" -> { nameLook(v)?.let { changed.put(it.first, it.second) }; inChoices = false }
-                key == "HERO" -> { if (v.isNotEmpty()) changed.put("HERO", v.take(160)); inChoices = false }
+                key == "HERO" || key == "PLAYER" -> { if (v.isNotEmpty()) changed.put("HERO", v.take(160)); inChoices = false }
+                ECHO.containsMatchIn(line) -> Unit   // the small model sometimes repeats our instructions
                 key == "TRACK" -> {
                     v.split(';', ',').forEach { p ->
                         val k = p.substringBefore('=').trim(); val x = p.substringAfter('=', "").trim()
@@ -328,7 +340,16 @@ object EaselStoryEngine {
                 !storyDone -> story.append(line0).append('\n')
             }
         }
-        val narrative = story.toString().trim().replace(Regex("\n{3,}"), "\n\n").removePrefix("STORY:").trim()
+        val narrative = story.toString().lines().filter { !EaselLlm.isEngineNoise(it) }.joinToString("\n")
+            .trim().replace(Regex("\n{3,}"), "\n\n").removePrefix("STORY:").trim()
+            .replace(Regex("^(The|In the|This) opening scene[^.]*?(begins|opens|starts)( as| with)?\\s*", RegexOption.IGNORE_CASE), "")
+            // "your protagonist stumbles" -> "you stumble"
+            .replace(Regex("\\b(your|the) (protagonist|hero) (\\w+?)(e?s)\\b", RegexOption.IGNORE_CASE)) { m ->
+                val verb = m.groupValues[3]; val end = m.groupValues[4]
+                "you " + if (end == "es" && verb.matches(Regex(".*(sh|ch|ss|x|o)"))) verb else verb + (if (end == "es") "e" else "")
+            }
+            .replace(Regex("\\b(your|the) (protagonist|hero)\\b", RegexOption.IGNORE_CASE), "you")
+            .replaceFirstChar { it.uppercase() }
         return JSONObject().put("narrative", narrative).put("choices", JSONArray(choices))
             .put("picture", picture).put("result", result.ifEmpty { "SUCCESS" }).put("place", place)
             .put("secret", secret).put("focus", focus).put("new_cast", cast).put("changed", changed)
@@ -369,12 +390,26 @@ object EaselStoryEngine {
             }
         }
         val solo = looks.size == 1 && focus.isNotEmpty() && !focus.equals("scene", true)
+        // pictures show adults: "girl"/"boy" become young woman/man
+        tags = adultWords(tags)
+        looks.keys.toList().forEach { k -> looks[k] = adultWords(looks.getValue(k)) }
         val scene = tags.split(' ').take(if (looks.isEmpty()) 36 else 26).joinToString(" ")
         val people = looks.values.joinToString(", ") { it.split(' ').take(16).joinToString(" ").trimEnd(',', '.') }
         val extra = w.optString("extra_style").trim()
-        return listOf(style, if (solo) "portrait of one person" else "", people, scene, extra, "highly detailed")
+        val framing = when {
+            solo -> "full body shot of one person in the scene, wide shot"
+            looks.isNotEmpty() -> "full body, wide shot"
+            else -> "wide shot"
+        }
+        return listOf(style, framing, people, scene, extra, "detailed background, highly detailed")
             .filter { it.isNotBlank() }.joinToString(", ")
     }
+
+    private fun adultWords(t: String) = t
+        .replace(Regex("\\b(little |young |teenage |teen )?girls\\b", RegexOption.IGNORE_CASE), "young women")
+        .replace(Regex("\\b(little |young |teenage |teen )?girl\\b", RegexOption.IGNORE_CASE), "young woman")
+        .replace(Regex("\\b(little |young |teenage |teen )?boys\\b", RegexOption.IGNORE_CASE), "young men")
+        .replace(Regex("\\b(little |young |teenage |teen )?boy\\b", RegexOption.IGNORE_CASE), "young man")
 
     fun cancel() {
         cancelled = true
@@ -425,7 +460,7 @@ object EaselStoryEngine {
         val baseSeed = w.optLong("seed", 1234L)
         val seed = if (req.optBoolean("redo")) (Math.random() * 2e9).toLong() else baseSeed + req.optInt("turn") * 7919L
 
-        val negative = listOf(NEGATIVE, STYLE_NEG[w.optString("style")] ?: "", w.optString("negative").take(300))
+        val negative = listOf(NEGATIVE, "close-up, cropped head, out of frame", STYLE_NEG[w.optString("style")] ?: "", w.optString("negative").take(300))
             .filter { it.isNotBlank() }.joinToString(", ")
         val started = System.currentTimeMillis()
         val img: Bitmap = EaselEngine.use(EaselEngine.STORIES) {

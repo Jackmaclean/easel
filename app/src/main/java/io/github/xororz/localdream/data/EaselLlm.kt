@@ -112,6 +112,10 @@ object EaselLlm {
     fun delete(c: Context) = dir(c).deleteRecursively()
 
     /** Runs the model once with any system prompt; returns its raw text, or null when unavailable. */
+    /** The MNN runtime prints CPU and device info on stdout; it is not part of the answer. */
+    private val NOISE = Regex("^\\s*(The device supports|CPU Group:|\\(last_midr|cpuinfo|CPUINFO_|load .*\\.mnn|Can't open|\\[?MNN|Use backend|mmap|Load Cache)|_getInfoArm|CPUINFO_ARM_MIDR", RegexOption.IGNORE_CASE)
+    fun isEngineNoise(line: String) = NOISE.containsMatchIn(line)
+
     fun chat(c: Context, system: String, user: String, maxTokens: Int = 200, timeoutSec: Long = 180, greedy: Boolean = true,
              sampling: JSONObject? = null): String? {
         if (!installed(c) || user.isBlank()) return null
@@ -134,7 +138,7 @@ object EaselLlm {
             val out = p.inputStream.bufferedReader().readText()
             if (!p.waitFor(timeoutSec, TimeUnit.SECONDS)) { p.destroyForcibly(); return null }
             out.replace(Regex("<think>.*?</think>", RegexOption.DOT_MATCHES_ALL), "")
-                .lineSequence().filter { !it.startsWith("The device supports") }.joinToString("\n").trim()
+                .lineSequence().filter { !isEngineNoise(it) }.joinToString("\n").trim()
         } catch (e: Exception) {
             Log.w(TAG, "chat failed", e); null
         }
