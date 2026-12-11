@@ -106,6 +106,7 @@ object EaselStoryEngine {
         return JSONObject()
             .put("llm", EaselLlm.installed(c))
             .put("smart", EaselLlm.smartInstalled(c))
+            .put("big", EaselLlm.bigInstalled(c))
             .put("fast", EaselLlm.fastInstalled(c))
             .put("models", names.size)
             .put("model_names", JSONArray(names))
@@ -205,7 +206,8 @@ object EaselStoryEngine {
             }
         }
         val sampling = JSONObject().put("temperature", 0.8).put("top_k", 40).put("penalty", 1.12)
-        val raw = EaselLlm.chat(c, sys, user, maxTokens = 560, timeoutSec = 360, greedy = false, sampling = sampling)
+        val tier = req.optString("llm", "best")
+        val raw = EaselLlm.chat(c, sys, user, maxTokens = 560, timeoutSec = limit(c, tier, 360), greedy = false, sampling = sampling, tier = tier)
             ?: throw IllegalStateException("The story AI did not answer. Try again.")
         val out = parse(raw)
         if (out.optString("narrative").isBlank()) throw IllegalStateException("The story AI gave an empty turn. Try again.")
@@ -229,7 +231,8 @@ object EaselStoryEngine {
                 append(o.optString("narrative").take(900)).append("\n\n")
             }
         }
-        val s = EaselLlm.chat(c, sys, user.take(6000), maxTokens = 260, timeoutSec = 240)
+        val tier = req.optString("llm", "best")
+        val s = EaselLlm.chat(c, sys, user.take(6000), maxTokens = 260, timeoutSec = limit(c, tier, 240), tier = tier)
             ?: throw IllegalStateException("The summary did not finish.")
         return JSONObject().put("summary", s.trim())
     }
@@ -250,8 +253,9 @@ object EaselStoryEngine {
             "STYLE: <one line about the writing style>\n" +
             "ART: painted or realistic or anime or comic or storybook or dark"
         val user = "TITLE: ${req.optString("title")}\nIDEA: ${req.optString("idea").take(1200)}"
-        val raw = EaselLlm.chat(c, sys, user, maxTokens = 520, timeoutSec = 300, greedy = false,
-            sampling = JSONObject().put("temperature", 0.7).put("top_k", 30).put("penalty", 1.1))
+        val tier = req.optString("llm", "best")
+        val raw = EaselLlm.chat(c, sys, user, maxTokens = 520, timeoutSec = limit(c, tier, 300), greedy = false,
+            sampling = JSONObject().put("temperature", 0.7).put("top_k", 30).put("penalty", 1.1), tier = tier)
             ?: throw IllegalStateException("The story AI did not answer.")
         val o = JSONObject()
         val chars = JSONArray(); val events = JSONArray()
@@ -278,6 +282,10 @@ object EaselStoryEngine {
     /** Visual tags for any text (used for cover art). */
     fun tags(c: Context, req: JSONObject): JSONObject =
         JSONObject().put("tags", pictureTags(c, req.optString("text")) ?: throw IllegalStateException("No tags"))
+
+    /** The big story AI is several times slower: give it more time. */
+    private fun limit(c: Context, tier: String, base: Long): Long =
+        if (EaselLlm.tierDir(c, tier) == EaselLlm.dir7(c)) base * 3 else base
 
     private fun pictureTags(c: Context, narrative: String): String? {
         if (narrative.isBlank()) return null

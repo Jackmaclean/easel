@@ -79,7 +79,7 @@ const state = {
   worlds: store.get('es2-worlds', []),
   edits: store.get('es2-edits', {}),
   gameIds: store.get('es2-games', []),
-  prefs: store.get('es2-prefs', { storyteller: false }),
+  prefs: Object.assign({ storyteller: false, llm: 'best' }, store.get('es2-prefs', {})),
   game: null, world: null,
   tab: 'stories', seg: 'all',
   busy: false, busyText: '',
@@ -200,6 +200,7 @@ function nativeCall(kind, payload, onProgress) {
     jobs[id] = { resolve, reject, onProgress };
     if (!NATIVE) { mock(kind, id, payload); return; }
     if (kind === 'installLlm') NATIVE.installLlm(id, !!payload.smart);
+    else if (kind === 'installBigLlm') NATIVE.installBigLlm(id);
     else if (kind === 'importWorld') NATIVE.importWorld(id);
     else NATIVE[kind](id, JSON.stringify(payload));
   });
@@ -212,9 +213,17 @@ window.easelDone = (id, status, json) => {
   status === 'ok' ? j.resolve(data) : j.reject(new Error(data.error || 'Something went wrong'));
 };
 let statusCache = null;
+function currentLlm() {
+  const s = engineStatus(), p = state.prefs.llm;
+  if (p === 'big' && s.big || (p === 'best' && s.big)) return 'big';
+  if (p === 'smart' && s.smart) return 'smart';
+  if (p === 'fast' && s.fast) return 'fast';
+  return s.smart ? 'smart' : s.fast ? 'fast' : s.big ? 'big' : 'none';
+}
+const LLM_NAME = { big: 'Big (7B)', smart: 'Smart (3B)', fast: 'Fast (1.5B)', none: 'none' };
 function engineStatus(fresh) {
   if (statusCache && !fresh) return statusCache;
-  if (!NATIVE) statusCache = { llm: true, fast: true, smart: false, models: 2, model_names: ['DreamShaper8_pruned', 'revAnimated_V2_Rebirth_fp16'], lcm: true };
+  if (!NATIVE) statusCache = { llm: true, fast: true, smart: false, big: false, models: 2, model_names: ['DreamShaper8_pruned', 'revAnimated_V2_Rebirth_fp16'], lcm: true };
   else { try { statusCache = JSON.parse(NATIVE.status()); } catch (e) { statusCache = { llm: false, models: 0, model_names: [] }; } }
   return statusCache;
 }
@@ -276,12 +285,26 @@ window.easelBack = () => {
 
 // ------------------------------------------------------------------ home: status, stories, worlds
 
+async function getBigLlm() {
+  const s = engineStatus(true);
+  if (s.big) { toast('The big story AI is already installed'); return; }
+  if (!await confirmBox('Download the big story AI (Qwen 2.5 7B, about 5.1 GB)?\n\nIt writes much better stories. Each turn takes about 1–3 minutes. Use Wi-Fi.', 'Download')) return;
+  const job = { key: 'llm:big', label: 'Big story AI download', msg: 'Starting', pct: 0, state: 'painting', icon: '⤓' };
+  painting.jobs.push(job); renderPainting();
+  try {
+    await nativeCall('installBigLlm', {}, m => { const n = /(\d+)%/.exec(m); job.msg = 'Downloading'; job.pct = n ? +n[1] : job.pct; renderPainting(); });
+    state.prefs.llm = 'big'; savePrefs(); engineStatus(true);
+    toast('Big story AI installed and selected');
+  } catch (e) { toast('Download failed: ' + e.message); }
+  painting.jobs = painting.jobs.filter(j => j !== job); renderPainting(); renderStatus();
+}
+
 function renderStatus() {
   const s = engineStatus(true);
   const box = $('status-box');
   const parts = [];
   if (!s.llm) parts.push(`<b>Get the story AI first.</b> It writes the story and tells Easel what to paint.
-    <div class="row"><button class="pill-btn" id="dl-fast">Fast one (875 MB)</button><button class="soft-btn" id="dl-smart">Smart one (2.4 GB)</button></div>`);
+    <div class="row"><button class="pill-btn" id="dl-big">Big one (5.1 GB, best)</button><button class="soft-btn" id="dl-smart">Smart (2.4 GB)</button><button class="soft-btn" id="dl-fast">Fast (875 MB)</button></div>`);
   if (s.models === 0) parts.push(`<b>No picture models.</b> Install one in Easel first.<div class="row"><button class="soft-btn" id="open-easel">Open Easel</button></div>`);
   box.innerHTML = parts.join('<hr style="border:none;border-top:1px solid #efd7a8;margin:10px 0">');
   box.classList.toggle('hidden', !parts.length);
@@ -293,6 +316,7 @@ function renderStatus() {
   };
   if ($('dl-fast')) $('dl-fast').onclick = dl(false);
   if ($('dl-smart')) $('dl-smart').onclick = dl(true);
+  if ($('dl-big')) $('dl-big').onclick = getBigLlm;
   if ($('open-easel')) $('open-easel').onclick = () => NATIVE && NATIVE.openEasel();
 }
 
@@ -432,7 +456,7 @@ async function generateWorld() {
   if (!engineStatus().llm) { toast('Get the story AI first (home screen)'); return; }
   const b = $('f-generate'); b.disabled = true; $('f-gen-msg').textContent = 'The story AI is building your world (about a minute)…';
   try {
-    const r = await nativeCall('worldGen', { title, idea });
+    const r = await nativeCall('worldGen', { title, idea, llm: state.prefs.llm });
     const put = (f, v) => { if (v && !$('f-' + f).value.trim()) $('f-' + f).value = v; };
     if (r.premise && r.premise.length > idea.length) $('f-premise').value = r.premise;
     ['background', 'objective', 'skills', 'track', 'characters', 'events', 'writing'].forEach(f => put(f, r[f]));
@@ -521,7 +545,7 @@ async function importText(text) {
       toast('The story AI is reading the world (about a minute)…');
       try {
         const plain = o ? flatText(o).slice(0, 4000) : text.slice(0, 4000);
-        const r = await nativeCall('worldGen', { title: d.title || '', idea: plain });
+        const r = await nativeCall('worldGen', { title: d.title || '', idea: plain, llm: state.prefs.llm });
         for (const [k, v] of Object.entries(r)) if (v && !d[k]) d[k] = v;
       } catch (e) { if (!d.premise) { toast('Import failed: ' + e.message); return; } }
     }
@@ -781,7 +805,7 @@ async function runTurn({ opening = false, action = '', note = '', regenTurnId = 
   try {
     const r = await nativeCall('turn', {
       world: worldForNative(before), state: { cast: before.cast, track: before.track, hero_look: before.heroLook, place: before.place },
-      summary: g.summary, history: history.slice(-4), action, note, opening,
+      summary: g.summary, history: history.slice(-4), action, note, opening, llm: state.prefs.llm,
     });
     const st = clone(before);
     const changes = [];
@@ -834,13 +858,23 @@ function maybeSummarize(g) {
   const upto = n - 4;
   const turns = g.turns.slice(g.summaryUpTo || 0, upto).map(t => ({ action: t.action || '', narrative: (cur(t) || {}).narrative || '' }));
   if (!turns.length) return;
-  state.summaryJob = nativeCall('summarize', { summary: g.summary || '', turns }).then(r => {
+  state.summaryJob = nativeCall('summarize', { summary: g.summary || '', turns, llm: state.prefs.llm }).then(r => {
     g.summary = r.summary; g.summaryUpTo = upto; saveGame(g);
   }).catch(() => {}).finally(() => { state.summaryJob = null; });
 }
 
+let busyTimer = null, busySince = 0;
 function setBusy(on, text) {
   state.busy = on; state.busyText = text || '';
+  clearInterval(busyTimer);
+  if (on) {
+    busySince = Date.now();
+    busyTimer = setInterval(() => {
+      const t = Math.floor((Date.now() - busySince) / 1000);
+      const e = document.querySelector('.typing em');
+      if (e) e.textContent = `${state.busyText}… ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}${currentLlm() === 'big' ? ' (big story AI: 1–3 min)' : ''}`;
+    }, 1000);
+  }
   $('send-btn').disabled = on;
   const typing = document.querySelector('.typing em');
   if (typing) typing.textContent = state.busyText + '…';
@@ -866,7 +900,8 @@ function friendlyMsg(msg) {
   if (/^Painting/i.test(msg)) return 'Painting';
   if (/^Face|Fixing a face/i.test(msg)) return 'Fixing faces';
   if (/Loading/i.test(msg)) return msg.replace(/^Loading /, 'Loading model ');
-  if (/Starting/i.test(msg)) return 'Starting the picture engine';
+  if (/Starting/i.test(msg)) return 'Starting';
+  if (/Downloading/i.test(msg)) return 'Downloading';
   return msg || 'Painting';
 }
 function jobFor(key) { return painting.jobs.find(j => j.key === key); }
@@ -897,7 +932,7 @@ function renderPainting() {
   const active = painting.jobs.find(j => j.state === 'painting') || painting.jobs[0];
   if (!active) { box.classList.add('hidden'); return; }
   const waiting = painting.jobs.length - 1;
-  $('painting-text').textContent = `🎨 ${active.label} · ${active.state === 'waiting' ? 'waiting' : friendlyMsg(active.msg)}${waiting > 0 ? ` (+${waiting} waiting)` : ''}`;
+  $('painting-text').textContent = `${active.icon || '🎨'} ${active.label} · ${active.state === 'waiting' ? 'waiting' : friendlyMsg(active.msg)}${waiting > 0 ? ` (+${waiting} waiting)` : ''}`;
   $('painting-pct').textContent = active.pct + '%';
   $('painting-fill').style.width = active.pct + '%';
   box.classList.remove('hidden');
@@ -1226,9 +1261,10 @@ function renderSheet() {
 function chatMenu() {
   const w = state.world, g = state.game;
   const s = engineStatus();
-  actionSheet(`${g.title} · story AI: ${s.smart ? 'smart' : s.fast ? 'fast' : 'none'}`, [
+  actionSheet(g.title, [
     { icon: '👤', label: 'Character sheet', run: openSheet },
     { icon: '🎬', label: 'Storyteller mode', opt: state.prefs.storyteller ? 'On' : 'Off', run: toggleStoryteller },
+    { icon: '🧠', label: 'Story AI', opt: LLM_NAME[currentLlm()], run: llmMenu },
     { icon: '🎨', label: 'Picture settings', run: pictureMenu },
     { icon: '#', label: 'Go to turn…', run: jumpToTurn },
     { icon: '⧉', label: 'Save a copy of this story', run: () => { copyGame(g); toast('Copy saved in Stories'); } },
@@ -1237,6 +1273,20 @@ function chatMenu() {
     { icon: '⧉', label: 'Copy the whole story', run: () => copyText(storyText()) },
     { icon: '✎', label: isExample(w.id) ? 'Edit a copy of this world' : 'Edit this world', run: () => openEditor(w.id) },
     { icon: '🖌', label: 'Open Easel', run: () => NATIVE && NATIVE.openEasel() },
+  ]);
+}
+
+function llmMenu() {
+  const s = engineStatus(true), cur = currentLlm();
+  const item = (k, label, note, ok) => ok
+    ? { icon: cur === k ? '●' : '○', label: `${label} · ${note}`, run: () => { state.prefs.llm = k; savePrefs(); toast('Story AI: ' + LLM_NAME[k]); } }
+    : null;
+  actionSheet('Story AI (writes the story)', [
+    item('big', 'Big (7B)', 'best stories, 1–3 min a turn', s.big),
+    item('smart', 'Smart (3B)', 'good, about 1 min', s.smart),
+    item('fast', 'Fast (1.5B)', 'quick, weakest', s.fast),
+    !s.big && { icon: '⤓', label: 'Get the big story AI (5.1 GB)', run: getBigLlm },
+    !s.smart && { icon: '⤓', label: 'Get the smart story AI (2.4 GB)', run: async () => { toast('Downloading the smart story AI…'); try { await nativeCall('installLlm', { smart: true }); engineStatus(true); toast('Smart story AI installed'); } catch (e) { toast('Download failed: ' + e.message); } } },
   ]);
 }
 

@@ -168,6 +168,14 @@ class StoriesActivity : ComponentActivity() {
             EaselStoryEngine.status(c)
         }
 
+        @JavascriptInterface fun installBigLlm(id: String) = work(id) { p ->
+            val c = this@StoriesActivity
+            val free = c.filesDir.usableSpace / (1024 * 1024)
+            if (free < EaselLlm.BIG_MB + 800) throw IllegalStateException("Not enough free space: the big story AI needs about 6 GB, the phone has ${free / 1024} GB free.")
+            EaselLlm.downloadBig(c) { p("Downloading the big story AI: $it%") }
+            EaselStoryEngine.status(c)
+        }
+
         @JavascriptInterface fun saveToGallery(file: String): Boolean =
             EaselStoryEngine.saveToGallery(this@StoriesActivity, file) != null
 
