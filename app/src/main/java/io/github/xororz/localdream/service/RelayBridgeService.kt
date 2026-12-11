@@ -704,6 +704,12 @@ class RelayBridgeService : Service() {
             EaselImport.convertModel(this, name, android.net.Uri.fromFile(target), p.optInt("clip_skip", 1))
         }
         target.delete()
+        // the model list only scans on refresh: without this the new model is "not found" until Easel restarts
+        if (r.isSuccess) runCatching {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                io.github.xororz.localdream.data.ModelRepository.getInstance(this@RelayBridgeService).refreshAllModels()
+            }
+        }
         return null to JSONObject().put("installed", r.isSuccess).put("model_id", r.getOrNull() ?: JSONObject.NULL)
             .put("error", r.exceptionOrNull()?.message ?: JSONObject.NULL)
     }
