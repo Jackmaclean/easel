@@ -236,8 +236,9 @@ function mock(kind, id, p) {
         track: n ? { Money: String(120 - n * 5) } : {}, events: n === 3 ? [1] : [],
       });
     } else if (kind === 'paint') {
-      easelProgress(id, 'Painting 3/8');
-      setTimeout(() => done({ file: 'mock.jpg', model_name: 'Mock', seed: 1, seconds: 2, prompt: 'mock' }), 500);
+      const steps = ['Starting the picture engine', 'Loading revAnimated', 'Painting 1/8', 'Painting 3/8', 'Painting 5/8', 'Painting 8/8', 'Fixing a face', 'Face 4/8'];
+      steps.forEach((m, i) => setTimeout(() => easelProgress(id, m), 150 * i));
+      setTimeout(() => done({ file: 'mock.jpg', model_name: 'Mock', seed: 1, seconds: 2, prompt: 'mock' }), 150 * steps.length + 100);
     } else if (kind === 'summarize') done({ summary: 'You took over the café and met Dylan.' });
     else if (kind === 'worldGen') done({ premise: p.idea + ' (expanded)', background: 'Long ago...', hero: 'Mara', look: 'old woman, grey braid', objective: 'Find the truth', skills: 'Wits = 6\nStrength = 3', track: 'Health = 10\nOil = 5', characters: 'Edda = young woman, red hair; assistant', events: 'When the lamp goes out -> a ship crashes', writing: 'Moody', style: 'dark' });
     else if (kind === 'tags') done({ tags: 'a lighthouse on a rocky island, storm, night' });
@@ -359,7 +360,7 @@ function renderWorlds() {
     const t = document.createElement('button');
     t.className = 'world-tile';
     const c = coverOf(w);
-    t.innerHTML = `<div class="cover">${c ? `<img src="${picUrl(c)}" alt="">` : esc(w.emoji)}</div>
+    t.innerHTML = `<div class="cover">${c ? `<img src="${picUrl(c)}" alt="">` : esc(w.emoji)}${coverWaitHtml('cover:' + w.id)}</div>
       <div class="wt"><b>${esc(w.title)}</b><span>You play ${esc(w.hero)} · ${(STYLES.find(s => s[0] === w.style) || STYLES[0])[1]}</span></div>`;
     t.onclick = () => openWorldSheet(w.id);
     grid.appendChild(t);
@@ -369,7 +370,7 @@ function renderWorlds() {
 function openWorldSheet(id) {
   const w = findWorld(id);
   const c = coverOf(w);
-  $('ws-cover').innerHTML = c ? `<img src="${picUrl(c)}" alt="">` : esc(w.emoji);
+  $('ws-cover').innerHTML = (c ? `<img src="${picUrl(c)}" alt="">` : esc(w.emoji)) + coverWaitHtml('cover:' + id);
   $('ws-title').textContent = w.title;
   $('ws-desc').textContent = w.description || w.premise;
   $('ws-meta').textContent = `You play ${w.hero}${w.objective ? ' · Goal: ' + w.objective : ''}`;
@@ -407,6 +408,7 @@ function modelSelect(sel, value) {
 const FIELDS = ['title', 'premise', 'hero', 'look', 'background', 'objective', 'firstAction', 'skills', 'track', 'characters', 'events', 'victory', 'victoryText', 'defeat', 'defeatText', 'writing', 'rules', 'extra', 'negative'];
 
 function openEditor(id, data) {
+  if (!data) state.importedExtra = null;
   let w = id ? findWorld(id) : defaults(Object.assign({ title: '' }, data || {}));
   state.editing = id && !isExample(id) ? id : null;
   $('editor-heading').textContent = state.editing ? 'Edit world' : (id ? 'Copy of ' + w.title : 'New world');
@@ -449,6 +451,8 @@ function saveEditor() {
   d.hero = d.hero || 'you';
   d.description = (state.importedDesc || d.premise).slice(0, 150) + ((state.importedDesc || d.premise).length > 150 ? '…' : '');
   state.importedDesc = '';
+  if (!state.editing && state.importedExtra) Object.assign(d, state.importedExtra);
+  state.importedExtra = null;
   d.style = $('f-style').dataset.value; d.illustrate = $('f-illustrate').dataset.value; d.shape = $('f-shape').dataset.value;
   d.imageModel = $('f-model').value; d.fast = $('f-fast').checked; d.face = $('f-face').checked;
   if (d.style === 'custom' && !d.extra) { toast('Custom style: write your style words first'); return; }
@@ -524,6 +528,7 @@ async function importText(text) {
   }
   if (!d.title) d.title = 'Imported world';
   state.importedDesc = d.description || '';
+  state.importedExtra = { coverTags: d.coverTags || '' };
   openEditor(null, d);
   $('editor-heading').textContent = 'Check the imported world';
   toast('Check the fields, then tap Save');
@@ -844,12 +849,69 @@ function setBusy(on, text) {
 // ------------------------------------------------------------------ painting (one at a time)
 
 let paintChain = Promise.resolve();
-function paintJob(payload, onMsg) {
-  const run = () => nativeCall('paint', payload, onMsg);
+const painting = { jobs: [] };   // {key, label, msg, pct, state: 'waiting'|'painting'}
+
+// One percentage for the whole job: start 2%, model load 8%, painting 10-90%, face fix 90-100%.
+function progressPct(msg) {
+  const m = /(\d+)\s*\/\s*(\d+)/.exec(msg || '');
+  const frac = m ? Math.min(1, +m[1] / Math.max(1, +m[2])) : 0;
+  if (/^Face/i.test(msg)) return Math.round(90 + 10 * frac);
+  if (/Fixing a face/i.test(msg)) return 90;
+  if (/^Painting/i.test(msg)) return Math.round(10 + 80 * frac);
+  if (/Loading/i.test(msg)) return 8;
+  if (/Starting/i.test(msg)) return 3;
+  return 1;
+}
+function friendlyMsg(msg) {
+  if (/^Painting/i.test(msg)) return 'Painting';
+  if (/^Face|Fixing a face/i.test(msg)) return 'Fixing faces';
+  if (/Loading/i.test(msg)) return msg.replace(/^Loading /, 'Loading model ');
+  if (/Starting/i.test(msg)) return 'Starting the picture engine';
+  return msg || 'Painting';
+}
+function jobFor(key) { return painting.jobs.find(j => j.key === key); }
+
+function paintJob(payload, onMsg, label, key) {
+  key = key || payload.file;
+  const job = { key, label: label || 'Picture', msg: 'Waiting', pct: 0, state: 'waiting' };
+  painting.jobs.push(job);
+  renderPainting();
+  const run = () => {
+    job.state = 'painting'; job.msg = 'Starting'; job.pct = 1; renderPainting();
+    if (onMsg) onMsg('Starting', 1);
+    return nativeCall('paint', payload, msg => {
+      job.msg = msg; job.pct = Math.max(job.pct, progressPct(msg));
+      renderPainting();
+      if (onMsg) onMsg(msg, job.pct);
+    });
+  };
   const p = paintChain.then(run, run);
   paintChain = p.catch(() => {});
+  const done = () => { painting.jobs = painting.jobs.filter(j => j !== job); renderPainting(); refreshPaintTargets(key); };
+  p.then(done, done);
   return p;
 }
+
+function renderPainting() {
+  const box = $('painting');
+  const active = painting.jobs.find(j => j.state === 'painting') || painting.jobs[0];
+  if (!active) { box.classList.add('hidden'); return; }
+  const waiting = painting.jobs.length - 1;
+  $('painting-text').textContent = `🎨 ${active.label} · ${active.state === 'waiting' ? 'waiting' : friendlyMsg(active.msg)}${waiting > 0 ? ` (+${waiting} waiting)` : ''}`;
+  $('painting-pct').textContent = active.pct + '%';
+  $('painting-fill').style.width = active.pct + '%';
+  box.classList.remove('hidden');
+  // live overlays on covers and portraits
+  painting.jobs.forEach(j => {
+    document.querySelectorAll(`[data-paint-key="${CSS.escape(j.key)}"] .pct-text`).forEach(e => { e.textContent = (j.state === 'waiting' ? 'Waiting' : j.pct + '%'); });
+    document.querySelectorAll(`[data-paint-key="${CSS.escape(j.key)}"] .fill`).forEach(e => { e.style.width = j.pct + '%'; });
+  });
+}
+function refreshPaintTargets(key) {
+  if ($('screen-home').classList.contains('active') && state.tab === 'worlds') renderWorlds();
+  if ($('sheet').classList.contains('open')) renderSheet();
+}
+const coverWaitHtml = key => { const j = jobFor(key); return j ? `<div class="cover-wait" data-paint-key="${esc(key)}"><div class="spinner"></div><span class="pct-text">${j.state === 'waiting' ? 'Waiting' : j.pct + '%'}</span><div class="bar"><div class="fill" style="width:${j.pct}%"></div></div></div>` : ''; };
 
 function findTurn(turnId) {
   if (state.game) { const t = state.game.turns.find(x => x.id === turnId); if (t) return { g: state.game, t }; }
@@ -869,7 +931,8 @@ function queueTurnPic(turnId, redo = false) {
   const prevWorld = state.world; state.world = w;
   const payload = { world: worldForNative(ver.state), tags: ver.tags, focus: ver.focus, turn: g.turns.indexOf(t), redo, file: `${g.id}_${t.id}_${uid()}` };
   state.world = prevWorld;
-  paintJob(payload, msg => { if (t.versions[vIndex] === ver) { ver.pic = { status: 'painting', msg, file: oldFile }; renderPic(t); } })
+  paintJob(payload, (msg, pct) => { if (t.versions[vIndex] === ver) { ver.pic = { status: 'painting', msg, pct, file: oldFile }; renderPic(t); } },
+    `Turn ${g.turns.indexOf(t) + 1} picture`)
     .then(r => {
       ver.pic = { status: 'done', file: r.file, model: r.model_name || r.model, seed: r.seed, seconds: r.seconds, prompt: r.prompt };
       if (!w.model && r.model && !w.imageModel) updateWorld(w.id, { model: r.model });   // one model per world keeps the look
@@ -887,18 +950,24 @@ function queueTurnPic(turnId, redo = false) {
 async function paintCover(worldId) {
   const w = findWorld(worldId);
   if (!engineStatus().llm) { toast('Get the story AI first'); return; }
-  toast('Painting the cover… (it shows up on the world when done)');
+  const key = 'cover:' + worldId;
+  if (jobFor(key)) { toast('The cover is already being painted'); return; }
+  painting.jobs.push({ key, label: 'Cover: ' + w.title, msg: 'Planning the picture', pct: 0, state: 'painting' });
+  renderPainting(); refreshPaintTargets();
+  const planJob = painting.jobs[painting.jobs.length - 1];
   try {
     const tags = w.coverTags || (await nativeCall('tags', { text: `${w.title}. ${w.premise}` })).tags;
     const prev = state.world; state.world = w;
     const payload = { world: worldForNative(initialState(w)), tags, focus: w.coverTags ? '' : 'scene', turn: 0, redo: true, file: `cover_${w.id}_${uid()}` };
     state.world = prev;
-    const r = await paintJob(payload, () => {});
+    painting.jobs = painting.jobs.filter(j => j !== planJob);
+    const r = await paintJob(payload, null, 'Cover: ' + w.title, key);
     updateWorld(worldId, { cover: r.file });
     gcPics();
     toast('Cover ready: ' + w.title);
     if ($('screen-home').classList.contains('active')) goHome();
   } catch (e) { toast('Cover failed: ' + e.message); }
+  painting.jobs = painting.jobs.filter(j => j !== planJob); renderPainting(); refreshPaintTargets();
 }
 
 async function paintPortrait(name) {
@@ -906,14 +975,17 @@ async function paintPortrait(name) {
   const isHero = name === '__hero';
   const look = isHero ? st.heroLook : st.cast[name];
   if (!look) { toast('No looks known yet'); return; }
-  toast('Painting a portrait… it shows in the sheet when done');
+  const key = 'portrait:' + g.id + ':' + name;
+  if (jobFor(key)) { toast('That portrait is already being painted'); return; }
   const payload = {
     world: worldForNative(st), focus: isHero ? 'hero' : name,
     tags: `${isHero ? 'the hero' : name}, upper body, looking at the viewer, ${st.place || 'simple background'}`,
     turn: 99, redo: true, file: `portrait_${g.id}_${uid()}`,
   };
   try {
-    const r = await paintJob(payload, () => {});
+    const pr = paintJob(payload, null, 'Portrait: ' + (isHero ? state.world.hero : name), key);
+    renderSheet();
+    const r = await pr;
     g.portraits = g.portraits || {};
     g.portraits[name] = r.file;
     saveGame(g); gcPics();
@@ -1026,7 +1098,8 @@ function renderPic(t) {
     slot.innerHTML = `<div class="pic ${shape}">${img}<div class="pic-wait"><span class="err">Picture failed: ${esc(p.msg)}</span><button class="soft-btn">Try again</button></div></div>`;
     slot.querySelector('button').onclick = () => queueTurnPic(t.id, true);
   } else {
-    slot.innerHTML = `<div class="pic ${shape}">${img}<div class="pic-wait" style="${p.file ? 'background:rgba(247,236,214,.75)' : ''}"><div class="spinner"></div><span>${esc(p.status === 'queued' ? 'Picture waiting its turn' : (p.msg || 'Painting'))}</span></div></div>`;
+    const pct = p.pct || 0;
+    slot.innerHTML = `<div class="pic ${shape}">${img}<div class="pic-wait" style="${p.file ? 'background:rgba(247,236,214,.75)' : ''}"><div class="spinner"></div><span>${esc(p.status === 'queued' ? 'Picture waiting its turn' : `${friendlyMsg(p.msg)} · ${pct}%`)}</span>${p.status === 'queued' ? '' : `<div class="bar"><div class="fill" style="width:${pct}%"></div></div>`}</div></div>`;
   }
 }
 
@@ -1108,7 +1181,11 @@ function editState(fn) {
 function renderSheet() {
   const g = state.game, w = state.world, st = curState();
   const sto = state.prefs.storyteller;
-  const portrait = key => g.portraits && g.portraits[key] ? `<img src="${picUrl(g.portraits[key])}" alt="">` : '👤';
+  const portrait = key => {
+    const pk = 'portrait:' + g.id + ':' + key, j = jobFor(pk);
+    const img = g.portraits && g.portraits[key] ? `<img src="${picUrl(g.portraits[key])}" alt="">` : '👤';
+    return img + (j ? `<span class="pct" data-paint-key="${esc(pk)}"><span class="pct-text">${j.state === 'waiting' ? '…' : j.pct + '%'}</span></span>` : '');
+  };
   const skills = Object.entries(parseKV(w.skills));
   const track = Object.entries(st.track || {});
   const lastV = [...g.turns].reverse().map(cur).find(Boolean);
