@@ -453,6 +453,19 @@ object EaselStoryEngine {
         return (if (guard && swap) adultWords(prompt) else prompt) to guard
     }
 
+    /**
+     * Some SDXL models (IntoRealism, Pony) paint nudity unasked, and at CFG 1 the negative prompt does nothing,
+     * so non-sexual pictures get "fully clothed" in the positive prompt. Fixed when the picture names a child or
+     * teen; for adults it is the "keep_clothed" setting (Stories Settings, default on).
+     */
+    fun clothed(prompt: String, set: JSONObject? = null): String {
+        if (EXPLICIT.containsMatchIn(prompt)) return prompt
+        val minor = MINOR.containsMatchIn(prompt)
+        if (!minor && set?.optBoolean("keep_clothed", true) == false) return prompt
+        val i = prompt.indexOf(", ")
+        return if (i < 0) "$prompt, fully clothed" else prompt.substring(0, i) + ", fully clothed" + prompt.substring(i)
+    }
+
     private fun adultWords(t: String) = t
         .replace(Regex("\\b(little |young |teenage |teen )?girls\\b", RegexOption.IGNORE_CASE), "young women")
         .replace(Regex("\\b(little |young |teenage |teen )?girl\\b", RegexOption.IGNORE_CASE), "young woman")
@@ -562,7 +575,7 @@ object EaselStoryEngine {
         val styleOv = set.optJSONObject("styles")?.optJSONObject(w.optString("style"))
         val styleNeg = styleOv?.optString("neg")?.takeIf { styleOv.has("neg") } ?: STYLE_NEG[w.optString("style")] ?: ""
         val (safePrompt, guard) = safety(prompt, set)
-        prompt = safePrompt
+        prompt = clothed(safePrompt, set)
         val negative = listOf(if (guard) (set.optString("safety_negative").takeIf { set.has("safety_negative") } ?: SAFETY_NEG) else "", baseNeg.take(600), styleNeg, w.optString("negative").take(300))
             .filter { it.isNotBlank() }.joinToString(", ")
         val started = System.currentTimeMillis()

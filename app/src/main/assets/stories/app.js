@@ -909,7 +909,7 @@ function friendlyMsg(msg) {
 }
 function jobFor(key) { return painting.jobs.find(j => j.key === key); }
 
-const PIC_DEFAULTS = { auto_engine: 'sdxl', sdxl_steps: 6, sdxl_cfg: 1, sdxl_scheduler: 'lcm', styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, max_loras: 2, skip_loras: '', safety_mode: 'explicit', safety_negative: null, safety_triggers: '', safety_swap: true };
+const PIC_DEFAULTS = { auto_engine: 'sdxl', sdxl_steps: 6, sdxl_cfg: 1, sdxl_scheduler: 'lcm', styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, max_loras: 2, skip_loras: '', safety_mode: 'explicit', safety_negative: null, safety_triggers: '', safety_swap: true, keep_clothed: true };
 function picSettings() {
   const p = Object.assign({}, PIC_DEFAULTS, state.prefs.pics || {});
   const out = Object.assign({}, p);
@@ -1285,7 +1285,8 @@ function openSettings() {
   $('s-safety-neg').value = p.safety_negative ?? (st.safety_negative || '');
   $('s-safety-trig').value = p.safety_triggers || '';
   $('s-safety-swap').checked = p.safety_swap !== false;
-  $('s-safety').textContent = 'Fixed, cannot be changed: a picture that is sexual and names a child or teen is not painted, and the story AI never writes sexual content with anyone under 18.';
+  $('s-keep-clothed').checked = p.keep_clothed !== false;
+  $('s-safety').textContent = 'Fixed, cannot be changed: a picture that is sexual and names a child or teen is not painted, a non-sexual picture that names a child or teen always gets "fully clothed", and the story AI never writes sexual content with anyone under 18.';
   $('s-fast-steps').value = p.fast_steps; $('s-fast-cfg').value = p.fast_cfg;
   $('s-use-card').checked = p.use_card; $('s-steps').value = p.steps; $('s-cfg').value = p.cfg;
   $('s-scheduler').innerHTML = SCHEDULERS.map(x => `<option${x === p.scheduler ? ' selected' : ''}>${x}</option>`).join('');
@@ -1373,7 +1374,7 @@ function saveSettings() {
     auto_engine: $('s-auto-engine').value,
     safety_mode: $('s-safety-mode').value,
     safety_negative: $('s-safety-neg').value.trim() === (st.safety_negative || '') ? null : $('s-safety-neg').value.trim(),
-    safety_triggers: $('s-safety-trig').value.trim(), safety_swap: $('s-safety-swap').checked,
+    safety_triggers: $('s-safety-trig').value.trim(), safety_swap: $('s-safety-swap').checked, keep_clothed: $('s-keep-clothed').checked,
     styles: readStyleEditors(),
     framing: (() => {
       const d = st.default_framing || {}, f = { solo: $('s-frame-solo').value.trim(), group: $('s-frame-group').value.trim(), scene: $('s-frame-scene').value.trim() };

@@ -79,4 +79,12 @@ END: WIN
         assertEquals(true, EaselStoryEngine.safety("woman in a bikini", trig).second)
         try { EaselStoryEngine.safety("nude, a teen", off); fail("must refuse") } catch (e: IllegalStateException) {}
     }
+
+    @Test fun clothedForNonSexual() {
+        assertEquals("photo, fully clothed, a man in a city", EaselStoryEngine.clothed("photo, a man in a city"))
+        val off = org.json.JSONObject().put("keep_clothed", false)
+        assertEquals("photo, a man in a city", EaselStoryEngine.clothed("photo, a man in a city", off))
+        assertTrue(EaselStoryEngine.clothed("photo, a family picnic with two kids", off).contains("fully clothed"))
+        assertEquals("photo, nude woman", EaselStoryEngine.clothed("photo, nude woman"))
+    }
 }
