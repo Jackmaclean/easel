@@ -79,6 +79,8 @@ inline GenerationRequest parseGenerationRequest(const nlohmann::json &json,
   // SDXL and Anima both run fixed-1024 graphs; force the canvas regardless of
   // what the client sent so a stale/wrong size can't reach the QNN graphs.
   // (Anima has no ultrafix path, so the !ultrafix guard is moot there.)
+  // Easel: remember the size the client asked for, so SDXL can crop to it below.
+  const int easel_req_w = req.width, easel_req_h = req.height;
   if ((sdxl || anima) && !req.ultrafix) {
     req.width = 1024;
     req.height = 1024;
@@ -162,9 +164,14 @@ inline GenerationRequest parseGenerationRequest(const nlohmann::json &json,
   // behavior. Requires a VAE encoder so the synthetic black canvas can be
   // encoded as the inpaint base latent; if the build was started without one,
   // fall through to plain 1024x1024 generation.
-  if ((sdxl || anima) && json.contains("aspect_ratio") && img2img_available &&
+  // Easel: a client that sends a non-square width/height but no aspect_ratio
+  // (relay, Stories) gets that shape too.
+  std::string easel_ar = json.contains("aspect_ratio") ? json["aspect_ratio"].get<std::string>()
+      : (easel_req_w > 0 && easel_req_h > 0 && easel_req_w != easel_req_h
+             ? std::to_string(easel_req_w) + ":" + std::to_string(easel_req_h) : std::string());
+  if ((sdxl || anima) && !easel_ar.empty() && img2img_available &&
       !req.ultrafix) {
-    std::string ar = json["aspect_ratio"].get<std::string>();
+    std::string ar = easel_ar;
     auto colon = ar.find(':');
     if (colon != std::string::npos) {
       try {

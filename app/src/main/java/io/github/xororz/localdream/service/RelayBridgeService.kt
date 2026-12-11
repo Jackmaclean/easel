@@ -391,7 +391,7 @@ class RelayBridgeService : Service() {
         val initForGen = if (ctrlPng != null && !p.optBoolean("control_also_img2img", false)) null else init
         setState("Job $id: loading $model")
         EaselImport.heavy.withLock {
-            ensureModel(model, width, height, status)
+            if (sdxl) ensureModel(model, 1024, 1024, status) else ensureModel(model, width, height, status)
         }
 
         val batch = p.optInt("batch_count", 1).coerceIn(1, 9)

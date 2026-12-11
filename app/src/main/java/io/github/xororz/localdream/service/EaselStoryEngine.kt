@@ -559,7 +559,7 @@ object EaselStoryEngine {
         val started = System.currentTimeMillis()
         val img: Bitmap = EaselEngine.use(EaselEngine.STORIES) {
             progress("Loading ${plan.modelName}")
-            EaselImport.heavy.withLock { ensureModel(plan.modelId, width, height) }
+            EaselImport.heavy.withLock { ensureModel(plan.modelId, if (isSdxl) 1024 else width, if (isSdxl) 1024 else height) }
             if (cancelled) throw IllegalStateException("cancelled")
             val loraReq = if (loras.length() > 0) LoraLibrary.requestJsonFor(c, loras) else null
             fun request(p: String, s: Long) = JSONObject()
@@ -569,19 +569,52 @@ object EaselStoryEngine {
                 .put("denoise_strength", 0.55).put("output_format", "png").put("preview_format", "jpeg")
                 .put("show_diffusion_process", false).put("seed", s)
                 .apply { loraReq?.let { put("loras", it) } }
-            var img = EaselTools.decodeB64(generate(request(prompt, seed), "Painting", progress).getString("image"))
-            // Face fix: repaint small faces at full size (any picture shape).
-            // SDXL draws faces well at 1024, and a second SDXL pass costs minutes: no face fix there
-            if (!isSdxl && w.optBoolean("face", true) && set.optBoolean("face", true) && plan.faceFix && w.optString("style") != "anime") {
-                for (f in EaselTools.findFaces(img).take(2)) {
+            // Same safety nets as Easel's Create screen: if the engine was restarting, wait for it and try once
+            // more; if the GPU fails, try again on the CPU and stay on the CPU for the rest of this picture.
+            var gpu = true
+            suspend fun gen(g: JSONObject, label: String): JSONObject {
+                g.put("use_opencl", gpu)
+                try { return generate(g, label, progress) } catch (e: IllegalStateException) {
+                    if (cancelled) throw e
+                    val msg = e.message ?: ""
+                    if (Regex("Lost the picture engine|connect|refused|reset|timeout|timed out|broken pipe|unexpected end", RegexOption.IGNORE_CASE).containsMatchIn(msg)) {
+                        progress("The engine restarted. Waiting, then trying again")
+                        delay(2500)
+                        EaselImport.heavy.withLock { ensureModel(plan.modelId, if (isSdxl) 1024 else width, if (isSdxl) 1024 else height) }
+                        return generate(g, label, progress)
+                    }
+                    if (!gpu) throw e
+                    gpu = false
+                    progress("The GPU failed. Trying again on the CPU")
+                    return generate(g.put("use_opencl", false), label, progress)
+                }
+            }
+            var img = EaselTools.decodeB64(gen(request(prompt, seed), "Painting").getString("image"))
+            // Face fix, same as Easel's Create screen: find faces (or, when a face is too broken to be found,
+            // the heads of people), sharpen the crop with the upscaler, and repaint only an oval over the face
+            // with a face-only prompt. SDXL draws faces well at 1024 and a second SDXL pass costs minutes: skipped there.
+            if (!isSdxl && w.optBoolean("face", true) && set.optBoolean("face", true)) {
+                val key = w.optString("style")
+                val ov = set.optJSONObject("styles")?.optJSONObject(key) ?: w.optJSONObject("style_overrides")?.optJSONObject(key)
+                val styleWords = ov?.optString("words")?.takeIf { ov.has("words") } ?: STYLES[key] ?: ""
+                val (ft, fn) = facePrompt(prompt, styleWords, negative)
+                fun sharp(c0: Bitmap): Bitmap {
+                    val up = if (maxOf(c0.width, c0.height) >= width * 0.6f) null
+                        else runCatching { EaselTools.upscale(c, backend, c0) }.getOrNull()
+                    return Bitmap.createScaledBitmap(up ?: c0, width, height, true)
+                }
+                val oval = EaselTools.ovalMask(width, height, 0.55f, 0.97f)
+                val boxes = EaselTools.findFaces(img).take(2).map { EaselTools.faceBoxAspect(it, img.width, img.height) }
+                    .filter { it.width() <= img.width * 0.7f }
+                    .ifEmpty { headBoxes(c, img, width, height) }
+                for (box in boxes) {
                     if (cancelled) break
-                    val box = EaselTools.faceBoxAspect(f, img.width, img.height)
-                    if (box.width() > img.width * 0.6f) continue
                     progress("Fixing a face")
-                    val crop = Bitmap.createScaledBitmap(EaselTools.crop(img, box), width, height, true)
+                    val crop = sharp(EaselTools.crop(img, box))
                     val fixed2 = EaselTools.decodeB64(
-                        generate(request("$prompt, detailed face, sharp eyes", seed).put("image", EaselTools.pngB64(crop))
-                            .put("denoise_strength", 0.45), "Face", progress).getString("image"),
+                        gen(request(ft, seed).put("negative_prompt", fn).put("image", EaselTools.pngB64(crop))
+                            .put("mask", EaselTools.pngB64(oval)).put("soft_inpaint", true)
+                            .put("denoise_strength", set.optDouble("face_denoise", 0.45)), "Face").getString("image"),
                     )
                     img = EaselTools.pasteFace(img, fixed2, box)
                 }
@@ -596,6 +629,37 @@ object EaselStoryEngine {
             .put("why", JSONArray(plan.why)).put("fast", fast).put("negative", negative)
             .put("steps", steps).put("cfg", cfg.toDouble()).put("scheduler", sch)
             .put("loras", JSONArray(loras.let { a -> (0 until a.length()).map { a.getJSONObject(it).optString("name") } }))
+    }
+
+    /** Face-only prompt for the face fix: the picture's style, plus the face words from the scene prompt. */
+    private fun facePrompt(prompt: String, styleWords: String, negative: String): Pair<String, String> {
+        val keep = Regex("\\b(woman|man|girl|boy|lady|guy|elf|elven|dwarf|orc|old|elderly|bearded|beard|mustache|freckles?|makeup|lipstick|smil\\w*|serious|angry|sad|happy|pale|tan|dark skin|pointed ears|elf ears|(\\w+ )?(hair|eyes|skin)|blonde|brunette|redhead|ginger|\\d0s)\\b", RegexOption.IGNORE_CASE)
+        val words = prompt.split(',', '.', ';').map { it.trim() }.filter { it.isNotBlank() }
+            .flatMap { p -> keep.findAll(p).map { it.value.lowercase() }.toList() }.distinct().take(10)
+        val text = (listOf(styleWords, "close-up portrait of a face").filter { it.isNotBlank() } + words +
+            listOf("detailed face", "sharp eyes", "sharp focus")).joinToString(", ")
+        val neg = listOf(negative.trim().trimEnd(','), "body, torso, hands, fingers, extra face, two faces, deformed, blurry")
+            .filter { it.isNotBlank() }.joinToString(", ")
+        return text to neg
+    }
+
+    /** When no face is found (often because it came out broken): the heads of the people the detector finds. */
+    private fun headBoxes(c: Context, img: Bitmap, width: Int, height: Int): List<android.graphics.Rect> {
+        val people = runCatching { EaselTools.detect(c, backend, img) }.getOrElse { emptyList() }
+            .filter { it.cls == 0 && (it.y2 - it.y1) > img.height * 0.25f }
+            .sortedByDescending { (it.x2 - it.x1) * (it.y2 - it.y1) }.take(2)
+        val aspect = height / width.toFloat()
+        return people.mapNotNull { p ->
+            val pw = p.x2 - p.x1; val ph = p.y2 - p.y1
+            val head = maxOf(pw * 0.45f, ph / 7f)
+            var bw = (head * 2.2f).toInt().coerceIn(64, img.width)
+            var bh = (bw * aspect).toInt()
+            if (bh > img.height) { bh = img.height; bw = (bh / aspect).toInt() }
+            if (bw > img.width * 0.75f) return@mapNotNull null
+            val cx = ((p.x1 + p.x2) / 2f).toInt(); val cy = (p.y1 + head * 0.6f).toInt()
+            val x0 = (cx - bw / 2).coerceIn(0, img.width - bw); val y0 = (cy - bh / 2).coerceIn(0, img.height - bh)
+            android.graphics.Rect(x0, y0, x0 + bw, y0 + bh)
+        }
     }
 
     fun saveToGallery(c: Context, file: String): String? {

@@ -617,6 +617,11 @@ static void registerGenerateEndpoint(httplib::Server &svr, Pipeline *pipeline) {
           if (!sp.path.empty()) loras.push_back(sp);
         }
       }
+      // Easel: the runtime LoRA code is SD 1.5 only; SD 1.5 LoRAs on an SDXL UNet break it.
+      if (pipeline->isSdxl() && !loras.empty()) {
+        std::cout << "LoRA: " << loras.size() << " skipped (SDXL model)" << std::endl;
+        loras.clear();
+      }
 
       std::cout << "Req Rcvd: P:" << req->prompt
                 << " NP:" << req->negative_prompt << " S:" << req->steps
