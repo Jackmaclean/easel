@@ -93,12 +93,12 @@
   <div class="editor-body">
     <section class="card">
       <label>Title</label>
-      <input type="text" id="f-title" maxlength="60" placeholder="The Lighthouse Keeper">
+      <input type="text" id="f-title" maxlength="120" placeholder="The Lighthouse Keeper">
       <label>Setting and story</label>
       <textarea id="f-premise" rows="5" placeholder="Genre, place, who is around, what is going on. Example: A storm-wrecked island in 1890. You keep the lighthouse. Ships keep vanishing and the new assistant knows more than she says."></textarea>
       <label>Who you play</label>
-      <input type="text" id="f-hero" maxlength="40" placeholder="Name (example: Mara)">
-      <input type="text" id="f-look" maxlength="160" placeholder="Looks (example: old woman, grey braid, oilskin coat)">
+      <input type="text" id="f-hero" maxlength="80" placeholder="Name (example: Mara)">
+      <textarea id="f-look" rows="2" placeholder="Looks (example: old woman, grey braid, oilskin coat)"></textarea>
       <button id="f-generate" class="soft-btn">✨ Fill in the rest with AI</button>
       <p id="f-gen-msg" class="muted small"></p>
     </section>
@@ -108,9 +108,9 @@
       <label>Background (what happened before)</label>
       <textarea id="f-background" rows="3"></textarea>
       <label>Your goal</label>
-      <input type="text" id="f-objective" maxlength="200">
+      <textarea id="f-objective" rows="2"></textarea>
       <label>First action (optional: the hero does this as the story starts)</label>
-      <input type="text" id="f-firstAction" maxlength="200" placeholder="Look around and think about my new situation">
+      <textarea id="f-firstAction" rows="2" placeholder="Look around and think about my new situation"></textarea>
       <label>Skills, one per line (0 weak to 10 great)</label>
       <textarea id="f-skills" rows="3" placeholder="Fighting = 4&#10;Charm = 7"></textarea>
       <label>Things to track, one per line</label>
@@ -120,13 +120,13 @@
       <label>Events, one per line</label>
       <textarea id="f-events" rows="3" placeholder="When the hero opens the cellar -> a stranger is waiting inside"></textarea>
       <label>You win when (optional)</label>
-      <input type="text" id="f-victory" maxlength="300" placeholder="The hero escapes the island">
-      <input type="text" id="f-victoryText" maxlength="300" placeholder="Text shown on victory">
+      <textarea id="f-victory" rows="2" placeholder="The hero escapes the island"></textarea>
+      <textarea id="f-victoryText" rows="2" placeholder="Text shown on victory"></textarea>
       <label>You lose when (optional)</label>
-      <input type="text" id="f-defeat" maxlength="300" placeholder="The hero has died">
-      <input type="text" id="f-defeatText" maxlength="300" placeholder="Text shown on defeat">
+      <textarea id="f-defeat" rows="2" placeholder="The hero has died"></textarea>
+      <textarea id="f-defeatText" rows="2" placeholder="Text shown on defeat"></textarea>
       <label>Writing style</label>
-      <input type="text" id="f-writing" maxlength="200" placeholder="Short sentences, gentle humour">
+      <textarea id="f-writing" rows="2" placeholder="Short sentences, gentle humour"></textarea>
       <label>Rules for the storyteller</label>
       <textarea id="f-rules" rows="3" placeholder="Anything the storyteller must always do or never do"></textarea>
     </section>
@@ -136,9 +136,9 @@
       <label>Art style</label>
       <div id="f-style" class="chips"></div>
       <label>Extra style words (needed for Custom)</label>
-      <input type="text" id="f-extra" maxlength="160" placeholder="oil painting, golden hour">
+      <textarea id="f-extra" rows="2" placeholder="oil painting, golden hour"></textarea>
       <label>Leave out of pictures (optional)</label>
-      <input type="text" id="f-negative" maxlength="200" placeholder="blood, modern cars">
+      <textarea id="f-negative" rows="2" placeholder="blood, modern cars"></textarea>
       <label>When to paint</label>
       <div id="f-illustrate" class="chips"></div>
       <label>Picture shape</label>
