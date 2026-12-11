@@ -132,7 +132,8 @@ class StoriesActivity : ComponentActivity() {
         runOnUiThread { if (!isDestroyed) web.evaluateJavascript(js, null) }
     }
 
-    private fun work(id: String, block: suspend ((String) -> Unit) -> JSONObject) {
+    // Called from the JavaScript bridge thread: anything that touches the window must run on the UI thread.
+    private fun work(id: String, block: suspend ((String) -> Unit) -> JSONObject) = runOnUiThread {
         busy++
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         lifecycleScope.launch {
