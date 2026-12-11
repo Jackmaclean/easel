@@ -73,12 +73,40 @@ object EaselImport {
         )
     }
 
-    /** Converts a .safetensors SD 1.5 checkpoint into an Easel model. */
+    /** Header keys of a .safetensors file (empty when unreadable). */
+    fun headerKeys(context: Context, uri: Uri): List<String> = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val lenBytes = ByteArray(8)
+            if (input.read(lenBytes) != 8) return@use emptyList<String>()
+            var n = 0L
+            for (i in 7 downTo 0) n = (n shl 8) or (lenBytes[i].toLong() and 0xFF)
+            if (n <= 0 || n > 100_000_000) return@use emptyList<String>()
+            val hb = ByteArray(n.toInt()); var off = 0
+            while (off < hb.size) { val r = input.read(hb, off, hb.size - off); if (r < 0) break; off += r }
+            org.json.JSONObject(String(hb, 0, off)).keys().asSequence().toList()
+        } ?: emptyList()
+    }.getOrDefault(emptyList())
+
+    /** Converts a .safetensors checkpoint (SD 1.5, or SDXL through EaselSdxlImport) into an Easel model. */
     suspend fun convertModel(context: Context, name: String, uri: Uri, clipSkip: Int = 1): Result<String> {
         val id = modelIdFor(name)
         if (modelExists(context, id)) return Result.success(id)
         val nid = 5000 + (id.hashCode() and 0xFFF)
         val t0 = System.currentTimeMillis()
+        if (EaselSdxlImport.isSdxl(headerKeys(context, uri))) {
+            upsert(ImportItem(id, "importing", "Starting SDXL import…", t0))
+            notify(context, nid, "Importing SDXL model $id", "Starting…", ongoing = true)
+            val file = if (uri.scheme == "file") uri.path?.let { java.io.File(it) } else null
+            val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                EaselSdxlImport.convert(context, id, file, if (file == null) uri else null) { msg ->
+                    upsert(ImportItem(id, "importing", msg.take(90), t0))
+                    notify(context, nid, "Importing SDXL model $id", msg.take(80), ongoing = true)
+                }
+            }
+            notify(context, nid, if (r.isSuccess) "SDXL model $id ready" else "SDXL model $id failed", r.exceptionOrNull()?.message ?: "Imported")
+            if (r.isSuccess) remove(id) else upsert(ImportItem(id, "failed", r.exceptionOrNull()?.message ?: "failed", t0))
+            return r
+        }
         upsert(ImportItem(id, "importing", "Starting…", t0))
         notify(context, nid, "Importing model $id", "Starting…", ongoing = true)
         var r: Result<String> = Result.failure(Exception("conversion gave no result"))
@@ -187,8 +215,10 @@ object EaselImport {
                         Kind.LORA to "LoRA"
                     keys.any { it.startsWith("cond_stage_model.model.") } ->
                         Kind.SKIP to "SD 2.x model (Easel runs SD 1.5)"
+                    EaselSdxlImport.isSdxl(keys) && size > 3_000_000_000L ->
+                        Kind.MODEL to "SDXL model"
                     keys.any { it.startsWith("conditioner.embedders.1") } ->
-                        Kind.SKIP to "SDXL model (Easel runs SD 1.5)"
+                        Kind.SKIP to "SDXL file without a full model in it"
                     keys.any { it.startsWith("model.diffusion_model.") } && size > 1_000_000_000L ->
                         Kind.MODEL to (if (inpaint) "SD inpainting model" else "SD model")
                     else -> Kind.SKIP to "not an SD 1.5 model or LoRA"

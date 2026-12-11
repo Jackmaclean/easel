@@ -17,6 +17,7 @@
 #include "PipelineSd15Cpu.hpp"
 #include "PipelineSd15Npu.hpp"
 #include "PipelineSdxlMnn.hpp"
+#include "SdxlImport.hpp"
 #include "QnnRuntime.hpp"
 #include "RequestParser.hpp"
 #include "SDUtils.hpp"
@@ -325,6 +326,19 @@ static void runConvertMode(const ServerOptions &opts) {
   }
   if (std::filesystem::exists(std::filesystem::path(opts.model_dir) / "controlnet.safetensors")) {
     easel_cn::convert(opts.model_dir);
+    return;
+  }
+  // Easel: an SDXL checkpoint becomes an SDXL MNN package (template package + recipe).
+  if (std::filesystem::exists(std::filesystem::path(opts.model_dir) / "sdxl_template.txt")) {
+    try {
+      easel_sdxl::convert(opts.model_dir, [](float f, const std::string &m) {
+        std::cout << "SDXLPROG " << int(f * 100) << " " << m << std::endl;
+      });
+      std::cout << "SDXLDONE" << std::endl;
+    } catch (const std::exception &e) {
+      std::cout << "SDXLFAIL " << e.what() << std::endl;
+      std::exit(1);
+    }
     return;
   }
   std::string model_name = "model.safetensors";

@@ -47,6 +47,9 @@ object EaselStorage {
             Item("Unfinished downloads", size(ModelStorage.tempDownloadsDir(c)), listOf(ModelStorage.tempDownloadsDir(c))),
             Item("Claude results cache", size(EaselTools.cacheDir(c)), listOf(EaselTools.cacheDir(c)), "Last results Claude can still edit"),
             Item("Temporary files", size(c.cacheDir) - size(EaselTools.cacheDir(c)), c.cacheDir.listFiles().orEmpty().filter { it.name != "easel_results" }),
+            Model.getModelsDir(c).listFiles().orEmpty().filter { it.name.endsWith(".sdxlimport") || it.name.endsWith(".part") }.let { dead ->
+                Item("Unfinished model imports", dead.sumOf { size(it) }, dead, "Stopped imports; start the import again", whole = true)
+            },
             Item("Mixed model files", (c.getExternalFilesDir(null)?.listFiles().orEmpty().filter { it.name.endsWith(".safetensors") }).sumOf { it.length() },
                 c.getExternalFilesDir(null)?.listFiles().orEmpty().filter { it.name.endsWith(".safetensors") }, "Already imported as models"),
         ).filter { it.bytes > 0 }

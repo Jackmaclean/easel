@@ -86,6 +86,8 @@ set(XTENSOR_USE_XSIMD ON)
 
 set(PACKAGE_INCLUDES
     ${MNN_ROOT_DIR}/include
+    ${MNN_ROOT_DIR}/schema/current
+    ${MNN_ROOT_DIR}/3rd_party/flatbuffers/include
     ${QNN_SDK_ROOT}/include/QNN
     ${CMAKE_CURRENT_SOURCE_DIR}/include/
     ${CMAKE_CURRENT_SOURCE_DIR}/src
