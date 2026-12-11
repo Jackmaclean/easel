@@ -419,6 +419,9 @@ object EaselStoryEngine {
         .replace(Regex("\\b(little |young |teenage |teen )?boys\\b", RegexOption.IGNORE_CASE), "young men")
         .replace(Regex("\\b(little |young |teenage |teen )?boy\\b", RegexOption.IGNORE_CASE), "young man")
 
+    /** LoRAs that crop to close-ups or are made for other jobs (UI, maps, textures, icons): not for story scenes. */
+    private val STORY_SKIP_LORA = Regex("lcm|face|skin|eye|portrait|cry|emotion|interface|\\bui\\d*\\b|gui|icon|map|texgen|texture|isometric|topdown|items_offset", RegexOption.IGNORE_CASE)
+
     fun cancel() {
         cancelled = true
         current?.cancel()
@@ -453,7 +456,7 @@ object EaselStoryEngine {
         val fixed = (w.optString("image_model").takeIf { it.isNotBlank() } ?: w.optString("model"))
             .takeIf { id -> models.any { it.first == id } }
         val pool = if (fixed != null) models.filter { it.first == fixed } else models
-        val plan = EaselCards.plan(c, prompt0, pool, serving, LoraLibrary.names(c).filter { !it.lowercase().contains("lcm") }, 20, 7f, "dpm_karras")
+        val plan = EaselCards.plan(c, prompt0, pool, serving, LoraLibrary.names(c).filter { n -> !STORY_SKIP_LORA.containsMatchIn(n) }, 20, 7f, "dpm_karras")
             ?: throw IllegalStateException("Easel could not plan the picture.")
         var prompt = prompt0
         if (plan.triggers.isNotEmpty()) prompt += ", " + plan.triggers.take(3).joinToString(", ")
