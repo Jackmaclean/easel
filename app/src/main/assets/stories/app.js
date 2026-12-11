@@ -223,7 +223,7 @@ function currentLlm() {
 const LLM_NAME = { big: 'Big (7B)', smart: 'Smart (3B)', fast: 'Fast (1.5B)', none: 'none' };
 function engineStatus(fresh) {
   if (statusCache && !fresh) return statusCache;
-  if (!NATIVE) statusCache = { llm: true, fast: true, smart: false, big: false, models: 2, model_names: ['DreamShaper8_pruned', 'revAnimated_V2_Rebirth_fp16'], lcm: true };
+  if (!NATIVE) statusCache = { default_negative: 'text, words, blurry, lowres', default_quality: 'detailed background, highly detailed', safety_negative: 'child, kid, minor, teen, loli, young girl', free_gb: 21.4, lora_names: ['add_detail', 'ghibli_style', 'good_hands'], llm: true, fast: true, smart: false, big: false, models: 2, model_names: ['DreamShaper8_pruned', 'revAnimated_V2_Rebirth_fp16'], lcm: true };
   else { try { statusCache = JSON.parse(NATIVE.status()); } catch (e) { statusCache = { llm: false, models: 0, model_names: [] }; } }
   return statusCache;
 }
@@ -273,6 +273,7 @@ function goHome(tab) {
   state.tab === 'stories' ? renderStories() : renderWorlds();
 }
 window.easelBack = () => {
+  if ($('screen-settings').classList.contains('active') && $('dialog').classList.contains('hidden') && $('action-sheet').classList.contains('hidden')) { goHome(); return true; }
   for (const m of ['viewer', 'dialog', 'action-sheet', 'world-sheet']) {
     if (!$(m).classList.contains('hidden')) { $(m).classList.add('hidden'); return true; }
   }
@@ -906,7 +907,16 @@ function friendlyMsg(msg) {
 }
 function jobFor(key) { return painting.jobs.find(j => j.key === key); }
 
+const PIC_DEFAULTS = { quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, max_loras: 2, skip_loras: '' };
+function picSettings() {
+  const p = Object.assign({}, PIC_DEFAULTS, state.prefs.pics || {});
+  const out = Object.assign({}, p);
+  if (p.negative == null) delete out.negative;          // engine default
+  if (!p.quality) delete out.quality;
+  return out;
+}
 function paintJob(payload, onMsg, label, key) {
+  payload.settings = picSettings();
   key = key || payload.file;
   const job = { key, label: label || 'Picture', msg: 'Waiting', pct: 0, state: 'waiting' };
   painting.jobs.push(job);
@@ -969,7 +979,8 @@ function queueTurnPic(turnId, redo = false) {
   paintJob(payload, (msg, pct) => { if (t.versions[vIndex] === ver) { ver.pic = { status: 'painting', msg, pct, file: oldFile }; renderPic(t); } },
     `Turn ${g.turns.indexOf(t) + 1} picture`)
     .then(r => {
-      ver.pic = { status: 'done', file: r.file, model: r.model_name || r.model, seed: r.seed, seconds: r.seconds, prompt: r.prompt };
+      ver.pic = { status: 'done', file: r.file, model: r.model_name || r.model, seed: r.seed, seconds: r.seconds, prompt: r.prompt,
+        negative: r.negative, steps: r.steps, cfg: r.cfg, scheduler: r.scheduler, loras: r.loras };
       if (!w.model && r.model && !w.imageModel) updateWorld(w.id, { model: r.model });   // one model per world keeps the look
     })
     .catch(e => { ver.pic = { status: 'error', msg: e.message, file: oldFile }; })
@@ -1181,7 +1192,9 @@ function rewindTo(i) {
 function openViewer(t) {
   const p = cur(t).pic;
   $('viewer-img').src = picUrl(p.file);
-  $('viewer-info').textContent = `${p.model || ''} · seed ${p.seed || ''} · ${p.seconds || '?'} s${state.prefs.storyteller && p.prompt ? '\n' + p.prompt : ''}`;
+  $('viewer-info').textContent = `${p.model || ''} · ${p.steps || '?'} steps · CFG ${p.cfg || '?'} · ${p.scheduler || ''} · seed ${p.seed || ''} · ${p.seconds || '?'} s` +
+    (p.loras && p.loras.length ? `\nLoRAs: ${p.loras.join(', ')}` : '') +
+    (p.prompt ? `\n\nPrompt: ${p.prompt}` : '') + (p.negative ? `\n\nNegative: ${p.negative}` : '');
   $('viewer-save').onclick = () => toast(NATIVE && NATIVE.saveToGallery(p.file) ? 'Saved to Gallery (Easel/Stories)' : 'Could not save');
   $('viewer-redo').onclick = () => { $('viewer').classList.add('hidden'); queueTurnPic(t.id, true); };
   $('viewer').classList.remove('hidden');
@@ -1256,6 +1269,73 @@ function renderSheet() {
   };
 }
 
+// ------------------------------------------------------------------ settings
+
+const SCHEDULERS = ['dpm', 'dpm_karras', 'dpm_sde', 'dpm_sde_karras', 'euler', 'euler_karras', 'euler_a', 'euler_a_karras'];
+function openSettings() {
+  const st = engineStatus(true);
+  const p = Object.assign({}, PIC_DEFAULTS, state.prefs.pics || {});
+  $('s-negative').value = p.negative == null ? (st.default_negative || '') : p.negative;
+  $('s-quality').value = p.quality || st.default_quality || '';
+  $('s-safety').textContent = `Always added, cannot be removed: ${st.safety_negative || 'child-safety words'}.`;
+  $('s-fast-steps').value = p.fast_steps; $('s-fast-cfg').value = p.fast_cfg;
+  $('s-use-card').checked = p.use_card; $('s-steps').value = p.steps; $('s-cfg').value = p.cfg;
+  $('s-scheduler').innerHTML = SCHEDULERS.map(x => `<option${x === p.scheduler ? ' selected' : ''}>${x}</option>`).join('');
+  $('s-manual').classList.toggle('hidden', p.use_card);
+  $('s-face').checked = p.face; $('s-loras-auto').checked = p.loras_auto;
+  chipRow('s-max-loras', [['0', 'None'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']], String(p.max_loras));
+  $('s-skip').value = p.skip_loras.split(',').map(x => x.trim()).filter(Boolean).join('\n');
+  $('s-lora-note').textContent = `Installed LoRAs: ${(st.lora_names || []).join(', ') || 'none'}. Face, skin, portrait, UI, map and texture LoRAs are always skipped in stories.`;
+  renderLlmList();
+  show('screen-settings');
+  $('screen-settings').querySelector('.editor-body').scrollTop = 0;
+}
+function renderLlmList() {
+  const st = engineStatus(true), cur = currentLlm();
+  const rows = [
+    ['big', 'Big (7B)', 'Best stories · 1–3 min a turn · 5.1 GB', st.big],
+    ['smart', 'Smart (3B)', 'Good · about 1 min · 2.4 GB', st.smart],
+    ['fast', 'Fast (1.5B)', 'Quick · weakest · 875 MB', st.fast],
+  ];
+  $('s-llm').innerHTML = rows.map(([k, n, d, ok]) => `<div class="llm-row${ok && cur === k ? ' on' : ''}"><div class="t"><b>${ok && cur === k ? '● ' : ''}${n}</b><span>${d}</span></div>
+    ${ok ? (cur === k ? '<span class="muted small">In use</span>' : `<button class="soft-btn" data-use="${k}">Use</button>`) : `<button class="pill-btn" data-get="${k}">Download</button>`}
+    ${ok && k === 'big' ? '<button class="ghost-btn" data-del="big">Remove</button>' : ''}</div>`).join('');
+  $('s-space').textContent = st.free_gb != null ? `Free space on the phone: ${st.free_gb.toFixed(1)} GB` : '';
+  $('s-llm').querySelectorAll('[data-use]').forEach(b => { b.onclick = () => { state.prefs.llm = b.dataset.use; savePrefs(); renderLlmList(); toast('Story AI: ' + LLM_NAME[b.dataset.use]); }; });
+  $('s-llm').querySelectorAll('[data-get]').forEach(b => { b.onclick = async () => {
+    const k = b.dataset.get;
+    if (k === 'big') { await getBigLlm(); renderLlmList(); return; }
+    const job = { key: 'llm:' + k, label: (k === 'smart' ? 'Smart' : 'Fast') + ' story AI download', msg: 'Starting', pct: 0, state: 'painting', icon: '⤓' };
+    painting.jobs.push(job); renderPainting();
+    try { await nativeCall('installLlm', { smart: k === 'smart' }, m => { const n = /(\d+)%/.exec(m); job.msg = 'Downloading'; job.pct = n ? +n[1] : job.pct; renderPainting(); }); toast('Story AI installed'); }
+    catch (e) { toast('Download failed: ' + e.message); }
+    painting.jobs = painting.jobs.filter(j => j !== job); renderPainting(); engineStatus(true); renderLlmList();
+  }; });
+  $('s-llm').querySelectorAll('[data-del]').forEach(b => { b.onclick = async () => {
+    if (!await confirmBox('Remove the big story AI? This frees about 5.1 GB. You can download it again later.', 'Remove')) return;
+    if (NATIVE) NATIVE.deleteBigLlm();
+    if (state.prefs.llm === 'big') { state.prefs.llm = 'best'; savePrefs(); }
+    engineStatus(true); renderLlmList(); toast('Big story AI removed');
+  }; });
+}
+function saveSettings() {
+  const st = engineStatus();
+  const neg = $('s-negative').value.trim();
+  const q = $('s-quality').value.trim();
+  const num = (id, d) => { const v = parseFloat($(id).value); return isNaN(v) ? d : v; };
+  state.prefs.pics = {
+    negative: neg === (st.default_negative || '') ? null : neg,
+    quality: q === (st.default_quality || '') ? '' : q,
+    fast_steps: Math.round(num('s-fast-steps', 8)), fast_cfg: num('s-fast-cfg', 1.5),
+    use_card: $('s-use-card').checked, steps: Math.round(num('s-steps', 20)), cfg: num('s-cfg', 7), scheduler: $('s-scheduler').value,
+    face: $('s-face').checked, loras_auto: $('s-loras-auto').checked, max_loras: parseInt($('s-max-loras').dataset.value, 10),
+    skip_loras: $('s-skip').value.split('\n').map(x => x.trim()).filter(Boolean).join(', '),
+  };
+  savePrefs();
+  toast('Settings saved');
+  goHome();
+}
+
 // ------------------------------------------------------------------ chat menu
 
 function chatMenu() {
@@ -1272,6 +1352,7 @@ function chatMenu() {
     { icon: '📄', label: 'Download as PDF', run: printPdf },
     { icon: '⧉', label: 'Copy the whole story', run: () => copyText(storyText()) },
     { icon: '✎', label: isExample(w.id) ? 'Edit a copy of this world' : 'Edit this world', run: () => openEditor(w.id) },
+    { icon: '⚙️', label: 'Settings (story AI, prompts, LoRAs)', run: openSettings },
     { icon: '🖌', label: 'Open Easel', run: () => NATIVE && NATIVE.openEasel() },
   ]);
 }
@@ -1359,6 +1440,11 @@ document.addEventListener('DOMContentLoaded', () => {
   $('as-cancel').onclick = () => $('action-sheet').classList.add('hidden');
 
   $('editor-back').onclick = () => goHome();
+  $('settings-btn').onclick = openSettings;
+  $('settings-back').onclick = () => goHome();
+  $('settings-save').onclick = saveSettings;
+  $('s-use-card').onchange = () => $('s-manual').classList.toggle('hidden', $('s-use-card').checked);
+  $('s-neg-reset').onclick = () => { $('s-negative').value = engineStatus().default_negative || ''; };
   $('editor-save').onclick = saveEditor;
   $('f-generate').onclick = generateWorld;
 

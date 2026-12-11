@@ -228,6 +228,8 @@ class StoriesActivity : ComponentActivity() {
             return where
         }
 
+        @JavascriptInterface fun deleteBigLlm(): Boolean { EaselLlm.deleteBig(this@StoriesActivity); return true }
+
         @JavascriptInterface fun importWorld(id: String) = runOnUiThread { importId = id; picker.launch("*/*") }
 
         @JavascriptInterface fun listPics(): String =

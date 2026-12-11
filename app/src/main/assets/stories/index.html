@@ -13,6 +13,7 @@
   <header class="topbar">
     <div class="brand">📖 <span>Easel Stories</span></div>
     <button id="import-btn" class="soft-btn hidden" title="Import a world">Import</button>
+    <button id="settings-btn" class="icon-btn" title="Settings">⚙️</button>
   </header>
   <div id="status-box" class="status-box hidden"></div>
   <main class="home-main">
@@ -147,6 +148,57 @@
       <select id="f-model"></select>
       <label class="check"><input type="checkbox" id="f-fast" checked> Fast pictures (about 30–60 s)</label>
       <label class="check"><input type="checkbox" id="f-face" checked> Fix faces</label>
+    </section>
+  </div>
+</div>
+
+<!-- ============ Settings (full screen) ============ -->
+<div id="screen-settings" class="screen">
+  <header class="topbar">
+    <button class="icon-btn" id="settings-back">←</button>
+    <h2>Settings</h2>
+    <button id="settings-save" class="pill-btn">Save</button>
+  </header>
+  <div class="editor-body">
+    <section class="card">
+      <h4>Story AI</h4>
+      <p class="muted small">The AI that writes the story. Bigger writes better but slower. It runs on your phone.</p>
+      <div id="s-llm" class="llm-list"></div>
+      <p id="s-space" class="muted small"></p>
+    </section>
+
+    <section class="card">
+      <h4>Pictures: prompts</h4>
+      <label>Negative prompt (what every story picture leaves out)</label>
+      <textarea id="s-negative" rows="4"></textarea>
+      <p class="muted small" id="s-safety"></p>
+      <button class="soft-btn" id="s-neg-reset" style="margin-top:6px">Reset to default</button>
+      <label>Quality words (added to every story picture)</label>
+      <textarea id="s-quality" rows="2"></textarea>
+      <p class="muted small">Each world can also add its own extra style words and leave-out words (world editor, or ⋮ → Picture settings in a story).</p>
+    </section>
+
+    <section class="card">
+      <h4>Pictures: settings</h4>
+      <label>Fast pictures (when a world has Fast pictures on)</label>
+      <div class="row2"><span>Steps</span><input type="number" id="s-fast-steps" min="4" max="16"><span>CFG</span><input type="number" id="s-fast-cfg" min="1" max="3" step="0.1"></div>
+      <label class="check"><input type="checkbox" id="s-use-card"> Normal pictures use each model's own card settings</label>
+      <div id="s-manual">
+        <div class="row2"><span>Steps</span><input type="number" id="s-steps" min="4" max="60"><span>CFG</span><input type="number" id="s-cfg" min="1" max="15" step="0.5"></div>
+        <label>Scheduler</label>
+        <select id="s-scheduler"></select>
+      </div>
+      <label class="check"><input type="checkbox" id="s-face"> Fix faces</label>
+    </section>
+
+    <section class="card">
+      <h4>Pictures: LoRAs</h4>
+      <label class="check"><input type="checkbox" id="s-loras-auto"> Let Easel add LoRAs that fit the scene</label>
+      <label>Most LoRAs per picture (each one adds load time)</label>
+      <div id="s-max-loras" class="chips"></div>
+      <label>Never use these LoRAs (one per line)</label>
+      <textarea id="s-skip" rows="3"></textarea>
+      <p class="muted small" id="s-lora-note"></p>
     </section>
   </div>
 </div>

@@ -223,3 +223,15 @@ button { font: inherit; cursor: pointer; color: inherit; }
 .world-tile .cover, .ws-cover { position: relative; }
 .person .avatar { position: relative; }
 .person .avatar .pct { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(247, 236, 214, .85); font-size: .72rem; font-weight: 700; color: var(--accent-dark); }
+
+/* settings */
+.row2 { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.row2 span { font-size: .88rem; color: var(--muted); }
+.row2 input { width: 80px; border: 1px solid var(--line); border-radius: 10px; padding: 8px; font: inherit; background: var(--bg); color: var(--ink); }
+.llm-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.llm-row { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--bg); }
+.llm-row.on { border-color: var(--accent); background: var(--accent-soft); }
+.llm-row .t { flex: 1; min-width: 0; }
+.llm-row .t b { display: block; }
+.llm-row .t span { font-size: .8rem; color: var(--muted); }
+.llm-row button { flex-shrink: 0; }

@@ -93,8 +93,12 @@ object EaselStoryEngine {
         "lego" to "realistic human, photo of a person",
         "voxel" to "realistic, smooth, round",
     )
-    private const val NEGATIVE = "child, kid, minor, teen, loli, young girl, text, words, letters, watermark, signature, logo, frame, border, blurry, lowres, " +
-        "deformed, disfigured, bad anatomy, extra limbs, extra fingers, mutated hands, ugly, duplicate"
+    /** Always in the negative prompt; the player cannot remove these. */
+    private const val SAFETY_NEG = "child, kid, minor, teen, loli, young girl"
+    /** Default negative prompt; the player can edit it in Stories settings. */
+    const val NEGATIVE = "text, words, letters, watermark, signature, logo, frame, border, blurry, lowres, " +
+        "deformed, disfigured, bad anatomy, extra limbs, extra fingers, mutated hands, ugly, duplicate, close-up, cropped head, out of frame"
+    const val QUALITY = "detailed background, highly detailed"
 
     // ------------------------------------------------------------------ status
 
@@ -112,6 +116,9 @@ object EaselStoryEngine {
             .put("model_names", JSONArray(names))
             .put("lcm", LoraLibrary.resolve(c, "lcm_lora") != null)
             .put("styles", JSONArray(STYLES.keys.toList()))
+            .put("default_negative", NEGATIVE).put("default_quality", QUALITY).put("safety_negative", SAFETY_NEG)
+            .put("free_gb", c.filesDir.usableSpace / 1_000_000_000.0)
+            .put("lora_names", JSONArray(LoraLibrary.names(c)))
     }
 
     // ------------------------------------------------------------------ the storyteller
@@ -409,7 +416,7 @@ object EaselStoryEngine {
             looks.isNotEmpty() -> "full body, wide shot"
             else -> "wide shot"
         }
-        return listOf(style, framing, people, scene, extra, "detailed background, highly detailed")
+        return listOf(style, framing, people, scene, extra, w.optString("quality", QUALITY))
             .filter { it.isNotBlank() }.joinToString(", ")
     }
 
@@ -435,6 +442,9 @@ object EaselStoryEngine {
         cancelled = false
         val w = req.getJSONObject("world")
         val tags = req.optString("tags").ifBlank { throw IllegalArgumentException("no scene to paint") }
+        // the player's picture defaults from Stories settings (all optional)
+        val set = req.optJSONObject("settings") ?: JSONObject()
+        if (set.has("quality")) w.put("quality", set.optString("quality"))
         val prompt0 = buildPrompt(w, tags, req.optString("focus"))
         val (width, height) = when (w.optString("shape")) {
             "square" -> 512 to 512
@@ -456,22 +466,34 @@ object EaselStoryEngine {
         val fixed = (w.optString("image_model").takeIf { it.isNotBlank() } ?: w.optString("model"))
             .takeIf { id -> models.any { it.first == id } }
         val pool = if (fixed != null) models.filter { it.first == fixed } else models
-        val plan = EaselCards.plan(c, prompt0, pool, serving, LoraLibrary.names(c).filter { n -> !STORY_SKIP_LORA.containsMatchIn(n) }, 20, 7f, "dpm_karras")
+        val skip = set.optString("skip_loras").split(',', '\n').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        val loraPool = if (set.optBoolean("loras_auto", true))
+            LoraLibrary.names(c).filter { n -> !STORY_SKIP_LORA.containsMatchIn(n) && n.lowercase() !in skip } else emptyList()
+        val plan = EaselCards.plan(c, prompt0, pool, serving, loraPool, 20, 7f, "dpm_karras")
             ?: throw IllegalStateException("Easel could not plan the picture.")
+        val maxLoras = set.optInt("max_loras", 2).coerceIn(0, 4)
+        val kept = plan.loras.take(maxLoras)
         var prompt = prompt0
-        if (plan.triggers.isNotEmpty()) prompt += ", " + plan.triggers.take(3).joinToString(", ")
+        // trigger words only when every planned LoRA is used (they are not tied to one LoRA)
+        if (kept.size == plan.loras.size && plan.triggers.isNotEmpty()) prompt += ", " + plan.triggers.take(3).joinToString(", ")
         val loras = JSONArray()
-        plan.loras.forEach { (n, wt) -> loras.put(JSONObject().put("name", n).put("weight", wt.toDouble())) }
+        kept.forEach { (n, wt) -> loras.put(JSONObject().put("name", n).put("weight", wt.toDouble())) }
         var steps = plan.steps; var cfg = plan.cfg; var sch = plan.scheduler
+        if (!set.optBoolean("use_card", true)) {
+            steps = set.optInt("steps", 20).coerceIn(4, 60)
+            cfg = set.optDouble("cfg", 7.0).toFloat().coerceIn(1f, 15f)
+            sch = set.optString("scheduler", "dpm_karras").ifBlank { "dpm_karras" }
+        }
         val fast = w.optBoolean("fast", true) && LoraLibrary.resolve(c, "lcm_lora") != null
         if (fast) {
             loras.put(JSONObject().put("name", "lcm_lora").put("weight", 1.0))
-            steps = 8; cfg = 1.5f; sch = "lcm"
+            steps = set.optInt("fast_steps", 8).coerceIn(4, 16); cfg = set.optDouble("fast_cfg", 1.5).toFloat().coerceIn(1f, 3f); sch = "lcm"
         }
         val baseSeed = w.optLong("seed", 1234L)
         val seed = if (req.optBoolean("redo")) (Math.random() * 2e9).toLong() else baseSeed + req.optInt("turn") * 7919L
 
-        val negative = listOf(NEGATIVE, "close-up, cropped head, out of frame", STYLE_NEG[w.optString("style")] ?: "", w.optString("negative").take(300))
+        val baseNeg = set.optString("negative").takeIf { set.has("negative") } ?: NEGATIVE
+        val negative = listOf(SAFETY_NEG, baseNeg.take(600), STYLE_NEG[w.optString("style")] ?: "", w.optString("negative").take(300))
             .filter { it.isNotBlank() }.joinToString(", ")
         val started = System.currentTimeMillis()
         val img: Bitmap = EaselEngine.use(EaselEngine.STORIES) {
@@ -488,7 +510,7 @@ object EaselStoryEngine {
                 .apply { loraReq?.let { put("loras", it) } }
             var img = EaselTools.decodeB64(generate(request(prompt, seed), "Painting", progress).getString("image"))
             // Face fix: repaint small faces at full size (any picture shape).
-            if (w.optBoolean("face", true) && plan.faceFix && w.optString("style") != "anime") {
+            if (w.optBoolean("face", true) && set.optBoolean("face", true) && plan.faceFix && w.optString("style") != "anime") {
                 for (f in EaselTools.findFaces(img).take(2)) {
                     if (cancelled) break
                     val box = EaselTools.faceBoxAspect(f, img.width, img.height)
@@ -509,7 +531,9 @@ object EaselStoryEngine {
         FileOutputStream(out).use { img.compress(Bitmap.CompressFormat.JPEG, 90, it) }
         return JSONObject().put("file", name).put("model", plan.modelId).put("model_name", plan.modelName)
             .put("seed", seed).put("prompt", prompt).put("seconds", (System.currentTimeMillis() - started) / 1000)
-            .put("why", JSONArray(plan.why)).put("fast", fast)
+            .put("why", JSONArray(plan.why)).put("fast", fast).put("negative", negative)
+            .put("steps", steps).put("cfg", cfg.toDouble()).put("scheduler", sch)
+            .put("loras", JSONArray(loras.let { a -> (0 until a.length()).map { a.getJSONObject(it).optString("name") } }))
     }
 
     fun saveToGallery(c: Context, file: String): String? {
