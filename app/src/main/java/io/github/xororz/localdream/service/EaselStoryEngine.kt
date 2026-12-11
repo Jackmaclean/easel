@@ -42,12 +42,33 @@ object EaselStoryEngine {
 
     /** Art styles: words for the picture prompt (they also steer Auto's model pick) and a negative. */
     val STYLES = mapOf(
+        "realistic" to "photo, realistic, natural light, sharp focus, detailed skin",
+        "cinematic" to "cinematic film still, dramatic lighting, shallow depth of field, color graded",
+        "drawn" to "pencil and ink drawing, hand drawn, sketch lines, cross hatching",
         "painted" to "digital painting, fantasy illustration, painterly, rich colors",
-        "realistic" to "photo, cinematic film still, realistic, natural light",
+        "watercolor" to "watercolor painting, soft washes, paper texture, gentle colors",
+        "storybook" to "storybook illustration, children's book art, soft colors, whimsical",
         "anime" to "anime, anime screencap, clean lines, vibrant colors",
         "comic" to "comic book illustration, bold ink lines, flat colors",
-        "storybook" to "storybook illustration, watercolor, soft colors, whimsical",
+        "3d" to "3d render, stylized 3d, soft global illumination, pixar style",
+        "pixel" to "pixel art, 16-bit, retro game sprite art, limited palette",
         "dark" to "dark fantasy painting, moody, dramatic lighting, muted colors",
+        "retro" to "1980s retro illustration, airbrush, vintage poster colors",
+        "custom" to "",
+    )
+    /** What each style must avoid, so pictures do not drift into another style. */
+    private val STYLE_NEG = mapOf(
+        "realistic" to "drawing, painting, cartoon, anime, illustration, 3d render",
+        "cinematic" to "drawing, cartoon, anime, illustration",
+        "drawn" to "photo, realistic, 3d render, color photo",
+        "painted" to "photo, 3d render",
+        "watercolor" to "photo, 3d render, harsh lines",
+        "storybook" to "photo, realistic, gore",
+        "anime" to "photo, realistic, 3d render",
+        "comic" to "photo, realistic, 3d render",
+        "3d" to "photo, drawing, sketch, flat",
+        "pixel" to "photo, realistic, smooth, blurry",
+        "retro" to "photo, modern",
     )
     private const val NEGATIVE = "text, words, letters, watermark, signature, logo, frame, border, blurry, lowres, " +
         "deformed, disfigured, bad anatomy, extra limbs, extra fingers, mutated hands, ugly, duplicate"
@@ -293,7 +314,7 @@ object EaselStoryEngine {
      * character names swapped for their looks + the world's extra style words.
      */
     fun buildPrompt(w: JSONObject, tags0: String, focus0: String = ""): String {
-        val style = STYLES[w.optString("style")] ?: STYLES.getValue("painted")
+        val style = STYLES[w.optString("style")] ?: STYLES.getValue("painted")   // "custom" is empty: extra words carry it
         var tags = tags0.replace(Regex("\\s+"), " ").trim().trimEnd('.')
         val looks = LinkedHashMap<String, String>()
         val heroLook = w.optString("hero_look")
@@ -376,6 +397,8 @@ object EaselStoryEngine {
         val baseSeed = w.optLong("seed", 1234L)
         val seed = if (req.optBoolean("redo")) (Math.random() * 2e9).toLong() else baseSeed + req.optInt("turn") * 7919L
 
+        val negative = listOf(NEGATIVE, STYLE_NEG[w.optString("style")] ?: "", w.optString("negative").take(300))
+            .filter { it.isNotBlank() }.joinToString(", ")
         val started = System.currentTimeMillis()
         val img: Bitmap = EaselEngine.use(EaselEngine.STORIES) {
             progress("Loading ${plan.modelName}")
@@ -383,7 +406,7 @@ object EaselStoryEngine {
             if (cancelled) throw IllegalStateException("cancelled")
             val loraReq = if (loras.length() > 0) LoraLibrary.requestJsonFor(c, loras) else null
             fun request(p: String, s: Long) = JSONObject()
-                .put("prompt", p).put("negative_prompt", NEGATIVE)
+                .put("prompt", p).put("negative_prompt", negative)
                 .put("steps", steps).put("cfg", cfg.toDouble()).put("scheduler", sch)
                 .put("width", width).put("height", height).put("use_opencl", true)
                 .put("denoise_strength", 0.55).put("output_format", "png").put("preview_format", "jpeg")

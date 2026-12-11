@@ -6,7 +6,7 @@
 
 const NATIVE = window.EaselStories || null;
 
-const STYLES = [['painted', 'Painted'], ['realistic', 'Realistic'], ['anime', 'Anime'], ['comic', 'Comic'], ['storybook', 'Storybook'], ['dark', 'Dark fantasy']];
+const STYLES = [['realistic', 'Realistic photo'], ['cinematic', 'Cinematic'], ['drawn', 'Drawn'], ['painted', 'Painted'], ['watercolor', 'Watercolor'], ['storybook', 'Storybook'], ['anime', 'Anime'], ['comic', 'Comic'], ['3d', '3D render'], ['pixel', 'Pixel art'], ['dark', 'Dark fantasy'], ['retro', 'Retro 80s'], ['custom', 'Custom (your words)']];
 const SHAPES = [['wide', 'Wide'], ['square', 'Square'], ['tall', 'Tall']];
 const ILLUSTRATE = [['every', 'Every turn'], ['new', 'New things only'], ['off', 'Off']];
 const RESULT_TEXT = { SUCCESS: '✓ Success', FAILURE: '✗ Failed', DENIED: '⊘ Not possible' };
@@ -102,7 +102,7 @@ const allGames = () => state.gameIds.map(loadGame).filter(Boolean).sort((a, b) =
 function defaults(w) {
   return Object.assign({
     premise: '', background: '', objective: '', hero: 'you', look: '', skills: '', track: '', characters: '', events: '',
-    writing: '', rules: '', style: 'painted', extra: '', shape: 'wide', illustrate: 'every', imageModel: '', fast: true, face: true,
+    writing: '', rules: '', style: 'painted', extra: '', negative: '', shape: 'wide', illustrate: 'every', imageModel: '', fast: true, face: true,
     seed: 4242, model: '', cover: '', emoji: '📖',
   }, w);
 }
@@ -399,7 +399,7 @@ function modelSelect(sel, value) {
   const names = engineStatus().model_names || [];
   sel.innerHTML = `<option value="">Auto (Easel picks the best one)</option>` + names.map(n => `<option value="${esc(n)}"${n === value ? ' selected' : ''}>${esc(n)}</option>`).join('');
 }
-const FIELDS = ['title', 'premise', 'hero', 'look', 'background', 'objective', 'skills', 'track', 'characters', 'events', 'writing', 'rules', 'extra'];
+const FIELDS = ['title', 'premise', 'hero', 'look', 'background', 'objective', 'skills', 'track', 'characters', 'events', 'writing', 'rules', 'extra', 'negative'];
 
 function openEditor(id, data) {
   let w = id ? findWorld(id) : defaults(Object.assign({ title: '' }, data || {}));
@@ -446,6 +446,7 @@ function saveEditor() {
   state.importedDesc = '';
   d.style = $('f-style').dataset.value; d.illustrate = $('f-illustrate').dataset.value; d.shape = $('f-shape').dataset.value;
   d.imageModel = $('f-model').value; d.fast = $('f-fast').checked; d.face = $('f-face').checked;
+  if (d.style === 'custom' && !d.extra) { toast('Custom style: write your style words first'); return; }
   if (state.editing) {
     const old = state.worlds.find(x => x.id === state.editing);
     if (old.style !== d.style || old.imageModel !== d.imageModel) d.model = '';
@@ -461,7 +462,7 @@ function saveEditor() {
 
 // ------------------------------------------------------------------ share / import worlds
 
-const SHARE_FIELDS = ['title', 'description', 'premise', 'background', 'objective', 'hero', 'look', 'skills', 'track', 'characters', 'events', 'writing', 'rules', 'style', 'extra', 'shape', 'illustrate', 'emoji'];
+const SHARE_FIELDS = ['title', 'description', 'premise', 'background', 'objective', 'hero', 'look', 'skills', 'track', 'characters', 'events', 'writing', 'rules', 'style', 'extra', 'negative', 'shape', 'illustrate', 'emoji'];
 function exportWorld(id) {
   const w = findWorld(id);
   const o = { easelStoriesWorld: 1 };
@@ -608,10 +609,14 @@ function mapForeignWorld(root) {
   const img = [pickStr(pairs, ['imageStyle', 'imagePromptBeginning', 'imagePromptStart', 'artStyle', 'illustrationStyle']), pickStr(pairs, ['imagePromptEnding', 'imagePromptEnd'])].filter(Boolean).join(', ');
   if (img) {
     const low = img.toLowerCase();
-    const st = [['anime', /anime|manga/], ['comic', /comic|graphic novel/], ['realistic', /photo|realistic|cinematic/], ['storybook', /watercolor|storybook|children/], ['dark', /dark fantasy|grim|horror/], ['painted', /paint|illustration|fantasy art/]].find(([, rx]) => rx.test(low));
-    if (st) d.style = st[0];
+    const st = [['pixel', /pixel/], ['anime', /anime|manga/], ['comic', /comic|graphic novel/], ['3d', /3d|render|pixar/],
+      ['drawn', /pencil|ink|sketch|line art|drawn/], ['watercolor', /watercolou?r/], ['storybook', /storybook|children/],
+      ['retro', /80s|retro|vintage|airbrush/], ['dark', /dark fantasy|grim|horror/], ['cinematic', /cinematic|film still|movie/],
+      ['realistic', /photo|realistic|lifelike/], ['painted', /paint|illustration|fantasy art/]].find(([, rx]) => rx.test(low));
+    d.style = st ? st[0] : 'custom';
     d.extra = img.split(/\s+/).slice(0, 18).join(' ');
   }
+  d.negative = pickStr(pairs, ['negativePrompt', 'imageNegativePrompt', 'negative', 'avoidInImages']);
   if (!d.premise) d.premise = d.description || d.background || '';
   if (d.premise === d.description) d.description = '';
   Object.keys(d).forEach(k => { if (!d[k]) delete d[k]; });
@@ -642,7 +647,7 @@ function worldForNative(st) {
     title: w.title, premise: w.premise, background: w.background, objective: w.objective,
     hero: w.hero, hero_look: st.heroLook || w.look || '', skills: parseKV(w.skills),
     writing: w.writing, rules: w.rules, events: parseEvents(w.events).filter(e => !fired.includes(e.n)),
-    cast: st.cast || {}, style: w.style, extra_style: w.extra, shape: w.shape, fast: w.fast !== false,
+    cast: st.cast || {}, style: w.style, extra_style: w.extra, negative: w.negative || '', shape: w.shape, fast: w.fast !== false,
     face: w.face !== false, seed: w.seed || 4242, model: w.model || '', image_model: w.imageModel || '',
   };
 }
@@ -1095,7 +1100,8 @@ function pictureMenu() {
     } },
     { icon: '⚡', label: 'Fast pictures', opt: w.fast !== false ? 'On' : 'Off', run: () => { updateWorld(w.id, { fast: w.fast === false }); pictureMenu(); } },
     { icon: '🙂', label: 'Fix faces', opt: w.face !== false ? 'On' : 'Off', run: () => { updateWorld(w.id, { face: w.face === false }); pictureMenu(); } },
-    { icon: '✎', label: 'Extra style words', opt: w.extra || 'none', run: async () => { const v = await askText('Extra style words for every picture (optional)', w.extra); if (v != null) updateWorld(w.id, { extra: v.trim() }); } },
+    { icon: '✎', label: 'Extra style words', opt: w.extra || 'none', run: async () => { const v = await askText('Extra style words for every picture (Custom style uses only these)', w.extra); if (v != null) updateWorld(w.id, { extra: v.trim() }); } },
+    { icon: '⊘', label: 'Leave out of pictures', opt: w.negative || 'none', run: async () => { const v = await askText('Things to keep out of every picture', w.negative); if (v != null) updateWorld(w.id, { negative: v.trim() }); } },
   ]);
 }
 function pick(title, items, value, fn) {
