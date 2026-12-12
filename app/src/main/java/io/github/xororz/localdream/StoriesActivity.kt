@@ -89,6 +89,27 @@ class StoriesActivity : ComponentActivity() {
         }
     }
 
+    // character pictures: any image from the phone, saved (max 1536 px) into the story pictures folder
+    private var castPickId: String? = null
+    private val castPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val id = castPickId ?: return@registerForActivityResult
+        castPickId = null
+        if (uri == null) { send("easelDone", id, "error", JSONObject().put("error", "No picture picked").toString()); return@registerForActivityResult }
+        Thread {
+            try {
+                var b = contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it) }
+                    ?: throw IllegalStateException("That file is not a picture")
+                val m = maxOf(b.width, b.height)
+                if (m > 1536) b = android.graphics.Bitmap.createScaledBitmap(b, b.width * 1536 / m, b.height * 1536 / m, true)
+                val name = "cast_${System.currentTimeMillis()}.png"
+                java.io.FileOutputStream(File(EaselStoryEngine.picsDir(this), name)).use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                send("easelDone", id, "ok", JSONObject().put("file", name).toString())
+            } catch (e: Exception) {
+                send("easelDone", id, "error", JSONObject().put("error", e.message ?: "Could not read the picture").toString())
+            }
+        }.start()
+    }
+
     private var printView: WebView? = null
 
     private fun client(onLoaded: ((WebView) -> Unit)? = null) = object : WebViewClient() {
@@ -180,7 +201,9 @@ class StoriesActivity : ComponentActivity() {
             EaselStoryEngine.saveToGallery(this@StoriesActivity, file) != null
 
         @JavascriptInterface fun deletePic(file: String) {
-            File(EaselStoryEngine.picsDir(this@StoriesActivity), File(file).name).delete()
+            val f = File(EaselStoryEngine.picsDir(this@StoriesActivity), File(file).name)
+            f.delete()
+            File(f.parentFile, f.nameWithoutExtension + "_cut.png").delete()   // a character picture's cut-out
         }
 
         @JavascriptInterface fun summarize(id: String, json: String) =
@@ -232,8 +255,10 @@ class StoriesActivity : ComponentActivity() {
 
         @JavascriptInterface fun importWorld(id: String) = runOnUiThread { importId = id; picker.launch("*/*") }
 
+        @JavascriptInterface fun pickCastPic(id: String) = runOnUiThread { castPickId = id; castPicker.launch("image/*") }
+
         @JavascriptInterface fun listPics(): String =
-            org.json.JSONArray(EaselStoryEngine.picsDir(this@StoriesActivity).list()?.toList() ?: emptyList<String>()).toString()
+            org.json.JSONArray(EaselStoryEngine.picsDir(this@StoriesActivity).list()?.filter { !it.endsWith("_cut.png") }?.toList() ?: emptyList<String>()).toString()
 
         @JavascriptInterface fun openEasel() {
             startActivity(Intent(this@StoriesActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

@@ -118,6 +118,8 @@
       <textarea id="f-track" rows="3" placeholder="Health = 10&#10;Gold = 5&#10;Inventory = lantern, rope"></textarea>
       <label>Other characters, one per line</label>
       <textarea id="f-characters" rows="3" placeholder="Edda = young woman, red hair, sailor coat; the assistant"></textarea>
+      <label>Character pictures (optional: your own picture of a character or creature; Easel cuts it out and puts it in scenes where that character is the focus)</label>
+      <div id="f-castpics" class="castpics"></div>
       <label>Events, one per line</label>
       <textarea id="f-events" rows="3" placeholder="When the hero opens the cellar -> a stranger is waiting inside"></textarea>
       <label>You win when (optional)</label>
@@ -171,6 +173,15 @@
       <h4>Pictures: prompts</h4>
       <label>Negative prompt (what every story picture leaves out)</label>
       <textarea id="s-negative" rows="4"></textarea>
+      <h3>Living pictures</h3>
+      <label class="row"><input type="checkbox" id="s-living"> Scene pictures move gently (breathing, sway, camera drift, weather)</label>
+      <label>Movement</label>
+      <select id="s-living-k"><option value="0.6">Subtle</option><option value="1">Normal</option><option value="1.6">Strong</option></select>
+      <label class="row"><input type="checkbox" id="s-sdxl-face"> Fix faces on SDXL pictures too (adds about 5 minutes a picture)</label>
+      <h3>Character pictures</h3>
+      <label class="row"><input type="checkbox" id="s-cast-insert"> Put my character pictures into scenes</label>
+      <label>Blend strength (0 = paste only, 0.3 = default, higher = repaints more of the character)</label>
+      <input id="s-cast-blend" type="number" min="0" max="0.8" step="0.05">
       <h3>Auto picture engine</h3>
       <select id="s-auto-engine"><option value="sdxl">SDXL first (best pictures, about 4 min each)</option><option value="sd15">SD 1.5 only (fast, LoRAs, face fix)</option><option value="any">Any (model cards decide)</option></select>
       <h3>Safety words</h3>

@@ -579,6 +579,7 @@ object EaselStoryEngine {
         val negative = listOf(if (guard) (set.optString("safety_negative").takeIf { set.has("safety_negative") } ?: SAFETY_NEG) else "", baseNeg.take(600), styleNeg, w.optString("negative").take(300))
             .filter { it.isNotBlank() }.joinToString(", ")
         val started = System.currentTimeMillis()
+        var peopleBoxes: List<List<Float>> = emptyList()
         val img: Bitmap = EaselEngine.use(EaselEngine.STORIES) {
             progress("Loading ${plan.modelName}")
             EaselImport.heavy.withLock { ensureModel(plan.modelId, if (isSdxl) 1024 else width, if (isSdxl) 1024 else height) }
@@ -615,7 +616,7 @@ object EaselStoryEngine {
             // Face fix, same as Easel's Create screen: find faces (or, when a face is too broken to be found,
             // the heads of people), sharpen the crop with the upscaler, and repaint only an oval over the face
             // with a face-only prompt. SDXL draws faces well at 1024 and a second SDXL pass costs minutes: skipped there.
-            if (!isSdxl && w.optBoolean("face", true) && set.optBoolean("face", true)) {
+            if ((!isSdxl || set.optBoolean("sdxl_face", false)) && w.optBoolean("face", true) && set.optBoolean("face", true)) {
                 val key = w.optString("style")
                 val ov = set.optJSONObject("styles")?.optJSONObject(key) ?: w.optJSONObject("style_overrides")?.optJSONObject(key)
                 val styleWords = ov?.optString("words")?.takeIf { ov.has("words") } ?: STYLES[key] ?: ""
@@ -641,6 +642,60 @@ object EaselStoryEngine {
                     img = EaselTools.pasteFace(img, fixed2, box)
                 }
             }
+            // Character pictures the user added: put the cut-out where the painted character stands
+            // (erase the painted one first), then repaint lightly around it so light and edges match.
+            val castPic = req.optString("cast_pic")
+            if (castPic.isNotBlank() && set.optBoolean("cast_insert", true) && !cancelled) {
+                runCatching {
+                    progress("Adding your character picture")
+                    val cut = castCutout(c, castPic)
+                    val boxes = runCatching { EaselTools.detect(c, backend, img) }.getOrElse { emptyList() }
+                    val creature = req.optBoolean("cast_creature")
+                    val target = boxes.filter { if (creature) it.cls in 14..23 || it.cls == 0 else it.cls == 0 }
+                        .filter { (it.y2 - it.y1) > img.height * 0.2f }.maxByOrNull { it.area }
+                    val bx: android.graphics.RectF
+                    if (target != null) {
+                        // erase the painted figure (MobileSAM mask, LaMa fill) so its edges do not show around ours
+                        val m = EaselTools.segmentBox(c, backend, img, target)
+                        img = eraseRegion(c, img, m, target)
+                        bx = android.graphics.RectF(target.x1, target.y1, target.x2, target.y2)
+                    } else {
+                        val h = img.height * 0.62f
+                        bx = android.graphics.RectF(img.width * 0.5f - h * 0.3f, img.height * 0.96f - h, img.width * 0.5f + h * 0.3f, img.height * 0.96f)
+                    }
+                    val scale = (bx.height() * 1.04f) / cut.height
+                    val cw = (cut.width * scale).toInt().coerceAtLeast(8); val ch = (cut.height * scale).toInt().coerceAtLeast(8)
+                    val sized = Bitmap.createScaledBitmap(cut, cw, ch, true)
+                    val left = (bx.centerX() - cw / 2f).toInt(); val top = (bx.bottom - ch).toInt()
+                    val composed = img.copy(Bitmap.Config.ARGB_8888, true)
+                    val cv = android.graphics.Canvas(composed)
+                    // soft contact shadow under the feet
+                    cv.drawOval(android.graphics.RectF(left + cw * 0.12f, bx.bottom - ch * 0.025f, left + cw * 0.88f, bx.bottom + ch * 0.02f),
+                        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0x55000000; maskFilter = android.graphics.BlurMaskFilter(ch * 0.02f + 2f, android.graphics.BlurMaskFilter.Blur.NORMAL) })
+                    cv.drawBitmap(sized, left.toFloat(), top.toFloat(), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                    img = composed
+                    val blend = set.optDouble("cast_blend", 0.3)
+                    if (blend > 0.01 && !cancelled) {
+                        // mask: the pasted figure, grown and feathered, so only it and its edges are repainted
+                        val mask = Bitmap.createBitmap(img.width, img.height, Bitmap.Config.ARGB_8888)
+                        val mc = android.graphics.Canvas(mask); mc.drawColor(android.graphics.Color.BLACK)
+                        val grow = ch * 0.04f
+                        val alphaOnly = sized.extractAlpha()
+                        val wp = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            color = android.graphics.Color.WHITE; maskFilter = android.graphics.BlurMaskFilter(grow + 2f, android.graphics.BlurMaskFilter.Blur.NORMAL) }
+                        mc.drawBitmap(alphaOnly, left.toFloat(), top.toFloat(), wp)
+                        mc.drawBitmap(alphaOnly, left.toFloat(), top.toFloat(), android.graphics.Paint().apply { color = android.graphics.Color.WHITE })
+                        progress("Blending your character into the scene")
+                        img = EaselTools.decodeB64(gen(request(prompt, seed + 1).put("image", EaselTools.pngB64(img))
+                            .put("mask", EaselTools.pngB64(mask)).put("soft_inpaint", true).put("denoise_strength", blend), "Blending").getString("image"))
+                    }
+                }.onFailure { Log.w("EaselStory", "character picture skipped", it); progress("Could not add the character picture: ${it.message}") }
+            }
+            // where people and animals are, for living pictures (normalised boxes)
+            peopleBoxes = runCatching { EaselTools.detect(c, backend, img) }.getOrElse { emptyList() }
+                .filter { (it.cls == 0 || it.cls in 14..23) && (it.y2 - it.y1) > img.height * 0.15f }
+                .sortedByDescending { it.area }.take(3)
+                .map { listOf(it.x1 / img.width, it.y1 / img.height, it.x2 / img.width, it.y2 / img.height) }
             img
         }
         val name = req.optString("file").ifBlank { "pic_${System.currentTimeMillis()}" }.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".jpg"
@@ -651,6 +706,37 @@ object EaselStoryEngine {
             .put("why", JSONArray(plan.why)).put("fast", fast).put("negative", negative)
             .put("steps", steps).put("cfg", cfg.toDouble()).put("scheduler", sch)
             .put("loras", JSONArray(loras.let { a -> (0 until a.length()).map { a.getJSONObject(it).optString("name") } }))
+            .put("people", JSONArray(peopleBoxes.map { JSONArray(it.map { v -> v.toDouble() }) }))
+    }
+
+    /** The cut-out of a character picture (made once with the background remover, then kept as <name>_cut.png). */
+    private fun castCutout(c: Context, file: String): Bitmap {
+        val raw = File(picsDir(c), File(file).name)
+        val cutFile = File(picsDir(c), raw.nameWithoutExtension + "_cut.png")
+        android.graphics.BitmapFactory.decodeFile(cutFile.absolutePath)?.let { return it }
+        val src = android.graphics.BitmapFactory.decodeFile(raw.absolutePath) ?: throw IllegalStateException("character picture missing")
+        val cut = EaselTools.trim(EaselTools.removeBackground(c, backend, src))
+        FileOutputStream(cutFile).use { cut.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return cut
+    }
+
+    /** LaMa-fills [mask] (white = remove) inside a square around [b], at 512 px. */
+    private fun eraseRegion(c: Context, img: Bitmap, mask: Bitmap, b: io.github.xororz.localdream.data.EaselWords.Box): Bitmap {
+        val side = (maxOf(b.x2 - b.x1, b.y2 - b.y1) * 1.25f).toInt().coerceAtMost(minOf(img.width, img.height))
+        val x0 = (b.cx - side / 2f).toInt().coerceIn(0, img.width - side); val y0 = (b.cy - side / 2f).toInt().coerceIn(0, img.height - side)
+        val r = android.graphics.Rect(x0, y0, x0 + side, y0 + side)
+        val crop = Bitmap.createScaledBitmap(EaselTools.crop(img, r), 512, 512, true)
+        // grow the mask a little so no outline of the old figure is left
+        val m0 = Bitmap.createScaledBitmap(EaselTools.crop(mask, r), 512, 512, true)
+        val m = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(m).apply {
+            drawColor(android.graphics.Color.BLACK)
+            for (dx in -6..6 step 3) for (dy in -6..6 step 3) drawBitmap(m0, dx.toFloat(), dy.toFloat(), android.graphics.Paint().apply { xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.LIGHTEN) })
+        }
+        val filled = Bitmap.createScaledBitmap(EaselTools.erase(c, backend, crop, m), side, side, true)
+        val out = img.copy(Bitmap.Config.ARGB_8888, true)
+        android.graphics.Canvas(out).drawBitmap(filled, x0.toFloat(), y0.toFloat(), null)
+        return out
     }
 
     /** Face-only prompt for the face fix: the picture's style, plus the face words from the scene prompt. */

@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.47"
+private const val WHATS_NEW_VERSION = "1.50"
 private val WHATS_NEW = listOf(
+    "New in 1.50" to "Easel Stories: living pictures (people breathe and sway, the camera drifts, snow, rain, embers, mist, fireflies and dust from the scene). Character pictures: add your own picture of a character or creature (character sheet or world editor); Easel cuts it out and puts it into scenes where that character is the focus. Optional SDXL face fix in Stories Settings.",
     "New in 1.47" to "Import SDXL models from Civitai or anywhere: pick the .safetensors file in Import (or the watch folder), or ask Claude. Easel converts it on the phone (about 10 to 20 minutes, needs one ready-made SDXL model installed as a template). Pick fast versions (DMD2, Lightning, Hyper, Turbo).",
     "New in 1.46" to "SDXL runs on the CPU. Stories Auto uses SDXL first (Settings > Auto picture engine). Stories adds \"fully clothed\" to pictures that are not sexual, because some SDXL models paint nudity unasked (Settings > Safety words).",
     "New in 1.44" to "Stories face fix now works like Easel's: sharper crop, face-only prompt, repaints only the face, and finds broken faces by finding the person. SDXL pictures keep the wide or tall shape you ask for.",

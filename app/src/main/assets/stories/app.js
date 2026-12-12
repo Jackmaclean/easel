@@ -79,7 +79,7 @@ const state = {
   worlds: store.get('es2-worlds', []),
   edits: store.get('es2-edits', {}),
   gameIds: store.get('es2-games', []),
-  prefs: Object.assign({ storyteller: false, llm: 'best' }, store.get('es2-prefs', {})),
+  prefs: Object.assign({ storyteller: false, llm: 'best', living: true, livingStrength: 1 }, store.get('es2-prefs', {})),
   game: null, world: null,
   tab: 'stories', seg: 'all',
   busy: false, busyText: '',
@@ -145,6 +145,25 @@ function parseKV(text) {
   });
   return o;
 }
+// Character pictures (world.castPics = { name or '__hero': { file, creature } }): the picture for a scene's focus
+function castPicFor(w, focus) {
+  const cps = (w && w.castPics) || {};
+  const f = String(focus || '').trim().toLowerCase();
+  if (!f || f === 'scene') return null;
+  if (f === 'hero' || f === 'you' || (w.hero && f === String(w.hero).toLowerCase())) return cps.__hero || null;
+  const k = Object.keys(cps).find(n => n !== '__hero' && (n.toLowerCase() === f || f.includes(n.toLowerCase()) || n.toLowerCase().includes(f)));
+  return k ? cps[k] : null;
+}
+async function pickCastPicFor(w, name, creature, after) {
+  try {
+    const r = await nativeCall('pickCastPic', {});
+    w.castPics = Object.assign({}, w.castPics || {}, { [name]: { file: r.file, creature: !!creature } });
+    if (state.worlds.includes(w)) saveWorlds();
+    toast('Picture added. Easel cuts it out the first time a scene needs it.');
+    if (after) after();
+  } catch (e) { if (!/No picture/.test(e.message)) toast('Could not add the picture: ' + e.message); }
+}
+
 function parseCast(text) {
   const o = {};
   String(text || '').split('\n').forEach(l => {
@@ -202,6 +221,7 @@ function nativeCall(kind, payload, onProgress) {
     if (kind === 'installLlm') NATIVE.installLlm(id, !!payload.smart);
     else if (kind === 'installBigLlm') NATIVE.installBigLlm(id);
     else if (kind === 'importWorld') NATIVE.importWorld(id);
+    else if (kind === 'pickCastPic') NATIVE.pickCastPic(id);
     else NATIVE[kind](id, JSON.stringify(payload));
   });
 }
@@ -252,6 +272,7 @@ function mock(kind, id, p) {
     else if (kind === 'worldGen') done({ premise: p.idea + ' (expanded)', background: 'Long ago...', hero: 'Mara', look: 'old woman, grey braid', objective: 'Find the truth', skills: 'Wits = 6\nStrength = 3', track: 'Health = 10\nOil = 5', characters: 'Edda = young woman, red hair; assistant', events: 'When the lamp goes out -> a ship crashes', writing: 'Moody', style: 'dark' });
     else if (kind === 'tags') done({ tags: 'a lighthouse on a rocky island, storm, night' });
     else if (kind === 'importWorld') easelDone(id, 'error', JSON.stringify({ error: 'Only on the phone' }));
+    else if (kind === 'pickCastPic') done({ file: 'cast_mock.png' });
     else done({});
   }, 600);
 }
@@ -447,9 +468,34 @@ function openEditor(id, data) {
   modelSelect($('f-model'), w.imageModel);
   $('f-fast').checked = w.fast !== false;
   $('f-face').checked = w.face !== false;
+  state.editCast = Object.assign({}, w.castPics || {});
+  renderEditorCast();
+  $('f-characters').oninput = renderEditorCast; $('f-hero').oninput = renderEditorCast;
   $('f-gen-msg').textContent = '';
   show('screen-editor');
   $('screen-editor').querySelector('.editor-body').scrollTop = 0;
+}
+
+// character pictures in the world editor: one row per character in the list (and the hero)
+function renderEditorCast() {
+  const box = $('f-castpics'); if (!box) return;
+  const names = ['__hero', ...Object.keys(parseCast($('f-characters').value))];
+  const ec = state.editCast || {};
+  box.innerHTML = names.map(n => {
+    const c = ec[n], label = n === '__hero' ? ($('f-hero').value.trim() || 'The hero (you)') : n;
+    return `<div class="castrow"><div class="avatar">${c ? `<img src="${picUrl(c.file)}" alt="">` : '👤'}</div><b>${esc(label)}</b>
+      <label class="small"><input type="checkbox" data-cre="${esc(n)}" ${c && c.creature ? 'checked' : ''}> creature</label>
+      <button class="soft-btn" data-ecpick="${esc(n)}">📷 ${c ? 'Change' : 'Add'}</button>${c ? `<button class="soft-btn" data-ecdel="${esc(n)}">✕</button>` : ''}</div>`;
+  }).join('');
+  box.querySelectorAll('[data-ecpick]').forEach(b => {
+    b.onclick = async () => {
+      const n = b.dataset.ecpick;
+      try { const r = await nativeCall('pickCastPic', {}); state.editCast[n] = { file: r.file, creature: !!(box.querySelector(`[data-cre="${CSS.escape(n)}"]`) || {}).checked }; renderEditorCast(); }
+      catch (e) { if (!/No picture/.test(e.message)) toast('Could not add the picture: ' + e.message); }
+    };
+  });
+  box.querySelectorAll('[data-ecdel]').forEach(b => { b.onclick = () => { delete state.editCast[b.dataset.ecdel]; renderEditorCast(); }; });
+  box.querySelectorAll('[data-cre]').forEach(cb => { cb.onchange = () => { const c = state.editCast[cb.dataset.cre]; if (c) c.creature = cb.checked; }; });
 }
 
 async function generateWorld() {
@@ -481,6 +527,7 @@ function saveEditor() {
   state.importedExtra = null;
   d.style = $('f-style').dataset.value; d.illustrate = $('f-illustrate').dataset.value; d.shape = $('f-shape').dataset.value;
   d.imageModel = $('f-model').value; d.fast = $('f-fast').checked; d.face = $('f-face').checked;
+  d.castPics = Object.assign({}, state.editCast || {});
   if (d.style === 'custom' && !d.extra) { toast('Custom style: write your style words first'); return; }
   if (state.editing) {
     const old = state.worlds.find(x => x.id === state.editing);
@@ -909,7 +956,7 @@ function friendlyMsg(msg) {
 }
 function jobFor(key) { return painting.jobs.find(j => j.key === key); }
 
-const PIC_DEFAULTS = { auto_engine: 'sdxl', sdxl_steps: 6, sdxl_cfg: 1, sdxl_scheduler: 'lcm', styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, max_loras: 2, skip_loras: '', safety_mode: 'explicit', safety_negative: null, safety_triggers: '', safety_swap: true, keep_clothed: true };
+const PIC_DEFAULTS = { sdxl_face: false, cast_insert: true, cast_blend: 0.3, auto_engine: 'sdxl', sdxl_steps: 6, sdxl_cfg: 1, sdxl_scheduler: 'lcm', styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, max_loras: 2, skip_loras: '', safety_mode: 'explicit', safety_negative: null, safety_triggers: '', safety_swap: true, keep_clothed: true };
 function picSettings() {
   const p = Object.assign({}, PIC_DEFAULTS, state.prefs.pics || {});
   const out = Object.assign({}, p);
@@ -978,12 +1025,14 @@ function queueTurnPic(turnId, redo = false) {
   const w = findWorld(g.worldId);
   const prevWorld = state.world; state.world = w;
   const payload = { world: worldForNative(ver.state), tags: ver.tags, focus: ver.focus, turn: g.turns.indexOf(t), redo, file: `${g.id}_${t.id}_${uid()}` };
+  const cp = castPicFor(w, ver.focus);
+  if (cp) { payload.cast_pic = cp.file; payload.cast_creature = !!cp.creature; }
   state.world = prevWorld;
   paintJob(payload, (msg, pct) => { if (t.versions[vIndex] === ver) { ver.pic = { status: 'painting', msg, pct, file: oldFile }; renderPic(t); } },
     `Turn ${g.turns.indexOf(t) + 1} picture`)
     .then(r => {
       ver.pic = { status: 'done', file: r.file, model: r.model_name || r.model, seed: r.seed, seconds: r.seconds, prompt: r.prompt,
-        negative: r.negative, steps: r.steps, cfg: r.cfg, scheduler: r.scheduler, loras: r.loras };
+        negative: r.negative, steps: r.steps, cfg: r.cfg, scheduler: r.scheduler, loras: r.loras, people: r.people || [] };
       if (!w.model && r.model && !w.imageModel) updateWorld(w.id, { model: r.model });   // one model per world keeps the look
     })
     .catch(e => { ver.pic = { status: 'error', msg: e.message, file: oldFile }; })
@@ -1031,6 +1080,8 @@ async function paintPortrait(name) {
     tags: `${isHero ? 'the hero' : name}, upper body, looking at the viewer, ${st.place || 'simple background'}`,
     turn: 99, redo: true, file: `portrait_${g.id}_${uid()}`,
   };
+  const cpp = castPicFor(state.world, isHero ? 'hero' : name);
+  if (cpp) { payload.cast_pic = cpp.file; payload.cast_creature = !!cpp.creature; }
   try {
     const pr = paintJob(payload, null, 'Portrait: ' + (isHero ? state.world.hero : name), key);
     renderSheet();
@@ -1046,7 +1097,7 @@ async function paintPortrait(name) {
 function gcPics() {
   if (!NATIVE) return;
   const used = new Set();
-  allWorlds().forEach(w => w.cover && used.add(w.cover));
+  allWorlds().forEach(w => { w.cover && used.add(w.cover); Object.values(w.castPics || {}).forEach(c => c && c.file && used.add(c.file)); });
   allGames().forEach(g => {
     Object.values(g.portraits || {}).forEach(f => used.add(f));
     g.turns.forEach(t => (t.versions || []).forEach(v => v.pic && v.pic.file && used.add(v.pic.file)));
@@ -1143,6 +1194,9 @@ function renderPic(t) {
   if (p.status === 'done') {
     slot.innerHTML = `<div class="pic ${shape}">${img}</div>`;
     slot.querySelector('img').onclick = () => openViewer(t);
+    { const im = slot.querySelector('img'), fit = () => { if (im.naturalWidth) im.parentElement.style.aspectRatio = im.naturalWidth + ' / ' + im.naturalHeight; };
+      if (im.complete) fit(); else im.addEventListener('load', fit, { once: true }); }
+    Living.attach(slot.querySelector('.pic'), p, (v.tags || '') + ' ' + (v.narrative || '').slice(0, 600));
   } else if (p.status === 'error') {
     slot.innerHTML = `<div class="pic ${shape}">${img}<div class="pic-wait"><span class="err">Picture failed: ${esc(p.msg)}</span><button class="soft-btn">Try again</button></div></div>`;
     slot.querySelector('button').onclick = () => queueTurnPic(t.id, true);
@@ -1234,8 +1288,15 @@ function renderSheet() {
   const sto = state.prefs.storyteller;
   const portrait = key => {
     const pk = 'portrait:' + g.id + ':' + key, j = jobFor(pk);
-    const img = g.portraits && g.portraits[key] ? `<img src="${picUrl(g.portraits[key])}" alt="">` : '👤';
+    const cpic = (w.castPics || {})[key];
+    const img = cpic ? `<img src="${picUrl(cpic.file)}" alt="">` : g.portraits && g.portraits[key] ? `<img src="${picUrl(g.portraits[key])}" alt="">` : '👤';
     return img + (j ? `<span class="pct" data-paint-key="${esc(pk)}"><span class="pct-text">${j.state === 'waiting' ? '…' : j.pct + '%'}</span></span>` : '');
+  };
+  const castBtns = key => {
+    const has = (w.castPics || {})[key];
+    return `<button data-castpic="${esc(key)}">📷 ${has ? 'New picture' : 'My picture'}</button>` +
+      (g.portraits && g.portraits[key] && !has ? `<button data-castport="${esc(key)}">⤴ Use portrait</button>` : '') +
+      (has ? `<button data-castdel="${esc(key)}">✕ Picture</button>` : '');
   };
   const skills = Object.entries(parseKV(w.skills));
   const track = Object.entries(st.track || {});
@@ -1243,19 +1304,32 @@ function renderSheet() {
   const evs = parseEvents(w.events);
   let h = `<div class="sec"><h4>You</h4>
     <div class="person"><div class="avatar">${portrait('__hero')}</div><div class="who"><b>${esc(w.hero)}</b><span>${esc(st.heroLook || 'Looks not set yet')}</span>
-    <div class="acts"><button data-portrait="__hero">🎨 Portrait</button>${sto ? '<button data-edit-look="__hero">✎ Looks</button>' : ''}</div></div></div>
+    <div class="acts"><button data-portrait="__hero">🎨 Portrait</button>${castBtns('__hero')}${sto ? '<button data-edit-look="__hero">✎ Looks</button>' : ''}</div></div></div>
     ${w.objective ? `<p><b>Goal:</b> ${esc(w.objective)}</p>` : ''}
     ${w.background ? `<p class="muted">${esc(w.background)}</p>` : ''}</div>`;
   if (skills.length) h += `<div class="sec"><h4>Skills</h4>${skills.map(([k, v]) => `<div class="kv"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>`;
   h += `<div class="sec"><h4>Tracked${sto ? '<button id="add-track">+ Add</button>' : ''}</h4>${track.length ? track.map(([k, v]) => `<div class="kv"><span>${esc(k)}</span><b>${esc(v)}</b>${sto ? `<button data-edit-track="${esc(k)}" style="background:none;border:none;color:var(--accent-dark)">✎</button>` : ''}</div>`).join('') : '<p class="muted">Nothing tracked in this world.</p>'}</div>`;
   const cast = Object.entries(st.cast || {});
   h += `<div class="sec"><h4>Characters met</h4>${cast.length ? cast.map(([k, v]) => `<div class="person"><div class="avatar">${portrait(k)}</div><div class="who"><b>${esc(k)}</b><span>${esc(v)}</span>
-    <div class="acts"><button data-portrait="${esc(k)}">🎨 Portrait</button>${sto ? `<button data-edit-look="${esc(k)}">✎ Looks</button>` : ''}</div></div></div>`).join('') : '<p class="muted">No one yet.</p>'}</div>`;
+    <div class="acts"><button data-portrait="${esc(k)}">🎨 Portrait</button>${castBtns(k)}${sto ? `<button data-edit-look="${esc(k)}">✎ Looks</button>` : ''}</div></div></div>`).join('') : '<p class="muted">No one yet.</p>'}</div>`;
   if (evs.length) h += `<div class="sec"><h4>Events</h4>${evs.map(e => `<p>${st.fired.includes(e.n) ? '✓' : '○'} ${sto || st.fired.includes(e.n) ? esc(e.text) : '<span class="muted">A hidden event</span>'}</p>`).join('')}</div>`;
   if (g.summary) h += `<div class="sec"><h4>Story so far</h4><p>${esc(g.summary)}</p></div>`;
   if (sto && lastV && lastV.secret) h += `<div class="sec"><h4>Secret info</h4><p>${esc(lastV.secret)}</p></div>`;
   $('sheet-body').innerHTML = h;
   $('sheet-body').querySelectorAll('[data-portrait]').forEach(b => { b.onclick = () => paintPortrait(b.dataset.portrait); });
+  $('sheet-body').querySelectorAll('[data-castpic]').forEach(b => {
+    b.onclick = async () => {
+      const k = b.dataset.castpic;
+      const creature = k !== '__hero' && /dragon|beast|creature|monster|wolf|horse|cat|dog|bird|animal|golem|spider/i.test(st.cast[k] || '');
+      await pickCastPicFor(w, k, creature, renderSheet);
+    };
+  });
+  $('sheet-body').querySelectorAll('[data-castport]').forEach(b => {
+    b.onclick = () => { const k = b.dataset.castport; w.castPics = Object.assign({}, w.castPics || {}, { [k]: { file: g.portraits[k], creature: false } }); saveWorlds(); renderSheet(); toast('Scenes with this character now use this portrait'); };
+  });
+  $('sheet-body').querySelectorAll('[data-castdel]').forEach(b => {
+    b.onclick = () => { const k = b.dataset.castdel; const c = Object.assign({}, w.castPics || {}); delete c[k]; w.castPics = c; saveWorlds(); renderSheet(); gcPics(); };
+  });
   $('sheet-body').querySelectorAll('[data-edit-look]').forEach(b => {
     b.onclick = async () => {
       const k = b.dataset.editLook, hero = k === '__hero';
@@ -1281,6 +1355,11 @@ function openSettings() {
   $('s-negative').value = p.negative == null ? (st.default_negative || '') : p.negative;
   $('s-quality').value = p.quality || st.default_quality || '';
   $('s-auto-engine').value = p.auto_engine || 'sdxl';
+  $('s-living').checked = state.prefs.living !== false;
+  $('s-living-k').value = String(state.prefs.livingStrength || 1);
+  $('s-cast-insert').checked = p.cast_insert !== false;
+  $('s-sdxl-face').checked = !!p.sdxl_face;
+  $('s-cast-blend').value = p.cast_blend ?? 0.3;
   $('s-safety-mode').value = p.safety_mode || 'explicit';
   $('s-safety-neg').value = p.safety_negative ?? (st.safety_negative || '');
   $('s-safety-trig').value = p.safety_triggers || '';
@@ -1372,6 +1451,7 @@ function saveSettings() {
     skip_loras: $('s-skip').value.split('\n').map(x => x.trim()).filter(Boolean).join(', '),
     skip_lora_words: $('s-skip-words').value.trim() === (st.default_skip_lora_words || '') ? null : $('s-skip-words').value.trim(),
     auto_engine: $('s-auto-engine').value,
+    sdxl_face: $('s-sdxl-face').checked, cast_insert: $('s-cast-insert').checked, cast_blend: Math.max(0, Math.min(0.8, parseFloat($('s-cast-blend').value) || 0)),
     safety_mode: $('s-safety-mode').value,
     safety_negative: $('s-safety-neg').value.trim() === (st.safety_negative || '') ? null : $('s-safety-neg').value.trim(),
     safety_triggers: $('s-safety-trig').value.trim(), safety_swap: $('s-safety-swap').checked, keep_clothed: $('s-keep-clothed').checked,
@@ -1386,6 +1466,9 @@ function saveSettings() {
     system: sys === (st.default_system || '').trim() ? '' : sys,
     opening: op === (st.default_opening || '').trim() ? '' : op,
   };
+  state.prefs.living = $('s-living').checked;
+  state.prefs.livingStrength = parseFloat($('s-living-k').value) || 1;
+  if (!state.prefs.living) Living.stop();
   savePrefs();
   toast('Settings saved');
   goHome();
@@ -1523,3 +1606,145 @@ document.addEventListener('DOMContentLoaded', () => {
 
   goHome(allGames().length ? 'stories' : 'worlds');
 });
+
+
+// ------------------------------------------------------------------ living pictures
+// Each finished scene picture gently moves: people breathe and sway (boxes from the engine's person finder),
+// the camera drifts, and weather or mood particles come from the scene's words. Drawn live with WebGL,
+// only for the picture most in view, so it costs no painting time and little battery.
+const Living = (() => {
+  const items = new Map();   // container -> item
+  let active = null, raf = 0;
+  const io = 'IntersectionObserver' in window ? new IntersectionObserver(es => {
+    es.forEach(e => { const it = items.get(e.target); if (it) it.ratio = e.isIntersecting ? e.intersectionRatio : 0; });
+    pick();
+  }, { threshold: [0, 0.25, 0.5, 0.75, 1] }) : null;
+  const VS = 'attribute vec2 a;varying vec2 v;void main(){v=(a+1.0)*0.5;v.y=1.0-v.y;gl_Position=vec4(a,0.0,1.0);}';
+  const FS = `precision mediump float;varying vec2 v;uniform sampler2D tx;uniform float t;uniform float k;uniform vec4 b[3];uniform int n;
+    uniform vec2 sc;uniform vec2 of;uniform float fl;
+    void main(){
+      vec2 p=(v-0.5)/(1.0+0.018*k*(0.5-0.5*cos(t*0.21)))+0.5+vec2(0.006*k*sin(t*0.13),0.004*k*sin(t*0.17));
+      p=p*sc+of; vec2 d=vec2(0.0);
+      for(int i=0;i<3;i++){ if(i>=n) break; vec4 q=b[i]; float w=q.z-q.x, h=q.w-q.y, cx=(q.x+q.z)*0.5;
+        float ph=float(i)*1.7, br=sin(t*1.25+ph), sw=sin(t*0.9+ph+0.8);
+        float fx=exp(-pow((p.x-cx)/(0.55*w),2.0)); float inb=step(q.y-0.03,p.y)*step(p.y,q.w+0.02);
+        float ty=q.y+0.40*h; float tb=exp(-pow((p.y-ty)/(0.14*h),2.0));
+        d.y+=-0.010*k*h*br*tb*((p.y-ty)/(0.14*h))*fx*inb;
+        float lo=clamp((p.y-(q.y+0.48*h))/(0.52*h),0.0,1.0); d.x+=0.010*k*w*sw*lo*lo*exp(-pow((p.x-cx)/(0.7*w),2.0))*inb;
+        float hy=q.y+0.10*h; float hw=exp(-pow((p.y-hy)/(0.09*h),2.0))*exp(-pow((p.x-cx)/(0.22*w),2.0));
+        d+=vec2(0.004*k*w*sin(t*0.6+ph+1.6),-0.003*k*h*br)*hw; }
+      vec4 c=texture2D(tx,clamp(p-d,0.0,1.0)); c.rgb*=1.0+fl*(0.035*sin(t*7.3)+0.025*sin(t*13.1));
+      gl_FragColor=c; }`;
+  function effectsFor(words) {
+    const w = words.toLowerCase(), has = re => re.test(w);
+    return {
+      snow: has(/\b(snow|snowy|blizzard|winter|frost|icy)\b/),
+      rain: has(/\b(rain|raining|rainy|storm|stormy|downpour|drizzle)\b/),
+      embers: has(/\b(fire|fires|flame|flames|torch|torches|campfire|bonfire|candle|candles|forge|lava|ember|embers|burning|hearth|fireplace)\b/),
+      mist: has(/\b(mist|misty|fog|foggy|haze|smoke|smoky|steam|swamp|marsh)\b/),
+      leaves: has(/\b(autumn|fall leaves|leaves|falling leaves|windy)\b/),
+      fireflies: has(/\b(night|moonlight|dusk|twilight)\b/) && has(/\b(forest|woods|garden|meadow|swamp|field|grove)\b/),
+      dust: has(/\b(dust|dusty|sunbeam|sunlight|library|attic|ruins|desert|cave|tomb|abandoned|old house)\b/),
+      bubbles: has(/\b(underwater|ocean floor|beneath the waves|seabed|aquarium)\b/),
+    };
+  }
+  function attach(box, pic, words) {
+    if (!box || !pic || !pic.file || !state.prefs.living) return;
+    const img = box.querySelector('img'); if (!img) return;
+    for (const [b] of items) if (!document.body.contains(b)) { items.delete(b); io && io.unobserve(b); }
+    const it = { box, img, pic, fx: effectsFor(words), ratio: 0, parts: [], t0: performance.now() / 1000 };
+    items.set(box, it);
+    if (io) io.observe(box); else { it.ratio = 1; pick(); }
+  }
+  function pick() {
+    let best = null;
+    for (const it of items.values()) if (document.body.contains(it.box) && it.ratio > 0.35 && (!best || it.ratio > best.ratio)) best = it;
+    const vw = $('viewer'); if (vw && !vw.classList.contains('hidden') && vw._live) best = vw._live;
+    if (best === active) return;
+    stop(); if (best) start(best);
+  }
+  function stop() {
+    cancelAnimationFrame(raf); raf = 0;
+    if (active) { active.gl && active.gl.getExtension('WEBGL_lose_context') && active.gl.getExtension('WEBGL_lose_context').loseContext(); active.cv && active.cv.remove(); active.pc && active.pc.remove(); active.gl = null; }
+    active = null;
+  }
+  function start(it) {
+    const draw = () => {
+      if (!it.img.complete || !it.img.naturalWidth) { it.img.onload = () => { if (active === it) start(it); }; return 'wait'; }
+      const cv = document.createElement('canvas'); cv.className = 'live';
+      const gl = cv.getContext('webgl', { premultipliedAlpha: false, antialias: false });
+      if (!gl) return false;
+      const sh = (ty, src) => { const o = gl.createShader(ty); gl.shaderSource(o, src); gl.compileShader(o); return o; };
+      const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(pr);
+      if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) return false;
+      gl.useProgram(pr);
+      const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      const loc = gl.getAttribLocation(pr, 'a'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+      const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+      try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, it.img); } catch (e) { return false; }
+      [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach(p => gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE));
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      it.cv = cv; it.gl = gl; it.u = n => gl.getUniformLocation(pr, n);
+      const ppl = (it.pic.people || []).slice(0, 3);
+      const bl = it.u('b'); const arr = new Float32Array(12); ppl.forEach((q, i) => arr.set(q, i * 4)); gl.uniform4fv(bl, arr);
+      gl.uniform1i(it.u('n'), ppl.length);
+      gl.uniform1f(it.u('fl'), it.fx.embers ? 1 : 0);
+      it.box.appendChild(cv);
+      const pc = document.createElement('canvas'); pc.className = 'live'; it.box.appendChild(pc); it.pc = pc;
+      return true;
+    };
+    active = it;
+    const ok = draw();
+    if (ok === 'wait') return;
+    if (!ok) { it.box.classList.add('drift'); return; }   // no WebGL: CSS drift only
+    let last = 0;
+    const frame = now => {
+      raf = requestAnimationFrame(frame);
+      if (now - last < 33) return; last = now;
+      if (document.hidden) return;
+      const gl = it.gl, cv = it.cv, r = it.box.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2), W = Math.max(2, Math.round(r.width * dpr)), H = Math.max(2, Math.round(r.height * dpr));
+      if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; it.pc.width = W; it.pc.height = H; gl.viewport(0, 0, W, H); }
+      // object-fit: cover mapping
+      const ia = it.img.naturalWidth / it.img.naturalHeight, ca = W / H;
+      let sx = 1, sy = 1; if (ia > ca) sx = ca / ia; else sy = ia / ca;
+      gl.uniform2f(it.u('sc'), sx, sy); gl.uniform2f(it.u('of'), (1 - sx) / 2, (1 - sy) / 2);
+      const t = now / 1000 - it.t0;
+      gl.uniform1f(it.u('t'), t); gl.uniform1f(it.u('k'), state.prefs.livingStrength || 1);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      particles(it, W, H, t, dpr);
+    };
+    raf = requestAnimationFrame(frame);
+  }
+  function particles(it, W, H, t, dpr) {
+    const c = it.pc.getContext('2d'), fx = it.fx, P = it.parts;
+    c.clearRect(0, 0, W, H);
+    const want = (fx.snow ? 70 : 0) + (fx.rain ? 90 : 0) + (fx.embers ? 26 : 0) + (fx.leaves ? 12 : 0) + (fx.fireflies ? 18 : 0) + (fx.dust ? 30 : 0) + (fx.bubbles ? 20 : 0);
+    const kinds = []; ['snow', 'rain', 'embers', 'leaves', 'fireflies', 'dust', 'bubbles'].forEach(k => { if (fx[k]) kinds.push(k); });
+    const R = () => Math.random();
+    while (P.length < want && kinds.length) {
+      const k = kinds[P.length % kinds.length];
+      P.push({ k, x: R() * W, y: k === 'embers' || k === 'bubbles' ? H * (0.6 + R() * 0.4) : R() * H, s: R(), ph: R() * 6.28 });
+    }
+    for (const q of P) {
+      if (q.k === 'snow') { q.y += (0.6 + q.s * 1.2) * dpr; q.x += Math.sin(t + q.ph) * 0.4 * dpr; c.fillStyle = 'rgba(255,255,255,.85)'; c.beginPath(); c.arc(q.x, q.y, (1 + q.s * 2) * dpr, 0, 6.28); c.fill(); }
+      else if (q.k === 'rain') { q.y += (9 + q.s * 6) * dpr; q.x -= 1.5 * dpr; c.strokeStyle = 'rgba(210,225,240,.45)'; c.lineWidth = dpr; c.beginPath(); c.moveTo(q.x, q.y); c.lineTo(q.x + 3 * dpr, q.y - 14 * dpr); c.stroke(); }
+      else if (q.k === 'embers') { q.y -= (0.5 + q.s) * dpr; q.x += Math.sin(t * 2 + q.ph) * 0.6 * dpr; const a = 0.5 + 0.5 * Math.sin(t * 5 + q.ph); c.fillStyle = `rgba(255,${140 + (q.s * 80) | 0},60,${a})`; c.beginPath(); c.arc(q.x, q.y, (0.8 + q.s * 1.4) * dpr, 0, 6.28); c.fill(); if (q.y < H * 0.2) q.y = H * (0.7 + R() * 0.3); }
+      else if (q.k === 'leaves') { q.y += (0.7 + q.s * 0.8) * dpr; q.x += Math.sin(t * 0.8 + q.ph) * 1.2 * dpr; c.save(); c.translate(q.x, q.y); c.rotate(t + q.ph); c.fillStyle = `rgba(${180 + (q.s * 60) | 0},${90 + (q.s * 60) | 0},40,.8)`; c.beginPath(); c.ellipse(0, 0, 4 * dpr, 2 * dpr, 0, 0, 6.28); c.fill(); c.restore(); }
+      else if (q.k === 'fireflies') { q.x += Math.sin(t * 0.7 + q.ph) * 0.5 * dpr; q.y += Math.cos(t * 0.5 + q.ph) * 0.4 * dpr; const a = Math.max(0, Math.sin(t * 1.6 + q.ph)); c.fillStyle = `rgba(230,255,140,${a})`; c.shadowColor = 'rgba(230,255,140,.9)'; c.shadowBlur = 8 * dpr; c.beginPath(); c.arc(q.x, q.y, 1.6 * dpr, 0, 6.28); c.fill(); c.shadowBlur = 0; }
+      else if (q.k === 'dust') { q.x += (0.15 + Math.sin(t * 0.3 + q.ph) * 0.2) * dpr; q.y += Math.sin(t * 0.4 + q.ph) * 0.15 * dpr; const a = 0.25 + 0.25 * Math.sin(t + q.ph); c.fillStyle = `rgba(255,245,215,${a})`; c.beginPath(); c.arc(q.x, q.y, (0.6 + q.s) * dpr, 0, 6.28); c.fill(); }
+      else if (q.k === 'bubbles') { q.y -= (0.8 + q.s) * dpr; q.x += Math.sin(t * 2 + q.ph) * 0.5 * dpr; c.strokeStyle = 'rgba(230,245,255,.6)'; c.lineWidth = dpr; c.beginPath(); c.arc(q.x, q.y, (2 + q.s * 3) * dpr, 0, 6.28); c.stroke(); if (q.y < 0) q.y = H; }
+      if (q.y > H + 10) { q.y = -10; q.x = R() * W; } if (q.x < -20) q.x = W + 10; if (q.x > W + 20) q.x = -10;
+    }
+    if (fx.mist) {
+      for (let i = 0; i < 3; i++) {
+        const x = ((t * (8 + i * 5) * dpr + i * W * 0.4) % (W * 1.6)) - W * 0.3, y = H * (0.62 + i * 0.12);
+        const g = c.createRadialGradient(x, y, 0, x, y, W * 0.45); g.addColorStop(0, 'rgba(235,238,235,.20)'); g.addColorStop(1, 'rgba(235,238,235,0)');
+        c.fillStyle = g; c.fillRect(0, 0, W, H);
+      }
+    }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pick(); });
+  window.addEventListener('scroll', () => pick(), { passive: true, capture: true });
+  return { attach, pick, stop, viewer(box, pic, words) { const vw = $('viewer'); if (!state.prefs.living) return; vw._live = { box, img: box.querySelector('img'), pic, fx: effectsFor(words), ratio: 1, parts: [], t0: performance.now() / 1000 }; pick(); }, closeViewer() { const vw = $('viewer'); vw._live = null; pick(); } };
+})();
