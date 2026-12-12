@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.52"
+private const val WHATS_NEW_VERSION = "1.53"
 private val WHATS_NEW = listOf(
+    "New in 1.53" to "Storage: one button removes all SD 1.5 models (LoRAs and ControlNets stay).",
     "New in 1.52" to "Character pictures in Stories now stay your exact picture: only a thin band around the outline is repainted to blend it in (Settings > Character pictures > Blend).",
     "New in 1.51" to "Easel Stories image to image: same place keeps the same look (next picture starts from the last one), picture viewer has Touch up, Restyle, Reimagine and Start from my picture. SDXL wide and tall image to image no longer squashes the picture. In Easel, image to image is Edit > pick a picture > Restyle.",
     "New in 1.50" to "Easel Stories: living pictures (people breathe and sway, the camera drifts, snow, rain, embers, mist, fireflies and dust from the scene). Character pictures: add your own picture of a character or creature (character sheet or world editor); Easel cuts it out and puts it into scenes where that character is the focus. Optional SDXL face fix in Stories Settings.",

@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -167,6 +168,21 @@ fun EaselStorageDialog(onClose: () -> Unit) {
                             colors = ButtonDefaults.buttonColors(containerColor = SAccent),
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text("Clean up leftovers") }
+                    }
+                    // one tap to drop every SD 1.5 model (Easel now runs SDXL); LoRAs and ControlNets stay
+                    val sd15 = g.firstOrNull { it.title == "Picture models" }?.items?.filter { it.note.startsWith("SD 1.5") }.orEmpty()
+                    if (sd15.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                confirm = EaselStorage.Item(
+                                    "all ${sd15.size} SD 1.5 models", sd15.sumOf { it.bytes }, sd15.flatMap { it.files },
+                                    "Your LoRAs and ControlNets stay. Fast mode, ControlNet sketches and SD 1.5 repairs stop working until SDXL versions exist",
+                                    modelId = sd15.first().modelId, whole = true,
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Remove all SD 1.5 models (${sd15.size}, ${EaselStorage.mb(sd15.sumOf { it.bytes })})", color = SDanger) }
                     }
                 }
                 g.forEach { grp ->
