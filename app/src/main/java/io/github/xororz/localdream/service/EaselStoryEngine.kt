@@ -687,15 +687,27 @@ object EaselStoryEngine {
                     img = composed
                     val blend = set.optDouble("cast_blend", 0.3)
                     if (blend > 0.01 && !cancelled) {
-                        // mask: the pasted figure, grown and feathered, so only it and its edges are repainted
-                        val mask = Bitmap.createBitmap(img.width, img.height, Bitmap.Config.ARGB_8888)
-                        val mc = android.graphics.Canvas(mask); mc.drawColor(android.graphics.Color.BLACK)
-                        val grow = ch * 0.04f
-                        val alphaOnly = sized.extractAlpha()
-                        val wp = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                            color = android.graphics.Color.WHITE; maskFilter = android.graphics.BlurMaskFilter(grow + 2f, android.graphics.BlurMaskFilter.Blur.NORMAL) }
-                        mc.drawBitmap(alphaOnly, left.toFloat(), top.toFloat(), wp)
-                        mc.drawBitmap(alphaOnly, left.toFloat(), top.toFloat(), android.graphics.Paint().apply { color = android.graphics.Color.WHITE })
+                        // mask: by default only a band around the outline (the person inside stays your exact pixels);
+                        // "whole" repaints the whole figure lightly (matches the scene's style more, but faces can drift)
+                        val whole = set.optString("cast_blend_mode", "edges") == "whole"
+                        val W = img.width; val H = img.height
+                        val a = FloatArray(W * H)
+                        run {
+                            val ap = IntArray(cw * ch); sized.getPixels(ap, 0, cw, 0, 0, cw, ch)
+                            for (y in 0 until ch) { val yy = top + y; if (yy < 0 || yy >= H) continue
+                                for (x in 0 until cw) { val xx = left + x; if (xx < 0 || xx >= W) continue
+                                    a[yy * W + xx] = (ap[y * cw + x] ushr 24) / 255f } }
+                        }
+                        val r = (ch * 0.025f).toInt().coerceIn(3, 24)
+                        val b = boxBlur(a, W, H, r)
+                        val mp = IntArray(W * H)
+                        for (i in 0 until W * H) {
+                            val v = if (whole) b[i].coerceIn(0f, 1f) * 1.4f
+                                    else (1f - kotlin.math.abs(b[i] * 2f - 1f)) * 1.6f   // high only where the outline is
+                            val g = (v.coerceIn(0f, 1f) * 255).toInt()
+                            mp[i] = (0xFF shl 24) or (g shl 16) or (g shl 8) or g
+                        }
+                        val mask = Bitmap.createBitmap(mp, W, H, Bitmap.Config.ARGB_8888)
                         progress("Blending your character into the scene")
                         img = EaselTools.decodeB64(gen(request(prompt, seed + 1).put("image", EaselTools.pngB64(img))
                             .put("mask", EaselTools.pngB64(mask)).put("soft_inpaint", true).put("denoise_strength", blend), "Blending").getString("image"))
@@ -718,6 +730,20 @@ object EaselStoryEngine {
             .put("steps", steps).put("cfg", cfg.toDouble()).put("scheduler", sch)
             .put("loras", JSONArray(loras.let { a -> (0 until a.length()).map { a.getJSONObject(it).optString("name") } }))
             .put("people", JSONArray(peopleBoxes.map { JSONArray(it.map { v -> v.toDouble() }) }))
+    }
+
+    /** Separable box blur (two passes per axis) of a float image. */
+    private fun boxBlur(src: FloatArray, w: Int, h: Int, r: Int): FloatArray {
+        var a = src.copyOf(); val t = FloatArray(w * h)
+        repeat(2) {
+            for (y in 0 until h) { var acc = 0f; val o = y * w
+                for (x in -r..r) acc += a[o + x.coerceIn(0, w - 1)]
+                for (x in 0 until w) { t[o + x] = acc / (2 * r + 1); acc += a[o + (x + r + 1).coerceAtMost(w - 1)] - a[o + (x - r).coerceAtLeast(0)] } }
+            for (x in 0 until w) { var acc = 0f
+                for (y in -r..r) acc += t[y.coerceIn(0, h - 1) * w + x]
+                for (y in 0 until h) { a[y * w + x] = acc / (2 * r + 1); acc += t[(y + r + 1).coerceAtMost(h - 1) * w + x] - t[(y - r).coerceAtLeast(0) * w + x] } }
+        }
+        return a
     }
 
     /** The cut-out of a character picture (made once with the background remover, then kept as <name>_cut.png). */

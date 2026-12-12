@@ -956,7 +956,7 @@ function friendlyMsg(msg) {
 }
 function jobFor(key) { return painting.jobs.find(j => j.key === key); }
 
-const PIC_DEFAULTS = { same_place: true, same_place_strength: 0.7, sdxl_face: false, cast_insert: true, cast_blend: 0.3, auto_engine: 'sdxl', sdxl_steps: 6, sdxl_cfg: 1, sdxl_scheduler: 'lcm', styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, max_loras: 2, skip_loras: '', safety_mode: 'explicit', safety_negative: null, safety_triggers: '', safety_swap: true, keep_clothed: true };
+const PIC_DEFAULTS = { cast_blend_mode: 'edges', same_place: true, same_place_strength: 0.7, sdxl_face: false, cast_insert: true, cast_blend: 0.3, auto_engine: 'sdxl', sdxl_steps: 6, sdxl_cfg: 1, sdxl_scheduler: 'lcm', styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, max_loras: 2, skip_loras: '', safety_mode: 'explicit', safety_negative: null, safety_triggers: '', safety_swap: true, keep_clothed: true };
 function picSettings() {
   const p = Object.assign({}, PIC_DEFAULTS, state.prefs.pics || {});
   const out = Object.assign({}, p);
@@ -1378,6 +1378,7 @@ function openSettings() {
   $('s-same-place').checked = p.same_place !== false;
   $('s-same-place-k').value = p.same_place_strength ?? 0.7;
   $('s-cast-blend').value = p.cast_blend ?? 0.3;
+  $('s-cast-mode').value = p.cast_blend_mode || 'edges';
   $('s-safety-mode').value = p.safety_mode || 'explicit';
   $('s-safety-neg').value = p.safety_negative ?? (st.safety_negative || '');
   $('s-safety-trig').value = p.safety_triggers || '';
@@ -1469,7 +1470,7 @@ function saveSettings() {
     skip_loras: $('s-skip').value.split('\n').map(x => x.trim()).filter(Boolean).join(', '),
     skip_lora_words: $('s-skip-words').value.trim() === (st.default_skip_lora_words || '') ? null : $('s-skip-words').value.trim(),
     auto_engine: $('s-auto-engine').value,
-    sdxl_face: $('s-sdxl-face').checked, same_place: $('s-same-place').checked, same_place_strength: Math.max(0.3, Math.min(0.95, parseFloat($('s-same-place-k').value) || 0.7)), cast_insert: $('s-cast-insert').checked, cast_blend: Math.max(0, Math.min(0.8, parseFloat($('s-cast-blend').value) || 0)),
+    sdxl_face: $('s-sdxl-face').checked, same_place: $('s-same-place').checked, same_place_strength: Math.max(0.3, Math.min(0.95, parseFloat($('s-same-place-k').value) || 0.7)), cast_insert: $('s-cast-insert').checked, cast_blend: Math.max(0, Math.min(0.8, parseFloat($('s-cast-blend').value) || 0)), cast_blend_mode: $('s-cast-mode').value,
     safety_mode: $('s-safety-mode').value,
     safety_negative: $('s-safety-neg').value.trim() === (st.safety_negative || '') ? null : $('s-safety-neg').value.trim(),
     safety_triggers: $('s-safety-trig').value.trim(), safety_swap: $('s-safety-swap').checked, keep_clothed: $('s-keep-clothed').checked,

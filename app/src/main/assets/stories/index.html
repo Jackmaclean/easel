@@ -184,7 +184,9 @@
       <input id="s-same-place-k" type="number" min="0.3" max="0.95" step="0.05">
       <h3>Character pictures</h3>
       <label class="row"><input type="checkbox" id="s-cast-insert"> Put my character pictures into scenes</label>
-      <label>Blend strength (0 = paste only, 0.3 = default, higher = repaints more of the character)</label>
+      <label>Blend</label>
+      <select id="s-cast-mode"><option value="edges">Edges only: the character stays your exact picture (default)</option><option value="whole">Whole character lightly: fits the art style more, faces can change</option></select>
+      <label>Blend strength (0 = paste only, 0.3 = default)</label>
       <input id="s-cast-blend" type="number" min="0" max="0.8" step="0.05">
       <h3>Auto picture engine</h3>
       <select id="s-auto-engine"><option value="sdxl">SDXL first (best pictures, about 4 min each)</option><option value="sd15">SD 1.5 only (fast, LoRAs, face fix)</option><option value="any">Any (model cards decide)</option></select>
