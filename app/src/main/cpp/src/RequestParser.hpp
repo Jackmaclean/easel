@@ -16,6 +16,18 @@
 #include "SDUtils.hpp"
 #include "json.hpp"
 
+// Easel: decode an image scaled to (cw x ch) and centre it on a W x H canvas filled with [fill].
+inline void easel_letterbox(const std::vector<uint8_t> &bin, std::vector<uint8_t> &out, int W, int H, int cw, int ch, uint8_t fill) {
+  std::vector<uint8_t> small;
+  decode_image(bin, small, cw, ch);
+  out.assign((size_t)3 * W * H, fill);
+  if (small.size() != (size_t)3 * cw * ch) return;
+  const int x0 = (W - cw) / 2, y0 = (H - ch) / 2;
+  for (int y = 0; y < ch; ++y)
+    std::copy(small.begin() + (size_t)3 * y * cw, small.begin() + (size_t)3 * (y + 1) * cw,
+              out.begin() + (size_t)3 * ((y + y0) * W + x0));
+}
+
 // Builds a GenerationRequest from the /generate JSON body: scalar params,
 // base64 image/mask decoding, the SDXL aspect-ratio padding setup
 // (synthetic canvas, paint-rectangle mask synthesis / intersection), and the
@@ -224,7 +236,13 @@ inline GenerationRequest parseGenerationRequest(const nlohmann::json &json,
       std::string dec_str = base64_decode(img_b64);
       std::vector<uint8_t> dec_buf(dec_str.begin(), dec_str.end());
       std::vector<uint8_t> dec_pix;
-      decode_image(dec_buf, dec_pix, req.width, req.height);
+      if (req.aspect_pad_inpaint) {
+        // Easel: a wide/tall picture keeps its shape: scale it to the crop and centre it on the
+        // 1024 canvas (before, it was stretched to a square and came back squashed).
+        easel_letterbox(dec_buf, dec_pix, req.width, req.height, req.target_crop_width, req.target_crop_height, 0);
+      } else {
+        decode_image(dec_buf, dec_pix, req.width, req.height);
+      }
       if (dec_pix.size() != (size_t)3 * req.width * req.height)
         throw std::runtime_error("Img size mismatch");
       std::vector<int> img_shape = {1, req.height, req.width, 3};
@@ -272,8 +290,13 @@ inline GenerationRequest parseGenerationRequest(const nlohmann::json &json,
       std::vector<uint8_t> dec_mask_buf(dec_mask_str.begin(),
                                         dec_mask_str.end());
       std::vector<uint8_t> mask_pix_lat_rgb, mask_pix_full_rgb;
-      decode_image(dec_mask_buf, mask_pix_lat_rgb, sample_w, sample_h);
-      decode_image(dec_mask_buf, mask_pix_full_rgb, req.width, req.height);
+      if (req.aspect_pad_inpaint) {
+        easel_letterbox(dec_mask_buf, mask_pix_lat_rgb, sample_w, sample_h, req.target_crop_width / 8, req.target_crop_height / 8, 0);
+        easel_letterbox(dec_mask_buf, mask_pix_full_rgb, req.width, req.height, req.target_crop_width, req.target_crop_height, 0);
+      } else {
+        decode_image(dec_mask_buf, mask_pix_lat_rgb, sample_w, sample_h);
+        decode_image(dec_mask_buf, mask_pix_full_rgb, req.width, req.height);
+      }
       if (mask_pix_lat_rgb.empty() || mask_pix_full_rgb.empty())
         throw std::runtime_error("Mask decode empty");
       std::vector<int> mlat_shape = {sample_h, sample_w, 3};

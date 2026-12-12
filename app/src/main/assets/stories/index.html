@@ -178,6 +178,10 @@
       <label>Movement</label>
       <select id="s-living-k"><option value="0.6">Subtle</option><option value="1">Normal</option><option value="1.6">Strong</option></select>
       <label class="row"><input type="checkbox" id="s-sdxl-face"> Fix faces on SDXL pictures too (adds about 5 minutes a picture)</label>
+      <h3>Same place, same look</h3>
+      <label class="row"><input type="checkbox" id="s-same-place"> When the story stays in the same place, start the next picture from the last one</label>
+      <label>How much the next picture may change (0.3 = almost the same, 0.7 = default, 0.95 = all new)</label>
+      <input id="s-same-place-k" type="number" min="0.3" max="0.95" step="0.05">
       <h3>Character pictures</h3>
       <label class="row"><input type="checkbox" id="s-cast-insert"> Put my character pictures into scenes</label>
       <label>Blend strength (0 = paste only, 0.3 = default, higher = repaints more of the character)</label>
@@ -279,6 +283,7 @@
     <button id="viewer-redo" class="soft-btn">↻ New picture</button>
     <button id="viewer-close" class="soft-btn">Close</button>
   </div>
+  <div id="viewer-i2i" class="viewer-actions"></div>
 </div>
 
 <!-- ============ Dialog ============ -->

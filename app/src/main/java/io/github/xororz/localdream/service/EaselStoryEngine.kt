@@ -612,7 +612,18 @@ object EaselStoryEngine {
                     return generate(g.put("use_opencl", false), label, progress)
                 }
             }
-            var img = EaselTools.decodeB64(gen(request(prompt, seed), "Painting").getString("image"))
+            // Image to image: start from an earlier picture (same place, a redo with a strength, or the user's own picture)
+            val first = request(prompt, seed)
+            req.optString("init_file").takeIf { it.isNotBlank() }?.let { f ->
+                android.graphics.BitmapFactory.decodeFile(File(picsDir(c), File(f).name).absolutePath)?.let { src ->
+                    // centre-crop to the picture shape, then scale
+                    val r = EaselTools.cropRectToAspect(src.width, src.height, width / height.toFloat())
+                    val fitted = Bitmap.createScaledBitmap(EaselTools.crop(src, r), width, height, true)
+                    first.put("image", EaselTools.pngB64(fitted)).put("denoise_strength", req.optDouble("init_strength", 0.6).coerceIn(0.1, 0.95))
+                    progress("Starting from the earlier picture")
+                }
+            }
+            var img = EaselTools.decodeB64(gen(first, "Painting").getString("image"))
             // Face fix, same as Easel's Create screen: find faces (or, when a face is too broken to be found,
             // the heads of people), sharpen the crop with the upscaler, and repaint only an oval over the face
             // with a face-only prompt. SDXL draws faces well at 1024 and a second SDXL pass costs minutes: skipped there.

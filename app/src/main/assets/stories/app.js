@@ -956,7 +956,7 @@ function friendlyMsg(msg) {
 }
 function jobFor(key) { return painting.jobs.find(j => j.key === key); }
 
-const PIC_DEFAULTS = { sdxl_face: false, cast_insert: true, cast_blend: 0.3, auto_engine: 'sdxl', sdxl_steps: 6, sdxl_cfg: 1, sdxl_scheduler: 'lcm', styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, max_loras: 2, skip_loras: '', safety_mode: 'explicit', safety_negative: null, safety_triggers: '', safety_swap: true, keep_clothed: true };
+const PIC_DEFAULTS = { same_place: true, same_place_strength: 0.7, sdxl_face: false, cast_insert: true, cast_blend: 0.3, auto_engine: 'sdxl', sdxl_steps: 6, sdxl_cfg: 1, sdxl_scheduler: 'lcm', styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, max_loras: 2, skip_loras: '', safety_mode: 'explicit', safety_negative: null, safety_triggers: '', safety_swap: true, keep_clothed: true };
 function picSettings() {
   const p = Object.assign({}, PIC_DEFAULTS, state.prefs.pics || {});
   const out = Object.assign({}, p);
@@ -1014,7 +1014,7 @@ function findTurn(turnId) {
   return null;
 }
 
-function queueTurnPic(turnId, redo = false) {
+function queueTurnPic(turnId, redo = false, init = null) {
   const found = findTurn(turnId); if (!found) return;
   const { g, t } = found;
   const ver = cur(t); if (!ver || !ver.tags) return;
@@ -1025,6 +1025,15 @@ function queueTurnPic(turnId, redo = false) {
   const w = findWorld(g.worldId);
   const prevWorld = state.world; state.world = w;
   const payload = { world: worldForNative(ver.state), tags: ver.tags, focus: ver.focus, turn: g.turns.indexOf(t), redo, file: `${g.id}_${t.id}_${uid()}` };
+  // image to image: an explicit start picture (redo with a strength, or the user's own picture), else the
+  // previous picture when the story is still in the same place, so the place keeps its look
+  const ps = picSettings();
+  if (init && init.file) { payload.init_file = init.file; payload.init_strength = init.strength; }
+  else if (!redo && ps.same_place !== false) {
+    const i = g.turns.indexOf(t), prev = g.turns.slice(0, i).reverse().map(cur).find(x => x && x.pic && x.pic.status === 'done' && x.pic.file);
+    const place = s => String((s && s.place) || '').trim().toLowerCase();
+    if (prev && place(ver.state) && place(prev.state) === place(ver.state)) { payload.init_file = prev.pic.file; payload.init_strength = ps.same_place_strength || 0.7; }
+  }
   const cp = castPicFor(w, ver.focus);
   if (cp) { payload.cast_pic = cp.file; payload.cast_creature = !!cp.creature; }
   state.world = prevWorld;
@@ -1254,6 +1263,13 @@ function openViewer(t) {
     (p.prompt ? `\n\nPrompt: ${p.prompt}` : '') + (p.negative ? `\n\nNegative: ${p.negative}` : '');
   $('viewer-save').onclick = () => toast(NATIVE && NATIVE.saveToGallery(p.file) ? 'Saved to Gallery (Easel/Stories)' : 'Could not save');
   $('viewer-redo').onclick = () => { $('viewer').classList.add('hidden'); queueTurnPic(t.id, true); };
+  $('viewer-i2i').innerHTML = [['Touch up', 0.3], ['Restyle', 0.5], ['Reimagine', 0.75]].map(([l, v]) => `<button class="soft-btn" data-st="${v}">${l}</button>`).join('') +
+    '<button class="soft-btn" data-mine="1">📷 Start from my picture</button>';
+  $('viewer-i2i').querySelectorAll('[data-st]').forEach(b => { b.onclick = () => { $('viewer').classList.add('hidden'); queueTurnPic(t.id, true, { file: p.file, strength: parseFloat(b.dataset.st) }); }; });
+  $('viewer-i2i').querySelector('[data-mine]').onclick = async () => {
+    try { const r = await nativeCall('pickCastPic', {}); $('viewer').classList.add('hidden'); queueTurnPic(t.id, true, { file: r.file, strength: 0.6 }); }
+    catch (e) { if (!/No picture/.test(e.message)) toast('Could not use the picture: ' + e.message); }
+  };
   $('viewer').classList.remove('hidden');
 }
 
@@ -1359,6 +1375,8 @@ function openSettings() {
   $('s-living-k').value = String(state.prefs.livingStrength || 1);
   $('s-cast-insert').checked = p.cast_insert !== false;
   $('s-sdxl-face').checked = !!p.sdxl_face;
+  $('s-same-place').checked = p.same_place !== false;
+  $('s-same-place-k').value = p.same_place_strength ?? 0.7;
   $('s-cast-blend').value = p.cast_blend ?? 0.3;
   $('s-safety-mode').value = p.safety_mode || 'explicit';
   $('s-safety-neg').value = p.safety_negative ?? (st.safety_negative || '');
@@ -1451,7 +1469,7 @@ function saveSettings() {
     skip_loras: $('s-skip').value.split('\n').map(x => x.trim()).filter(Boolean).join(', '),
     skip_lora_words: $('s-skip-words').value.trim() === (st.default_skip_lora_words || '') ? null : $('s-skip-words').value.trim(),
     auto_engine: $('s-auto-engine').value,
-    sdxl_face: $('s-sdxl-face').checked, cast_insert: $('s-cast-insert').checked, cast_blend: Math.max(0, Math.min(0.8, parseFloat($('s-cast-blend').value) || 0)),
+    sdxl_face: $('s-sdxl-face').checked, same_place: $('s-same-place').checked, same_place_strength: Math.max(0.3, Math.min(0.95, parseFloat($('s-same-place-k').value) || 0.7)), cast_insert: $('s-cast-insert').checked, cast_blend: Math.max(0, Math.min(0.8, parseFloat($('s-cast-blend').value) || 0)),
     safety_mode: $('s-safety-mode').value,
     safety_negative: $('s-safety-neg').value.trim() === (st.safety_negative || '') ? null : $('s-safety-neg').value.trim(),
     safety_triggers: $('s-safety-trig').value.trim(), safety_swap: $('s-safety-swap').checked, keep_clothed: $('s-keep-clothed').checked,
