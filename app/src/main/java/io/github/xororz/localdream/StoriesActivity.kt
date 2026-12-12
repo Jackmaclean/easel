@@ -19,6 +19,7 @@ import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.lifecycle.lifecycleScope
+import io.github.xororz.localdream.data.EaselHome
 import io.github.xororz.localdream.data.EaselLlm
 import io.github.xororz.localdream.service.EaselStoryEngine
 import kotlinx.coroutines.Dispatchers
@@ -250,6 +251,16 @@ class StoriesActivity : ComponentActivity() {
             }
             return where
         }
+
+        @JavascriptInterface fun homeGet(): String = EaselHome.info(this@StoriesActivity).toString()
+
+        @JavascriptInterface fun homeSave(id: String, json: String) = work(id) {
+            val o = JSONObject(json)
+            EaselHome.save(this@StoriesActivity, o.optString("url"), if (o.optBoolean("keep_key")) EaselHome.key(this@StoriesActivity) else o.optString("key"), o.optString("model"), o.optBoolean("on"))
+            EaselStoryEngine.status(this@StoriesActivity)
+        }
+
+        @JavascriptInterface fun homeTest(id: String, json: String) = work(id) { EaselHome.test(this@StoriesActivity) }
 
         @JavascriptInterface fun deleteBigLlm(): Boolean { EaselLlm.deleteBig(this@StoriesActivity); return true }
 

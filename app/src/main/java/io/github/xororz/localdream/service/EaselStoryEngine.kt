@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import io.github.xororz.localdream.data.EaselCards
+import io.github.xororz.localdream.data.EaselHome
 import io.github.xororz.localdream.data.EaselLlm
 import io.github.xororz.localdream.data.EaselModels
 import io.github.xororz.localdream.data.LoraLibrary
@@ -108,7 +109,8 @@ object EaselStoryEngine {
                 ?.filter { it.isDirectory && !EaselModels.isInpaint(c, it.name) }?.map { it.name }?.sorted() ?: emptyList()
         }.getOrDefault(emptyList())
         return JSONObject()
-            .put("llm", EaselLlm.installed(c))
+            .put("llm", EaselLlm.installed(c) || EaselHome.enabled(c))
+            .put("home", EaselHome.info(c))
             .put("smart", EaselLlm.smartInstalled(c))
             .put("big", EaselLlm.bigInstalled(c))
             .put("fast", EaselLlm.fastInstalled(c))
@@ -305,7 +307,7 @@ object EaselStoryEngine {
 
     /** The big story AI is several times slower: give it more time. */
     private fun limit(c: Context, tier: String, base: Long): Long =
-        if (EaselLlm.tierDir(c, tier) == EaselLlm.dir7(c)) base * 3 else base
+        if (EaselHome.enabled(c)) base * 2 else if (EaselLlm.tierDir(c, tier) == EaselLlm.dir7(c)) base * 3 else base
 
     private fun pictureTags(c: Context, narrative: String): String? {
         if (narrative.isBlank()) return null

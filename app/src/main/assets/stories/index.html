@@ -164,6 +164,20 @@
   </header>
   <div class="editor-body">
     <section class="card">
+      <h4>Home server</h4>
+      <p class="muted small">Run the story AI on your own computer: bigger, smarter and free. It works over your home Wi-Fi, or anywhere with Tailscale. If the server does not answer, the story AI on the phone is used.</p>
+      <label class="row"><input type="checkbox" id="s-home-on"> Use my home server for the story AI</label>
+      <label>Server address</label>
+      <input id="s-home-url" type="text" placeholder="http://100.x.y.z:8080" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <label>Key</label>
+      <input id="s-home-key" type="password" placeholder="Leave empty to keep the saved key" autocomplete="off">
+      <label>Model name (only if your server needs one)</label>
+      <input id="s-home-model" type="text" placeholder="local" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <div class="row"><button class="pill-btn" id="s-home-save">Save and test</button></div>
+      <p id="s-home-result" class="muted small"></p>
+    </section>
+
+    <section class="card">
       <h4>Story AI</h4>
       <p class="muted small">The AI that writes the story. Bigger writes better but slower. It runs on your phone.</p>
       <div id="s-llm" class="llm-list"></div>

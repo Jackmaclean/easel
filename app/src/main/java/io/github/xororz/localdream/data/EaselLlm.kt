@@ -154,7 +154,13 @@ object EaselLlm {
 
     fun chat(c: Context, system: String, user: String, maxTokens: Int = 200, timeoutSec: Long = 180, greedy: Boolean = true,
              sampling: JSONObject? = null, tier: String? = null): String? {
-        if (!installed(c) || user.isBlank()) return null
+        if (user.isBlank()) return null
+        // 1.56: the home server (the user's computer) first; the phone's own model is the fallback
+        if (EaselHome.enabled(c)) {
+            EaselHome.chat(c, system, user, maxTokens, timeoutSec, greedy, sampling)?.let { return it }
+            if (!installed(c)) return null
+        }
+        if (!installed(c)) return null
         val exe = File(c.applicationInfo.nativeLibraryDir, "libeasel_llm.so")
         if (!exe.exists()) return null
         // the Easel helpers (prompt help, Ask Easel) keep using the fast/smart one; Stories asks for a tier

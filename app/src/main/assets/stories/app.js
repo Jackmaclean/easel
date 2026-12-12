@@ -235,12 +235,13 @@ window.easelDone = (id, status, json) => {
 let statusCache = null;
 function currentLlm() {
   const s = engineStatus(), p = state.prefs.llm;
+  if (s.home && s.home.enabled) return 'home';
   if (p === 'big' && s.big || (p === 'best' && s.big)) return 'big';
   if (p === 'smart' && s.smart) return 'smart';
   if (p === 'fast' && s.fast) return 'fast';
   return s.smart ? 'smart' : s.fast ? 'fast' : s.big ? 'big' : 'none';
 }
-const LLM_NAME = { big: 'Big (7B)', smart: 'Smart (3B)', fast: 'Fast (1.5B)', none: 'none' };
+const LLM_NAME = { home: 'Home server', big: 'Big (7B)', smart: 'Smart (3B)', fast: 'Fast (1.5B)', none: 'none' };
 function engineStatus(fresh) {
   if (statusCache && !fresh) return statusCache;
   if (!NATIVE) statusCache = { default_styles: { realistic: { words: 'photo, realistic', neg: 'drawing' }, painted: { words: 'digital painting', neg: 'photo' } }, default_framing: { solo: 'full body shot', group: 'full body, wide shot', scene: 'wide shot' }, default_skip_lora_words: 'lcm, face, skin', default_system: 'You are the storyteller...', default_opening: 'Start the story now...', adults_rule: 'Every character is an adult...', default_negative: 'text, words, blurry, lowres', default_quality: 'detailed background, highly detailed', safety_negative: 'child, kid, minor, teen, loli, young girl', free_gb: 21.4, lora_names: ['add_detail', 'ghibli_style', 'good_hands'], llm: true, fast: true, smart: false, big: false, models: 2, model_names: ['DreamShaper8_pruned', 'revAnimated_V2_Rebirth_fp16'], lcm: true };
@@ -270,6 +271,7 @@ function mock(kind, id, p) {
       setTimeout(() => done({ file: 'mock.jpg', model_name: 'Mock', seed: 1, seconds: 2, prompt: 'mock' }), 150 * steps.length + 100);
     } else if (kind === 'summarize') done({ summary: 'You took over the café and met Dylan.' });
     else if (kind === 'worldGen') done({ premise: p.idea + ' (expanded)', background: 'Long ago...', hero: 'Mara', look: 'old woman, grey braid', objective: 'Find the truth', skills: 'Wits = 6\nStrength = 3', track: 'Health = 10\nOil = 5', characters: 'Edda = young woman, red hair; assistant', events: 'When the lamp goes out -> a ship crashes', writing: 'Moody', style: 'dark' });
+    else if (kind === 'homeTest') done({ ok: true, model: 'mock-30b', reply: 'Hello! I like slow-burn mystery.', ping_ms: 40, chat_ms: 3000 });
     else if (kind === 'tags') done({ tags: 'a lighthouse on a rocky island, storm, night' });
     else if (kind === 'importWorld') easelDone(id, 'error', JSON.stringify({ error: 'Only on the phone' }));
     else if (kind === 'pickCastPic') done({ file: 'cast_mock.png' });
@@ -1384,6 +1386,7 @@ function openSettings() {
   $('s-same-place-k').value = p.same_place_strength ?? 0.7;
   $('s-cast-blend').value = p.cast_blend ?? 0.3;
   $('s-cast-mode').value = p.cast_blend_mode || 'edges';
+  renderHome();
   $('s-safety-mode').value = p.safety_mode || 'explicit';
   $('s-safety-neg').value = p.safety_negative ?? (st.safety_negative || '');
   $('s-safety-trig').value = p.safety_triggers || '';
@@ -1431,6 +1434,26 @@ function readStyleEditors() {
     if (Object.keys(o).length) out[k] = o;
   });
   return Object.keys(out).length ? out : null;
+}
+function renderHome() {
+  const h = (engineStatus().home) || {};
+  $('s-home-on').checked = !!h.on;
+  $('s-home-url').value = h.url || '';
+  $('s-home-model').value = h.model || '';
+  $('s-home-key').value = '';
+  $('s-home-key').placeholder = h.has_key ? 'A key is saved. Leave empty to keep it.' : 'Paste the key from the server setup';
+  $('s-home-result').textContent = h.enabled ? 'Home server is on.' : '';
+  $('s-home-save').onclick = async () => {
+    const key = $('s-home-key').value.trim();
+    const out = $('s-home-result'); out.textContent = 'Saving and testing… the first answer can take a minute.';
+    try {
+      await nativeCall('homeSave', { url: $('s-home-url').value.trim(), key, keep_key: !key, model: $('s-home-model').value.trim(), on: $('s-home-on').checked });
+      engineStatus(true);
+      if (!$('s-home-on').checked) { out.textContent = 'Saved. The home server is off; the story AI on the phone is used.'; return; }
+      const r = await nativeCall('homeTest', {});
+      out.textContent = r.ok ? `Works. Model: ${r.model || 'unknown'} · reply in ${(r.chat_ms / 1000).toFixed(1)} s: “${r.reply}”` : 'Not working: ' + r.error;
+    } catch (e) { out.textContent = 'Could not save: ' + e.message; }
+  };
 }
 function renderLlmList() {
   const st = engineStatus(true), cur = currentLlm();
@@ -1525,7 +1548,7 @@ function llmMenu() {
   const item = (k, label, note, ok) => ok
     ? { icon: cur === k ? '●' : '○', label: `${label} · ${note}`, run: () => { state.prefs.llm = k; savePrefs(); toast('Story AI: ' + LLM_NAME[k]); } }
     : null;
-  actionSheet('Story AI (writes the story)', [
+  actionSheet(cur === 'home' ? 'Story AI: your home server is in use (phone AI is the fallback)' : 'Story AI (writes the story)', [
     item('big', 'Big (7B)', 'best stories, 1–3 min a turn', s.big),
     item('smart', 'Smart (3B)', 'good, about 1 min', s.smart),
     item('fast', 'Fast (1.5B)', 'quick, weakest', s.fast),
