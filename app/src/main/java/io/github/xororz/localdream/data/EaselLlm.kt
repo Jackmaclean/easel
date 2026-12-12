@@ -74,10 +74,13 @@ object EaselLlm {
 
     // ---- Smart helper: Qwen2.5 3B Instruct (MNN, same format the engine reads). Better plans, ~2.4 GB.
     // pinned: the newer refreshed exports need MNN 3.6.2; the bundled engine is 3.6.1
-    private const val REPO3 = "https://huggingface.co/taobao-mnn/Qwen2.5-3B-Instruct-MNN/resolve/0125157a0f4fb3f45ad622ee0e7d0d1ab3c2c05c/"
-    private val FILES3 = listOf("config.json", "llm_config.json", "llm.mnn", "llm.mnn.json", "tokenizer.txt", "embeddings_bf16.bin", "llm.mnn.weight")
-    const val SMART_MB = 2400
-    fun dir3(c: Context) = File(c.filesDir, "easel/llm3b")
+    // 1.55: the story AI tiers are now the unrestricted (abliterated) Qwen 2.5 builds, exported with MNN 3.2.1 like the old ones.
+    // The old standard builds stay on disk in "easel/llm3b" and "easel/llm7b" until the user removes them in Storage; they are no longer used.
+    private const val REPO3 = "https://huggingface.co/aibroapp/Josiefied-Qwen2.5-3B-Instruct-abliterated-v1-MNN-plus/resolve/1e3fb81fff6a5bb124a1c2c5db3da5f7accc0089/"
+    private val FILES3 = listOf("config.json", "llm_config.json", "llm.mnn", "llm.mnn.json", "tokenizer.txt", "llm.mnn.weight")   // this build has no separate embeddings file
+    const val SMART_MB = 2200
+    fun dir3(c: Context) = File(c.filesDir, "easel/llm3u")
+    fun legacyDir3(c: Context) = File(c.filesDir, "easel/llm3b")
     fun smartInstalled(c: Context) = FILES3.all { File(dir3(c), it).let { f -> f.exists() && f.length() > 0 } }
     fun fastInstalled(c: Context) = FILES.all { File(dir(c), it).let { f -> f.exists() && f.length() > 0 } }
     /** Downloads the smart helper. progress: 0..100 */
@@ -86,8 +89,7 @@ object EaselLlm {
         FILES3.forEachIndexed { i, f ->
             val target = File(d, f)
             if (!target.exists() || target.length() == 0L) EaselImport.download(REPO3 + f, target) { mb ->
-                if (f == "llm.mnn.weight") progress((40 + mb * 60 / 1700).toInt().coerceAtMost(99))
-                else if (f == "embeddings_bf16.bin") progress((5 + mb * 35 / 622).toInt().coerceAtMost(40))
+                if (f == "llm.mnn.weight") progress((10 + mb * 89 / 1990).toInt().coerceAtMost(99))
             }
             progress(((i + 1) * 100) / FILES3.size)
         }
@@ -95,20 +97,22 @@ object EaselLlm {
     fun deleteSmart(c: Context) = dir3(c).deleteRecursively()
 
     // ---- Big story AI: Qwen2.5 7B Instruct (MNN, 2024 export = same format as the 3B). Best writing, ~5.1 GB, slow.
-    private const val REPO7 = "https://huggingface.co/taobao-mnn/Qwen2.5-7B-Instruct-MNN/resolve/7e42648c6b2166a243530e4281d9540ad1395fd5/"
-    const val BIG_MB = 5100
-    fun dir7(c: Context) = File(c.filesDir, "easel/llm7b")
-    fun bigInstalled(c: Context) = FILES3.all { File(dir7(c), it).let { f -> f.exists() && f.length() > 0 } }
+    private const val REPO7 = "https://huggingface.co/aibroapp/Josiefied-Qwen2.5-7B-Instruct-abliterated-v2-MNN-plus/resolve/1a0c50a51e74a30537db9c8b120b058a6dacb8e9/"
+    private val FILES7 = listOf("config.json", "llm_config.json", "llm.mnn", "llm.mnn.json", "tokenizer.txt", "embeddings_bf16.bin", "llm.mnn.weight")
+    const val BIG_MB = 5500
+    fun dir7(c: Context) = File(c.filesDir, "easel/llm7u")
+    fun legacyDir7(c: Context) = File(c.filesDir, "easel/llm7b")
+    fun bigInstalled(c: Context) = FILES7.all { File(dir7(c), it).let { f -> f.exists() && f.length() > 0 } }
     /** Downloads the big story AI. progress: 0..100 */
     fun downloadBig(c: Context, progress: (Int) -> Unit) {
         val d = dir7(c).apply { mkdirs() }
-        FILES3.forEachIndexed { i, f ->
+        FILES7.forEachIndexed { i, f ->
             val target = File(d, f)
             if (!target.exists() || target.length() == 0L) EaselImport.download(REPO7 + f, target) { mb ->
-                if (f == "llm.mnn.weight") progress((25 + mb * 74 / 3978).toInt().coerceAtMost(99))
+                if (f == "llm.mnn.weight") progress((25 + mb * 74 / 4216).toInt().coerceAtMost(99))
                 else if (f == "embeddings_bf16.bin") progress((2 + mb * 23 / 1090).toInt().coerceAtMost(25))
             }
-            progress(((i + 1) * 100) / FILES3.size)
+            progress(((i + 1) * 100) / FILES7.size)
         }
     }
     fun deleteBig(c: Context) = dir7(c).deleteRecursively()

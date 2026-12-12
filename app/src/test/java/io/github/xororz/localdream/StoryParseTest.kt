@@ -81,7 +81,10 @@ END: WIN
     }
 
     @Test fun clothedForNonSexual() {
-        assertEquals("photo, fully clothed, a man in a city", EaselStoryEngine.clothed("photo, a man in a city"))
+        // 1.55: off by default for adults, on only when the user turns it on; always on for scenes naming a child
+        assertEquals("photo, a man in a city", EaselStoryEngine.clothed("photo, a man in a city"))
+        val on = org.json.JSONObject().put("keep_clothed", true)
+        assertEquals("photo, fully clothed, a man in a city", EaselStoryEngine.clothed("photo, a man in a city", on))
         val off = org.json.JSONObject().put("keep_clothed", false)
         assertEquals("photo, a man in a city", EaselStoryEngine.clothed("photo, a man in a city", off))
         assertTrue(EaselStoryEngine.clothed("photo, a family picnic with two kids", off).contains("fully clothed"))

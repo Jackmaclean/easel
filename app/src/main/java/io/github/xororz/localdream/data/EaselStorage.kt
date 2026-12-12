@@ -33,8 +33,10 @@ object EaselStorage {
             .map { Item(it.nameWithoutExtension, it.length(), listOf(it)) }.sortedByDescending { it.bytes }
         val llms = listOf(
             Triple("Story AI: Fast (1.5B)", EaselLlm.dir(c), "Easel's helper and the fast story AI"),
-            Triple("Story AI: Smart (3B)", EaselLlm.dir3(c), ""),
-            Triple("Story AI: Big (7B)", EaselLlm.dir7(c), ""),
+            Triple("Story AI: Smart (3B, unrestricted)", EaselLlm.dir3(c), ""),
+            Triple("Story AI: Big (7B, unrestricted)", EaselLlm.dir7(c), ""),
+            Triple("OLD Story AI: Smart (3B, standard) - no longer used, safe to delete", EaselLlm.legacyDir3(c), "Replaced in 1.55"),
+            Triple("OLD Story AI: Big (7B, standard) - no longer used, safe to delete", EaselLlm.legacyDir7(c), "Replaced in 1.55"),
         ).filter { it.second.exists() && size(it.second) > 0 }.map { Item(it.first, size(it.second), listOf(it.second), it.third, whole = true) }
         val emb = ModelStorage.embeddingsDir(c).listFiles().orEmpty().filter { it.isFile }.map { Item(it.nameWithoutExtension, it.length(), listOf(it)) }
         val pictures = listOf(

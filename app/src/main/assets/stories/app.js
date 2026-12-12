@@ -310,7 +310,7 @@ window.easelBack = () => {
 async function getBigLlm() {
   const s = engineStatus(true);
   if (s.big) { toast('The big story AI is already installed'); return; }
-  if (!await confirmBox('Download the big story AI (Qwen 2.5 7B, about 5.1 GB)?\n\nIt writes much better stories. Each turn takes about 1–3 minutes. Use Wi-Fi.', 'Download')) return;
+  if (!await confirmBox('Download the big story AI (unrestricted Qwen 2.5 7B, about 5.5 GB)?\n\nIt writes much better stories and never refuses a scene. Each turn takes about 1–3 minutes. Use Wi-Fi.', 'Download')) return;
   const job = { key: 'llm:big', label: 'Big story AI download', msg: 'Starting', pct: 0, state: 'painting', icon: '⤓' };
   painting.jobs.push(job); renderPainting();
   try {
@@ -701,7 +701,6 @@ function mapInfiniteWorlds(o) {
   d.extra = NO_REAL_FACES([...new Set(tags)].join(', ')).slice(0, 160);
   const ip = o.imagePromptDetails;
   if (ip) d.coverTags = NO_REAL_FACES([ip.illustrSubject, ip.illustrAppearance, ip.illustrClothes, ip.illustrExpressionPosition, ip.illustrSetting].filter(Boolean).join(', '));
-  if (o.mature || o.nsfw) d.rules = (d.rules ? d.rules + '\n' : '') + 'Keep the story suitable for a general audience.';
   Object.keys(d).forEach(k => { if (!d[k]) delete d[k]; });
   return d;
 }
@@ -956,8 +955,14 @@ function friendlyMsg(msg) {
 }
 function jobFor(key) { return painting.jobs.find(j => j.key === key); }
 
-const PIC_DEFAULTS = { cast_blend_mode: 'edges', same_place: true, same_place_strength: 0.7, sdxl_face: false, cast_insert: true, cast_blend: 0.3, auto_engine: 'sdxl', sdxl_steps: 6, sdxl_cfg: 1, sdxl_scheduler: 'lcm', styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, max_loras: 2, skip_loras: '', safety_mode: 'explicit', safety_negative: null, safety_triggers: '', safety_swap: true, keep_clothed: true };
+const PIC_DEFAULTS = { cast_blend_mode: 'edges', same_place: true, same_place_strength: 0.7, sdxl_face: false, cast_insert: true, cast_blend: 0.3, auto_engine: 'sdxl', sdxl_steps: 6, sdxl_cfg: 1, sdxl_scheduler: 'lcm', styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, max_loras: 2, skip_loras: '', safety_mode: 'explicit', safety_negative: null, safety_triggers: '', safety_swap: true, keep_clothed: false };
+function migrate155() {
+  // 1.55: no automatic clothing words; a one-time reset of the old default (the choice stays editable in Settings)
+  const pp = state.prefs.pics;
+  if (pp && !pp.v155) { pp.v155 = true; pp.keep_clothed = false; savePrefs(); }
+}
 function picSettings() {
+  migrate155();
   const p = Object.assign({}, PIC_DEFAULTS, state.prefs.pics || {});
   const out = Object.assign({}, p);
   if (p.negative == null) delete out.negative;          // engine default
@@ -1383,7 +1388,7 @@ function openSettings() {
   $('s-safety-neg').value = p.safety_negative ?? (st.safety_negative || '');
   $('s-safety-trig').value = p.safety_triggers || '';
   $('s-safety-swap').checked = p.safety_swap !== false;
-  $('s-keep-clothed').checked = p.keep_clothed !== false;
+  $('s-keep-clothed').checked = p.keep_clothed === true;
   $('s-safety').textContent = 'Fixed, cannot be changed: a picture that is sexual and names a child or teen is not painted, a non-sexual picture that names a child or teen always gets "fully clothed", and the story AI never writes sexual content with anyone under 18.';
   $('s-fast-steps').value = p.fast_steps; $('s-fast-cfg').value = p.fast_cfg;
   $('s-use-card').checked = p.use_card; $('s-steps').value = p.steps; $('s-cfg').value = p.cfg;
@@ -1430,8 +1435,8 @@ function readStyleEditors() {
 function renderLlmList() {
   const st = engineStatus(true), cur = currentLlm();
   const rows = [
-    ['big', 'Big (7B)', 'Best stories · 1–3 min a turn · 5.1 GB', st.big],
-    ['smart', 'Smart (3B)', 'Good · about 1 min · 2.4 GB', st.smart],
+    ['big', 'Big (7B)', 'Unrestricted · best stories · 1–3 min a turn · 5.5 GB', st.big],
+    ['smart', 'Smart (3B)', 'Unrestricted · good · about 1 min · 2.2 GB', st.smart],
     ['fast', 'Fast (1.5B)', 'Quick · weakest · 875 MB', st.fast],
   ];
   $('s-llm').innerHTML = rows.map(([k, n, d, ok]) => `<div class="llm-row${ok && cur === k ? ' on' : ''}"><div class="t"><b>${ok && cur === k ? '● ' : ''}${n}</b><span>${d}</span></div>
@@ -1449,7 +1454,7 @@ function renderLlmList() {
     painting.jobs = painting.jobs.filter(j => j !== job); renderPainting(); engineStatus(true); renderLlmList();
   }; });
   $('s-llm').querySelectorAll('[data-del]').forEach(b => { b.onclick = async () => {
-    if (!await confirmBox('Remove the big story AI? This frees about 5.1 GB. You can download it again later.', 'Remove')) return;
+    if (!await confirmBox('Remove the big story AI? This frees about 5.5 GB. You can download it again later.', 'Remove')) return;
     if (NATIVE) NATIVE.deleteBigLlm();
     if (state.prefs.llm === 'big') { state.prefs.llm = 'best'; savePrefs(); }
     engineStatus(true); renderLlmList(); toast('Big story AI removed');
@@ -1524,8 +1529,8 @@ function llmMenu() {
     item('big', 'Big (7B)', 'best stories, 1–3 min a turn', s.big),
     item('smart', 'Smart (3B)', 'good, about 1 min', s.smart),
     item('fast', 'Fast (1.5B)', 'quick, weakest', s.fast),
-    !s.big && { icon: '⤓', label: 'Get the big story AI (5.1 GB)', run: getBigLlm },
-    !s.smart && { icon: '⤓', label: 'Get the smart story AI (2.4 GB)', run: async () => { toast('Downloading the smart story AI…'); try { await nativeCall('installLlm', { smart: true }); engineStatus(true); toast('Smart story AI installed'); } catch (e) { toast('Download failed: ' + e.message); } } },
+    !s.big && { icon: '⤓', label: 'Get the big story AI (unrestricted, 5.5 GB)', run: getBigLlm },
+    !s.smart && { icon: '⤓', label: 'Get the smart story AI (unrestricted, 2.2 GB)', run: async () => { toast('Downloading the smart story AI…'); try { await nativeCall('installLlm', { smart: true }); engineStatus(true); toast('Smart story AI installed'); } catch (e) { toast('Download failed: ' + e.message); } } },
   ]);
 }
 
