@@ -27,6 +27,13 @@ class PipelineSdxlMnn : public PipelineSdxl {
 
   bool supportsImg2Img() const override { return !vae_encoder_path_.empty(); }
 
+  void setSdxlUnetWeight(const std::string &w) override {
+    if (w == unet_weight_) return;
+    unet_weight_ = w;
+    nets_[0].reset();   // next step reloads the UNet with the new weights
+    mnn_unet_tokens_ = 0;
+  }
+
  protected:
   int vaeTilePixelSize() const override { return tile_pixels_; }
 
@@ -133,7 +140,7 @@ class PipelineSdxlMnn : public PipelineSdxl {
       for (size_t i = 0; i < nets_.size(); ++i)
         if (i != stage) nets_[i].reset();
     }
-    nets_[stage].reset(createMnnInterpreterMmap(path.c_str()));
+    nets_[stage].reset(createMnnInterpreterMmap(path.c_str(), stage == 0 ? unet_weight_ : std::string()));
     if (!nets_[stage]) throw std::runtime_error(path);
     auto &net = *nets_[stage];
     MNN::ScheduleConfig config;
@@ -156,6 +163,7 @@ class PipelineSdxlMnn : public PipelineSdxl {
   }
 
   int tile_pixels_ = 640;
+  std::string unet_weight_;
   bool gpu_ok_ = false;
   // Only meaningful while nets_[0] is live; every reset path goes through the
   // null check in beginDenoise.

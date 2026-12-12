@@ -22,6 +22,7 @@
 #include "FloatConversion.hpp"
 #include "MNN_generated.h"
 #include "SafeTensorReader.hpp"
+// needs LoraRuntime.hpp included first (main.cpp)
 
 namespace easel_sdxl {
 
@@ -326,6 +327,155 @@ inline void convert(const std::string &dir, const std::function<void(float, cons
   }
   std::cout << "SDXL import: " << rows.size() << " slots, " << missing << " taken from the template" << std::endl;
   progress(1.f, "Done");
+}
+
+
+// ---------------------------------------------------------------- SDXL LoRAs at paint time
+// The UNet weights are packed per slot (see quantize). A LoRA set is applied to a working copy of
+// unet.mnn.weight: slots changed by the previous set are restored from the base file, then every slot a
+// LoRA touches is unpacked, gets up*down*scale added, and is packed back into the same bytes.
+
+// Unpacks one slot's weights (MNN quant blob + scales) to floats.
+inline std::vector<float> dequantize(const std::string &buf, const std::vector<float> &alpha, int bits, int channels, bool sym) {
+  const int n = 1 << bits;
+  auto parse = [&](bool use32, size_t &elements, size_t &hdr) {
+    hdr = 1 + (use32 ? 8 : 4) + 1 + n;
+    if (buf.size() < hdr) return false;
+    elements = (buf.size() - hdr) * 8 / bits;
+    return elements % channels == 0;
+  };
+  size_t elements = 0, hdr = 0;
+  bool use32 = false;
+  if (!parse(false, elements, hdr) || elements / channels > 65535 || channels > 65535) { use32 = true; parse(true, elements, hdr); }
+  const int8_t *vs = (const int8_t *)buf.data() + hdr - n;
+  const uint8_t *pk = (const uint8_t *)buf.data() + hdr;
+  const int offset = 1 << (bits - 1), minV = -offset;
+  const size_t area = elements / channels;
+  std::vector<float> w(elements);
+  for (size_t i = 0; i < elements; ++i) {
+    int idx = bits == 8 ? pk[i] : ((i & 1) ? (pk[i / 2] & 15) : (pk[i / 2] >> 4));
+    int v = vs[idx];
+    size_t c = i / area;
+    w[i] = sym ? v * alpha[c] : (v - minV) * alpha[2 * c + 1] + alpha[2 * c];
+  }
+  return w;
+}
+
+struct LoraSlot { long long off; size_t wb, ab; int bits, ch; bool sym; std::vector<std::string> names; };
+
+inline std::vector<LoraSlot> loraSlots(const std::string &recipe) {
+  std::vector<LoraSlot> out;
+  std::ifstream r(recipe); std::string l;
+  auto under = [](std::string s) { for (auto &ch : s) if (ch == '.') ch = '_'; return s; };
+  while (std::getline(r, l)) {
+    auto t = split(l);
+    if (t.size() < 12 || t[0] != "E" || t[1] != "unet.mnn.weight" || t[3] != "conv") continue;
+    LoraSlot s;
+    s.off = std::stoll(t[2]); s.bits = std::stoi(t[4]); s.ch = std::stoi(t[5]);
+    s.wb = std::stoull(t[6]); s.ab = std::stoull(t[7]);
+    s.sym = s.ch == 0; if (s.sym) s.ch = (int)(s.ab / 4);
+    std::string ldm = t[9];
+    const std::string pre = "model.diffusion_model.";
+    if (ldm.rfind(pre, 0) == 0) ldm = ldm.substr(pre.size());
+    if (ldm.size() > 7 && ldm.compare(ldm.size() - 7, 7, ".weight") == 0) ldm.resize(ldm.size() - 7);
+    s.names.push_back("lora_unet_" + under(ldm));                       // kohya, checkpoint names
+    if (t.size() > 12) {
+      std::string df = t[12];
+      if (df.size() > 7 && df.compare(df.size() - 7, 7, ".weight") == 0) df.resize(df.size() - 7);
+      s.names.push_back("lora_unet_" + under(df));                       // kohya, diffusers names
+      s.names.push_back("unet." + df);                                   // diffusers / PEFT
+    }
+    out.push_back(s);
+  }
+  return out;
+}
+
+// Returns the working weight file to load ("" = no LoRAs), and how many slots were patched.
+inline std::string loraPatch(const std::string &model_dir, const std::vector<lora_rt::LoraSpec> &specs,
+                             const std::function<void(const std::string &)> &status, int &patched) {
+  namespace fs = std::filesystem;
+  patched = 0;
+  if (specs.empty()) return "";
+  const fs::path md(model_dir);
+  const std::string base = (md / "unet.mnn.weight").string();
+  const std::string recipe = (md / "sdxl_recipe.tsv").string();
+  if (!fs::exists(recipe)) throw std::runtime_error("SDXL LoRAs need sdxl_recipe.tsv in the model folder");
+  const fs::path dir = md.parent_path().parent_path() / "lora_work";
+  fs::create_directories(dir);
+  const std::string work = (dir / "sdxl_unet.mnn.weight").string(), state = work + ".state";
+  auto slots = loraSlots(recipe);
+  std::map<long long, const LoraSlot *> byOff;
+  for (auto &s : slots) byOff[s.off] = &s;
+  // previous state: base file and the slots that were changed
+  std::string prevBase, prevSig; std::vector<long long> prev;
+  { std::ifstream f(state); std::getline(f, prevBase); std::getline(f, prevSig); std::string x; while (std::getline(f, x)) if (!x.empty()) prev.push_back(std::stoll(x)); }
+  const std::string sig = lora_rt::signature(specs);
+  if (prevBase == base && prevSig == sig && fs::exists(work) && fs::file_size(work) == fs::file_size(base)) { patched = (int)prev.size(); return work; }
+  if (prevBase != base || !fs::exists(work) || fs::file_size(work) != fs::file_size(base)) {
+    status("making the LoRA working copy (first time for this model)");
+    fs::remove(state);
+    fs::copy_file(base, work, fs::copy_options::overwrite_existing);
+    prev.clear();
+  }
+  std::fstream wf(work, std::ios::in | std::ios::out | std::ios::binary);
+  std::ifstream bf(base, std::ios::binary);
+  auto readAt = [](std::istream &f, long long off, size_t n) { std::string b(n, '\0'); f.clear(); f.seekg(off); f.read(&b[0], n); return b; };
+  // undo the previous set
+  for (long long off : prev) {
+    auto it = byOff.find(off); if (it == byOff.end()) continue;
+    auto b = readAt(bf, off, it->second->wb + it->second->ab);
+    wf.clear(); wf.seekp(off); wf.write(b.data(), b.size());
+  }
+  { std::ofstream f(state, std::ios::trunc); f << base << "\n" << "dirty" << "\n"; }
+  // open the LoRA files
+  std::vector<std::unique_ptr<SafeTensorReader>> rd;
+  for (auto &sp : specs) rd.emplace_back(new SafeTensorReader(sp.path));
+  std::vector<long long> now;
+  size_t done = 0;
+  for (auto &s : slots) {
+    if (++done % 60 == 0) status("applying LoRAs " + std::to_string(done * 100 / slots.size()) + "%");
+    std::vector<float> w; bool changed = false;
+    for (size_t li = 0; li < specs.size(); ++li) {
+      auto &r = *rd[li];
+      for (auto &nm : s.names) {
+        std::string dk = nm + ".lora_down.weight", uk = nm + ".lora_up.weight";
+        if (!r.has_tensor(dk)) { dk = nm + ".lora_A.weight"; uk = nm + ".lora_B.weight"; }
+        if (!r.has_tensor(dk) || !r.has_tensor(uk)) continue;
+        if (w.empty()) {
+          auto b = readAt(bf, s.off, s.wb + s.ab);
+          std::vector<float> alpha(s.ab / 4);
+          std::memcpy(alpha.data(), b.data() + s.wb, s.ab);
+          w = dequantize(b.substr(0, s.wb), alpha, s.bits, s.ch, s.sym);
+        }
+        r.read(dk); std::vector<float> down = r.data;
+        r.read(uk); std::vector<float> up = r.data;
+        if (down.empty() || up.empty()) break;
+        double ratio = (double)w.size() / (double)up.size();
+        int rank = (int)std::lround(std::sqrt((double)down.size() / ratio));
+        if (rank <= 0) break;
+        int out = (int)(up.size() / rank), in = (int)(down.size() / rank);
+        if ((size_t)out * in != w.size()) break;   // not an SDXL LoRA for this layer
+        float a = (float)rank;
+        if (r.has_tensor(nm + ".alpha")) { r.read(nm + ".alpha"); if (!r.data.empty()) a = r.data[0]; }
+        lora_rt::addLowRank(w, up, down, out, rank, in, specs[li].weight * a / rank);
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) continue;
+    std::string buf; std::vector<float> alpha;
+    quantize(w, s.bits, s.ch, buf, alpha, s.sym);
+    if (buf.size() != s.wb || alpha.size() * 4 != s.ab) throw std::runtime_error("LoRA repack size mismatch");
+    wf.clear(); wf.seekp(s.off);
+    wf.write(buf.data(), buf.size());
+    wf.write((const char *)alpha.data(), s.ab);
+    now.push_back(s.off);
+  }
+  wf.close();
+  { std::ofstream f(state, std::ios::trunc); f << base << "\n" << sig << "\n"; for (auto o : now) f << o << "\n"; }
+  patched = (int)now.size();
+  if (patched == 0) { status("none of these LoRAs fit SDXL (SD 1.5 LoRAs?): painting without them"); std::cout << "LoRA (SDXL): no slots matched" << std::endl; return ""; }
+  return work;
 }
 
 }  // namespace easel_sdxl

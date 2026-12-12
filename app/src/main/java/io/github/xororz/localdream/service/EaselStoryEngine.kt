@@ -549,9 +549,14 @@ object EaselStoryEngine {
         }
         val isSdxl = EaselModels.isSdxl(c, plan.modelId)
         if (isSdxl) {
-            // SDXL packages here are distilled (DMD2/Lightning/Turbo) and the engine cannot add LoRAs.
+            // SDXL: keep only SDXL LoRAs (the engine merges them; SD 1.5 ones do not fit).
             // The model's card wins when it has fast settings (each SDXL model needs its own); else Stories Settings.
-            loras.let { a -> while (a.length() > 0) a.remove(0) }
+            run {
+                val keep = (0 until loras.length()).map { loras.getJSONObject(it) }
+                    .filter { o -> LoraLibrary.resolve(c, o.optString("name"))?.let { LoraLibrary.isSdxl(c, it) } == true }
+                while (loras.length() > 0) loras.remove(0)
+                keep.forEach { loras.put(it) }
+            }
             if (!(set.optBoolean("use_card", true) && plan.steps in 1..12)) {
                 steps = set.optInt("sdxl_steps", 6).coerceIn(1, 40)
                 cfg = set.optDouble("sdxl_cfg", 1.0).toFloat().coerceIn(1f, 12f)

@@ -1507,6 +1507,7 @@ function chatMenu() {
     { icon: '⧉', label: 'Save a copy of this story', run: () => { copyGame(g); toast('Copy saved in Stories'); } },
     { icon: '↺', label: 'Restart (new story in this world)', run: async () => { if (await confirmBox('Start this world again? This story stays in your Stories list.', 'Restart')) startGame(w.id); } },
     { icon: '📄', label: 'Download as PDF', run: printPdf },
+    { icon: '📖', label: 'Comic view', run: openComic },
     { icon: '⧉', label: 'Copy the whole story', run: () => copyText(storyText()) },
     { icon: '✎', label: isExample(w.id) ? 'Edit a copy of this world' : 'Edit this world', run: () => openEditor(w.id) },
     { icon: '⚙️', label: 'Settings (story AI, prompts, LoRAs)', run: openSettings },
@@ -1613,6 +1614,9 @@ document.addEventListener('DOMContentLoaded', () => {
   $('chat-back').onclick = () => goHome('stories');
   $('menu-btn').onclick = chatMenu;
   $('sheet-btn').onclick = openSheet;
+  $('comic-btn').onclick = openComic;
+  $('comic-close').onclick = () => { $('comic').classList.add('hidden'); Living.stop(); Living.pick(); };
+  $('comic-pdf').onclick = () => printComic();
   $('chat-titles').onclick = openSheet;
   $('sheet-close').onclick = closeSheet;
   $('sheet-backdrop').onclick = closeSheet;
@@ -1677,7 +1681,8 @@ const Living = (() => {
   }
   function pick() {
     let best = null;
-    for (const it of items.values()) if (document.body.contains(it.box) && it.ratio > 0.35 && (!best || it.ratio > best.ratio)) best = it;
+    const comic = $('comic'), inComic = comic && !comic.classList.contains('hidden');
+    for (const it of items.values()) if (document.body.contains(it.box) && it.ratio > 0.35 && (!inComic || comic.contains(it.box)) && (!best || it.ratio > best.ratio)) best = it;
     const vw = $('viewer'); if (vw && !vw.classList.contains('hidden') && vw._live) best = vw._live;
     if (best === active) return;
     stop(); if (best) start(best);
@@ -1767,3 +1772,77 @@ const Living = (() => {
   window.addEventListener('scroll', () => pick(), { passive: true, capture: true });
   return { attach, pick, stop, viewer(box, pic, words) { const vw = $('viewer'); if (!state.prefs.living) return; vw._live = { box, img: box.querySelector('img'), pic, fx: effectsFor(words), ratio: 1, parts: [], t0: performance.now() / 1000 }; pick(); }, closeViewer() { const vw = $('viewer'); vw._live = null; pick(); } };
 })();
+
+
+// ------------------------------------------------------------------ comic view
+// The story as comic pages: one panel per turn, narration in caption boxes, a line of dialogue in a speech
+// bubble, the player's action as a tag. Panel sizes follow the picture shape; turns without a picture
+// become text panels. Living pictures run on the panel most in view.
+function comicPanels(g) {
+  const out = [];
+  g.turns.forEach((t, i) => {
+    const v = cur(t); if (!v || !v.narrative) return;
+    const text = String(v.narrative).replace(/\s+/g, ' ').trim();
+    const quotes = [...text.matchAll(/["“]([^"”]{3,140})["”]/g)].map(m => m[1].trim());
+    const plain = text.replace(/["“][^"”]*["”]/g, '').replace(/\s+/g, ' ').trim();
+    const sents = plain.match(/[^.!?]+[.!?]+/g) || [plain];
+    let cap = ''; for (const s0 of sents) { if ((cap + s0).length > 150 && cap) break; cap += s0; }
+    out.push({ t, v, i, cap: cap.trim(), say: quotes[0] || '', action: t.action || '', pic: v.pic && v.pic.status === 'done' && v.pic.file ? v.pic : null });
+  });
+  return out;
+}
+function comicPages(panels) {
+  // 4 panel slots per page: a wide or tall picture takes a full row, square ones share a row
+  const pages = []; let cur0 = [], slots = 0;
+  panels.forEach(p => {
+    const full = !p.pic || (p.pic.wide !== false && (state.world.shape || 'wide') === 'wide') ;
+    const need = full ? 2 : 1;
+    if (slots + need > 4) { pages.push(cur0); cur0 = []; slots = 0; }
+    cur0.push(Object.assign(p, { full })); slots += need;
+  });
+  if (cur0.length) pages.push(cur0);
+  return pages;
+}
+function panelHtml(p) {
+  // keep faces clear: a head near the top moves the caption to the bottom and the bubble to the top
+  const headTop = ((p.pic && p.pic.people) || []).some(b => b[1] < 0.3);
+  const bubble = p.say ? `<div class="bubble${headTop ? ' top' : p.full ? '' : ' left'}">${esc(p.say)}</div>` : '';
+  const act = p.action ? `<div class="act">${esc(p.action.length > 60 ? p.action.slice(0, 57) + '…' : p.action)}</div>` : '';
+  if (!p.pic) return `<div class="panel text full"><div class="cap">${esc(p.cap)}</div></div>`;
+  return `<div class="panel ${p.full ? 'full' : ''}" data-turn="${esc(p.t.id)}"><img src="${picUrl(p.pic.file)}" alt="">${p.cap ? `<div class="cap${headTop ? ' bottom' : ''}">${esc(p.cap)}</div>` : ''}${bubble}${act}</div>`;
+}
+function openComic() {
+  const g = state.game; if (!g) return;
+  $('comic-title').textContent = g.title || 'Comic';
+  const panels = comicPanels(g);
+  const pages = comicPages(panels);
+  $('comic-pages').innerHTML = pages.length ? pages.map((pg, n) => `<div class="cpage">${pg.map(panelHtml).join('')}<div class="pno">${n + 1}</div></div>`).join('')
+    : '<div class="comic-empty">No story yet. Play a few turns first.</div>';
+  $('comic').classList.remove('hidden');
+  $('comic-pages').onscroll = () => Living.pick();
+  $('comic-pages').querySelectorAll('.panel[data-turn]').forEach(el => {
+    const p = panels.find(x => x.t.id === el.dataset.turn); if (!p) return;
+    const im = el.querySelector('img');
+    const fit = () => { if (im.naturalWidth && !el.classList.contains('text')) el.style.aspectRatio = im.naturalWidth + ' / ' + im.naturalHeight; };
+    if (im.complete) fit(); else im.addEventListener('load', fit, { once: true });
+    Living.attach(el, p.pic, (p.v.tags || '') + ' ' + (p.v.narrative || '').slice(0, 600));
+    im.onclick = () => openViewer(p.t);
+  });
+}
+function printComic() {
+  const g = state.game; if (!g) return;
+  const pages = comicPages(comicPanels(g));
+  const css = `body{margin:18px;font-family:sans-serif;background:#fff} h1{font-size:18pt;margin:0 0 10px}
+    .cpage{border:3px solid #222;padding:6px;margin:0 0 14px;display:grid;grid-template-columns:1fr 1fr;gap:6px;page-break-after:always}
+    .pno{grid-column:1/-1;text-align:right;font:700 8pt sans-serif;color:#888}
+    .panel{position:relative;border:2.5px solid #222;overflow:hidden;background:#eee}.panel.full{grid-column:1/-1}
+    .panel img{width:100%;display:block}.panel.text{padding:12px;background:#fff8e6}
+    .cap{position:absolute;left:6px;top:6px;max-width:78%;background:#fff6cf;border:2px solid #222;padding:4px 7px;font:600 9pt/1.3 "Comic Sans MS",sans-serif}
+    .panel.text .cap{position:static;max-width:100%}
+    .act{position:absolute;left:6px;bottom:6px;background:#222;color:#fff;padding:3px 7px;font:700 8pt sans-serif}
+    .bubble{position:absolute;right:8px;bottom:14px;max-width:64%;background:#fff;border:2px solid #222;border-radius:16px;padding:5px 9px;font:600 9pt/1.3 "Comic Sans MS",sans-serif}
+    .bubble.left{right:auto;left:8px;bottom:auto;top:46%}.bubble.top{bottom:auto;top:8px}.cap.bottom{top:auto;bottom:30px}`;
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${css}</style></head><body><h1>${esc(g.title)}</h1>` +
+    pages.map((pg, n) => `<div class="cpage">${pg.map(panelHtml).join('')}<div class="pno">${n + 1}</div></div>`).join('') + '</body></html>';
+  if (NATIVE) NATIVE.printStory(g.title + ' (comic)', html); else toast('PDF only works on the phone');
+}

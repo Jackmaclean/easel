@@ -18,6 +18,26 @@ object LoraLibrary {
 
     fun dir(context: Context): File = ModelStorage.loraDir(context)
 
+    /** True for SDXL LoRAs (Pony / Illustrious ones too), from the file's names and metadata. Cached by size. */
+    fun isSdxl(context: Context, f: File): Boolean {
+        val prefs = context.getSharedPreferences("easel_lora_base", Context.MODE_PRIVATE)
+        val key = f.name + ":" + f.length()
+        if (prefs.contains(key)) return prefs.getBoolean(key, false)
+        val r = runCatching {
+            java.io.RandomAccessFile(f, "r").use { raf ->
+                val lb = ByteArray(8); raf.readFully(lb)
+                var n = 0L; for (i in 7 downTo 0) n = (n shl 8) or (lb[i].toLong() and 0xFF)
+                if (n <= 0 || n > 50_000_000) return@use false
+                val hb = ByteArray(n.toInt()); raf.readFully(hb)
+                val h = String(hb)
+                h.contains("lora_te2_") || h.contains("input_blocks_7_1_transformer_blocks_") || h.contains("down_blocks_2_attentions_0_transformer_blocks_9") ||
+                    Regex("\"ss_base_model_version\"\\s*:\\s*\"[^\"]*(sdxl|xl)", RegexOption.IGNORE_CASE).containsMatchIn(h)
+            }
+        }.getOrDefault(false)
+        prefs.edit().putBoolean(key, r).apply()
+        return r
+    }
+
     fun list(context: Context): List<File> =
         dir(context).listFiles { f -> f.isFile && f.name.endsWith(".safetensors", true) }
             ?.sortedBy { it.name.lowercase() } ?: emptyList()

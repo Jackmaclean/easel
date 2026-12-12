@@ -17,12 +17,12 @@
 #include "PipelineSd15Cpu.hpp"
 #include "PipelineSd15Npu.hpp"
 #include "PipelineSdxlMnn.hpp"
-#include "SdxlImport.hpp"
 #include "QnnRuntime.hpp"
 #include "RequestParser.hpp"
 #include "SDUtils.hpp"
 #include "SafeTensor2MNN.hpp"
 #include "LoraRuntime.hpp"
+#include "SdxlImport.hpp"
 #include "EaselRemoveBg.hpp"
 #include "EaselSegment.hpp"
 #include "ControlNetConvert.hpp"
@@ -631,11 +631,10 @@ static void registerGenerateEndpoint(httplib::Server &svr, Pipeline *pipeline) {
           if (!sp.path.empty()) loras.push_back(sp);
         }
       }
-      // Easel: the runtime LoRA code is SD 1.5 only; SD 1.5 LoRAs on an SDXL UNet break it.
-      if (pipeline->isSdxl() && !loras.empty()) {
-        std::cout << "LoRA: " << loras.size() << " skipped (SDXL model)" << std::endl;
-        loras.clear();
-      }
+      // Easel: SDXL LoRAs are merged into a working copy of the UNet weights (SdxlImport.hpp), so the
+      // SD 1.5 runtime LoRA path below never sees them.
+      std::vector<lora_rt::LoraSpec> sdxlLoras;
+      if (pipeline->isSdxl()) { sdxlLoras.swap(loras); }
 
       std::cout << "Req Rcvd: P:" << req->prompt
                 << " NP:" << req->negative_prompt << " S:" << req->steps
@@ -651,14 +650,24 @@ static void registerGenerateEndpoint(httplib::Server &svr, Pipeline *pipeline) {
       res.set_header("Connection", "keep-alive");
       res.set_chunked_content_provider(
           "text/event-stream",
-          [pipeline, req, loras](intptr_t, httplib::DataSink &sink) -> bool {
+          [pipeline, req, loras, sdxlLoras](intptr_t, httplib::DataSink &sink) -> bool {
             try {
               std::lock_guard<std::mutex> generation_lock(g_generation_mutex);
-              applyRuntimeLoras(pipeline, loras, [&sink](const std::string &msg) {
+              auto st = [&sink](const std::string &msg) {
                 nlohmann::json p = {{"type", "status"}, {"message", msg}};
                 std::string ev = "event: status\ndata: " + p.dump() + "\n\n";
                 if (sink.is_writable()) sink.write(ev.c_str(), ev.size());
-              });
+              };
+              if (pipeline->isSdxl()) {
+                int n = 0;
+                auto t0 = std::chrono::steady_clock::now();
+                std::string w = easel_sdxl::loraPatch(pipeline->modelDir(), sdxlLoras, st, n);
+                pipeline->setSdxlUnetWeight(w);
+                if (n) std::cout << "LoRA (SDXL): " << sdxlLoras.size() << " file(s), " << n << " slots in "
+                                 << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count() << " ms" << std::endl;
+              } else {
+                applyRuntimeLoras(pipeline, loras, st);
+              }
               auto result = pipeline->generate(
                   *req, [&sink, &req](int s, int t, const std::string &img) {
                     nlohmann::json p = {

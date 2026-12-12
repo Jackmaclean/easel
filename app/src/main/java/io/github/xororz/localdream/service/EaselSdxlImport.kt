@@ -24,6 +24,14 @@ object EaselSdxlImport {
     private const val OUT_BYTES = 3_200_000_000L
     private val PREFER = listOf("mopMix_LomoXL", "PonyV6_Turbo_XL", "PMaster_Lightning_XL")
 
+    /** Puts the recipe in an SDXL model folder (the engine needs it for LoRAs). */
+    fun ensureRecipe(c: Context, modelDir: File) {
+        if (!File(modelDir, "SDXL").exists()) return
+        val f = File(modelDir, "sdxl_recipe.tsv")
+        val bytes = c.assets.open("sdxl/sdxl_recipe.tsv").use { it.readBytes() }
+        if (!f.exists() || f.length() != bytes.size.toLong()) runCatching { f.writeBytes(bytes) }
+    }
+
     /** True when the safetensors header keys are an SDXL checkpoint. */
     fun isSdxl(keys: Collection<String>) =
         keys.any { it.startsWith("conditioner.embedders.1") } && keys.any { it.startsWith("model.diffusion_model.label_emb") }

@@ -251,3 +251,25 @@ canvas.live { position: absolute; inset: 0; width: 100%; height: 100%; pointer-e
 .castrow .avatar img { width: 100%; height: 100%; object-fit: cover; }
 .castrow b { flex: 1; font-size: .9rem; }
 .castrow .small { font-size: .78rem; display: flex; align-items: center; gap: 3px; }
+
+/* comic view (light) */
+.comic { position: fixed; inset: 0; z-index: 35; background: #f3efe6; display: flex; flex-direction: column; }
+.comicbar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: #fffdf8; border-bottom: 1px solid #e4dccb; }
+.comicbar b { flex: 1; font-size: 1.05rem; }
+.comic-pages { flex: 1; overflow-y: auto; padding: 12px 10px 40px; }
+.cpage { background: #fff; border: 3px solid #222; border-radius: 4px; padding: 6px; margin: 0 auto 16px; max-width: 720px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+.cpage .pno { grid-column: 1 / -1; text-align: right; font: 700 .7rem sans-serif; color: #888; }
+.panel { position: relative; border: 2.5px solid #222; overflow: hidden; background: #ece6d8; min-height: 120px; }
+.panel.full { grid-column: 1 / -1; }
+.panel img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.panel.text { display: flex; align-items: center; justify-content: center; padding: 14px; background: #fff8e6; }
+.cap { position: absolute; left: 6px; top: 6px; max-width: 78%; background: #fff6cf; border: 2px solid #222; padding: 4px 7px; font: 600 .74rem/1.3 "Comic Sans MS", "Comic Neue", "Chalkboard SE", sans-serif; color: #222; text-transform: none; box-shadow: 2px 2px 0 rgba(0,0,0,.25); z-index: 3; }
+.panel.text .cap { position: static; max-width: 100%; font-size: .85rem; }
+.act { position: absolute; left: 6px; bottom: 6px; max-width: 70%; background: #222; color: #fff; padding: 3px 7px; font: 700 .7rem sans-serif; z-index: 3; }
+.bubble { position: absolute; right: 8px; bottom: 14px; max-width: 64%; background: #fff; border: 2px solid #222; border-radius: 18px; padding: 6px 10px; font: 600 .76rem/1.3 "Comic Sans MS", "Comic Neue", "Chalkboard SE", sans-serif; color: #111; z-index: 3; }
+.bubble::after { content: ""; position: absolute; left: 22%; bottom: -11px; border: 6px solid transparent; border-top: 9px solid #222; }
+.bubble.left { right: auto; left: 8px; bottom: auto; top: 46%; }
+.comic-empty { text-align: center; color: #777; padding: 40px 10px; }
+.cap.bottom { top: auto; bottom: 30px; }
+.bubble.top { bottom: auto; top: 8px; }
+.bubble.top::after { bottom: auto; top: -11px; border-top-color: transparent; border-bottom: 9px solid #222; }

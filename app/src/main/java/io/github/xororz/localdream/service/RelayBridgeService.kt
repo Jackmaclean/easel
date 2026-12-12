@@ -367,7 +367,7 @@ class RelayBridgeService : Service() {
             ?.let { EaselTools.renderSvg(it, width, height, android.graphics.Color.BLACK) }
         // SDXL runs without LoRAs in this engine: leave them out instead of failing the job
         val sdxl = io.github.xororz.localdream.data.EaselModels.isSdxl(this, model)
-        val loras = if (sdxl) null else parseLoras(p)
+        val loras = parseLoras(p)   // SDXL LoRAs are merged by the engine; SD 1.5 ones are skipped there
         var usedControlMode: String? = null
         // ControlNet: the source picture becomes the control picture (and only that, unless asked)
         val ctrlType = p.optString("control_type").takeIf { it.isNotBlank() }
@@ -760,7 +760,7 @@ class RelayBridgeService : Service() {
             io.github.xororz.localdream.data.ModelRepository.getInstance(this).refreshAllModels()
             return null to JSONObject().put("installed", true).put("model_id", modelId).put("type", if (sdxl) "sdxl" else "sd15")
                 .put("size_mb", io.github.xororz.localdream.data.EaselModels.sizeBytes(this, modelId) / 1_000_000)
-                .put("note", if (sdxl) "SDXL runs on CPU/GPU here; no LoRAs; draw at 1024 (e.g. 1024x1024, 1024x768)" else "")
+                .put("note", if (sdxl) "SDXL runs on CPU here; SDXL LoRAs work (SD 1.5 ones are skipped); draw at 1024 (e.g. 1024x1024, 1024x768)" else "")
         } catch (e: Exception) {
             tmp.deleteRecursively()
             throw IllegalStateException("zip install failed after ${bytes / 1_000_000} MB: ${e.message}")

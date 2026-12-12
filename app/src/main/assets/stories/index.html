@@ -45,6 +45,7 @@
       <div id="chat-title" class="chat-title">Story</div>
       <div id="chat-sub" class="chat-sub"></div>
     </div>
+    <button class="icon-btn" id="comic-btn" title="Comic view">📖</button>
     <button class="icon-btn" id="sheet-btn" title="Character sheet">👤</button>
     <button class="icon-btn" id="menu-btn" title="Menu">⋮</button>
   </header>
@@ -277,6 +278,12 @@
 </div>
 
 <!-- ============ Picture viewer ============ -->
+<div id="comic" class="comic hidden">
+  <header class="comicbar"><button class="icon-btn" id="comic-close">←</button><b id="comic-title">Comic</b>
+    <button class="soft-btn" id="comic-pdf">📄 PDF</button></header>
+  <div id="comic-pages" class="comic-pages"></div>
+</div>
+
 <div id="viewer" class="viewer hidden">
   <img id="viewer-img" alt="">
   <div id="viewer-info" class="viewer-info"></div>

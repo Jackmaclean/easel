@@ -349,6 +349,9 @@ class Pipeline {
  public:
   // Easel runtime LoRA hooks (only the SD 1.5 CPU/GPU pipeline supports it).
   virtual bool supportsRuntimeLora() const { return false; }
+  // Easel: SDXL MNN loads its UNet weights from this file when set ("" = the model's own).
+  virtual void setSdxlUnetWeight(const std::string &) {}
+  const std::string &modelDir() const { return model_dir_; }
   virtual void setLoraWeights(const std::string &, const std::string &) {}
   virtual std::string loraClipPath() const { return ""; }
   virtual std::string loraUnetPath() const { return ""; }
