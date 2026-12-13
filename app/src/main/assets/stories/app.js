@@ -1027,6 +1027,7 @@ function paintJob(payload, onMsg, label, key) {
 function renderPainting() {
   const box = $('painting');
   const active = painting.jobs.find(j => j.state === 'painting') || painting.jobs[0];
+  document.body.classList.toggle('has-painting', !!active);   // makes room below the bar, so it covers nothing
   if (!active) { box.classList.add('hidden'); return; }
   const waiting = painting.jobs.length - 1;
   $('painting-text').textContent = `${active.icon || '🎨'} ${active.label} · ${active.state === 'waiting' ? 'waiting' : friendlyMsg(active.msg)}${waiting > 0 ? ` (+${waiting} waiting)` : ''}`;

@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.76"
+private const val WHATS_NEW_VERSION = "1.77"
 private val WHATS_NEW = listOf(
+    "New in 1.77" to "Stories: the progress bar at the top no longer covers the first story, world or lines of text.",
     "New in 1.76" to "Pose control now works with any SDXL model: the engine makes the pose graph from the model itself. \"Give her a gown\" is read as a change of clothes, not as a new object. A picture made in Easel keeps its own model for edits; only a photo opened from the phone gets a model by its look.",
     "New in 1.75" to "Pose control for SDXL edits (first test build). Edit screen: tap \"Keep pose: get it\" (316 MB, one time). Then an edit of a person holds the head, limbs and proportions while the clothes change. Works on square 1024 pictures, with models Easel imported.",
     "New in 1.74" to "Story pictures: tap a picture to see the time each stage took. With two people in view, the place and the objects now go first in the picture words, so they are not dropped.",
