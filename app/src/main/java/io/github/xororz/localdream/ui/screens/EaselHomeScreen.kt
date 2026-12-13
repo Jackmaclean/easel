@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.83"
+private const val WHATS_NEW_VERSION = "1.84"
 private val WHATS_NEW = listOf(
+    "New in 1.84" to "Opening Easel or Stories no longer wakes the home server. The server is only used, and its models only held in memory, when a job really needs it (a story turn, an edit).",
     "New in 1.83" to "The home server is now the default for Easel and Stories. The phone's own language model is used only when the home server is not detected, and then a message says so. Opening Easel or Stories wakes the home server, and a keeper on the home computer holds the models in memory for 20 minutes after each use.",
     "New in 1.82" to "From a test on the home server: the picture sent to the vision model is now smaller (640, was 896), which saves about 16 seconds per edit with areas just as good. Two planner fixes: a bikini takes the whole body area, and a bare phrase like \"rainbow sundress\" is read as new clothes.",
     "New in 1.81" to "With the home server on, the language model now decides if an edit is about clothing and which part of the body the new clothing covers. So any clothing word works. The fixed word list is only used when the home server is off.",
@@ -172,7 +173,6 @@ fun EaselHomeScreen(navController: NavController) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     // ---- What's new (once per version)
     val ctxNews = LocalContext.current
-    androidx.compose.runtime.LaunchedEffect(Unit) { io.github.xororz.localdream.data.EaselHome.warm(ctxNews) }   // wake the home server
     val homePrefs = remember { ctxNews.getSharedPreferences("easel_home", android.content.Context.MODE_PRIVATE) }
     var showNews by remember { mutableStateOf(homePrefs.getString("seen_news", null) != WHATS_NEW_VERSION) }
     if (showNews) {

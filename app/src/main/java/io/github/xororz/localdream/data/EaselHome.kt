@@ -83,6 +83,7 @@ object EaselHome {
 
     @Volatile private var warmedAt = 0L
     /**
+     * NOT CALLED since 1.84: the user wants the home server touched only when a job needs it, not when an app is open.
      * Wakes the home server: one tiny question to the language model and one to the vision model, in the background.
      * The keeper on the home computer then holds the models in memory for its warm time. At most once in 4 minutes.
      */
