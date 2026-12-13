@@ -1438,7 +1438,21 @@ function readStyleEditors() {
 function renderHome() {
   const h = (engineStatus().home) || {};
   $('s-home-on').checked = !!h.on;
-  $('s-home-url').value = h.url || '';
+  const us = String(h.url || '').split(/[\s,;]+/).filter(Boolean);
+  $('s-home-url').value = us[0] || '';
+  $('s-home-url2').value = us.slice(1).join(' ');
+  $('s-home-paste').value = '';
+  $('s-home-paste').oninput = () => {
+    const t = $('s-home-paste').value;
+    const found = t.match(/https?:\/\/[^\s<>]+/g) || [];
+    const lan = found.find(u => /\/\/(192\.168|10\.|172\.)/.test(u)), away = found.find(u => u !== lan);
+    const k = t.match(/Key:\s*(\S+)/i);
+    if (lan) $('s-home-url').value = lan;
+    if (away) $('s-home-url2').value = away;
+    if (!lan && !away && found[0]) $('s-home-url').value = found[0];
+    if (k) $('s-home-key').value = k[1];
+    if (found.length || k) { $('s-home-on').checked = true; $('s-home-result').textContent = 'Filled in. Tap Save and test.'; }
+  };
   $('s-home-model').value = h.model || '';
   $('s-home-key').value = '';
   $('s-home-key').placeholder = h.has_key ? 'A key is saved. Leave empty to keep it.' : 'Paste the key from the server setup';
@@ -1447,11 +1461,11 @@ function renderHome() {
     const key = $('s-home-key').value.trim();
     const out = $('s-home-result'); out.textContent = 'Saving and testing… the first answer can take a minute.';
     try {
-      await nativeCall('homeSave', { url: $('s-home-url').value.trim(), key, keep_key: !key, model: $('s-home-model').value.trim(), on: $('s-home-on').checked });
+      await nativeCall('homeSave', { url: [$('s-home-url').value.trim(), $('s-home-url2').value.trim()].filter(Boolean).join('\n'), key, keep_key: !key, model: $('s-home-model').value.trim(), on: $('s-home-on').checked });
       engineStatus(true);
       if (!$('s-home-on').checked) { out.textContent = 'Saved. The home server is off; the story AI on the phone is used.'; return; }
       const r = await nativeCall('homeTest', {});
-      out.textContent = r.ok ? `Works. Model: ${r.model || 'unknown'} · reply in ${(r.chat_ms / 1000).toFixed(1)} s: “${r.reply}”` : 'Not working: ' + r.error;
+      out.textContent = r.ok ? `Works${r.via ? ' through ' + r.via : ''}. Model: ${r.model || 'unknown'} · reply in ${(r.chat_ms / 1000).toFixed(1)} s: “${r.reply}”` : 'Not working: ' + r.error;
     } catch (e) { out.textContent = 'Could not save: ' + e.message; }
   };
 }

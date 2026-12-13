@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.56"
+private const val WHATS_NEW_VERSION = "1.57"
 private val WHATS_NEW = listOf(
+    "New in 1.57" to "Home server: two addresses (home Wi-Fi and away). Stories uses whichever one answers, so you never retype it. Paste the setup text once and the boxes fill themselves.",
     "New in 1.56" to "Home server: Stories Settings now has a Home server box. Point it at your own computer (llama.cpp or any OpenAI-style server, over home Wi-Fi or Tailscale) and the story writer and the Easel helpers run there, with the phone model as the fallback. Bigger, smarter, free.",
     "New in 1.55" to "No content limits in Easel Stories. The Big (7B) and Smart (3B) story AIs are now unrestricted builds (download them again in Settings; the old standard ones can be deleted in Storage). The writer prompt no longer holds back adult scenes, imported worlds no longer get a general-audience rule, and Add fully clothed is off by default. All of it stays editable. Only two child-safety rules are fixed.",
     "New in 1.54" to "SDXL LoRAs: SDXL, Pony and Illustrious LoRAs now work on SDXL models (Easel mixes them into a working copy; first use of a model takes a minute). Easel Stories comic view (📖 in the story bar): pages of panels with captions, speech bubbles and moving pictures, and a comic PDF.",

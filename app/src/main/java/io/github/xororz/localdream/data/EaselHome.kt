@@ -16,17 +16,47 @@ object EaselHome {
     private const val TAG = "EaselHome"
     private fun prefs(c: Context) = c.getSharedPreferences("easel_home", Context.MODE_PRIVATE)
 
-    fun url(c: Context): String {
-        var u = prefs(c).getString("url", "")!!.trim().trimEnd('/')
+    private fun norm(x: String): String {
+        var u = x.trim().trimEnd('/')
         if (u.isNotEmpty() && !u.startsWith("http://") && !u.startsWith("https://")) u = "http://$u"
         return u
     }
+    /** All saved addresses (1.57: several allowed, e.g. home Wi-Fi and Tailscale). */
+    fun urls(c: Context): List<String> =
+        prefs(c).getString("url", "")!!.split(Regex("[\\s,;]+")).map { norm(it) }.filter { it.isNotEmpty() }.distinct()
+
+    @Volatile private var picked: String? = null
+    @Volatile private var pickedAt = 0L
+    private fun forget() { picked = null; pickedAt = 0L }
+
+    /** The address that answers right now: the last good one first, then the others. Any HTTP answer counts. */
+    fun url(c: Context): String {
+        val all = urls(c)
+        if (all.size <= 1) return all.firstOrNull() ?: ""
+        picked?.let { if (it in all && System.currentTimeMillis() - pickedAt < 120_000) return it }
+        val last = prefs(c).getString("last_ok", "")
+        val order = all.sortedBy { if (it == last) 0 else 1 }
+        for (u in order) {
+            try {
+                val conn = URL("$u/v1/models").openConnection() as HttpURLConnection
+                conn.connectTimeout = 2500; conn.readTimeout = 5000
+                if (key(c).isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer " + key(c))
+                conn.responseCode
+                conn.disconnect()
+                picked = u; pickedAt = System.currentTimeMillis()
+                prefs(c).edit().putString("last_ok", u).apply()
+                return u
+            } catch (e: Exception) { Log.i(TAG, "no answer from $u: ${e.message}") }
+        }
+        return order.first()
+    }
     fun key(c: Context) = prefs(c).getString("key", "")!!.trim()
     fun model(c: Context) = prefs(c).getString("model", "")!!.trim()
-    fun enabled(c: Context) = prefs(c).getBoolean("on", false) && url(c).isNotEmpty()
+    fun enabled(c: Context) = prefs(c).getBoolean("on", false) && urls(c).isNotEmpty()
 
     fun save(c: Context, url: String, key: String, model: String, on: Boolean) {
         prefs(c).edit().putString("url", url.trim()).putString("key", key.trim()).putString("model", model.trim()).putBoolean("on", on).apply()
+        forget()
     }
 
     /** Settings for the page (the key is never sent back, only whether one is set). */
@@ -69,15 +99,17 @@ object EaselHome {
             val text = JSONObject(body).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "")
             text.replace(Regex("<think>.*?</think>", RegexOption.DOT_MATCHES_ALL), "").trim().ifEmpty { null }
         } catch (e: Exception) {
-            Log.w(TAG, "home server chat failed: ${e.message}"); null
+            Log.w(TAG, "home server chat failed: ${e.message}"); forget(); null
         }
     }
 
     /** Checks the saved server: reachable, key accepted, a short answer, and the speed. */
     fun test(c: Context): JSONObject {
         val out = JSONObject()
-        if (url(c).isEmpty()) return out.put("ok", false).put("error", "No server address saved yet.")
+        if (urls(c).isEmpty()) return out.put("ok", false).put("error", "No server address saved yet.")
+        forget()
         try {
+            out.put("via", url(c))
             val t0 = System.currentTimeMillis()
             val conn = open(c, "/v1/models", 6000, 15000)
             val code = conn.responseCode
