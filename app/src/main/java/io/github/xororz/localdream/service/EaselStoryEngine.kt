@@ -671,7 +671,7 @@ object EaselStoryEngine {
                                 val b = found.box
                                 // a color change starts from the area already tinted to the new color (see EaselEdit.prepColor)
                                 val tinted = if (ep.op == "edit") EaselEdit.prepColor(fitted, found.mask, ep.paint) else fitted
-                                if (tinted !== fitted) editNote += " (area tinted first)"
+                                if (tinted !== fitted) editNote += if (EaselEdit.prepKind(ep.paint) == "tint") " (area tinted first)" else " (old color removed first)"
                                 val side0 = maxOf(b.x2 - b.x1, b.y2 - b.y1)
                                 if (side0 < minOf(width, height) * 0.6f) {
                                     // 1.61: a small thing is repainted zoomed in (a square around it, painted at full size, pasted back),

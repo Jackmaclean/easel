@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.66"
+private const val WHATS_NEW_VERSION = "1.67"
 private val WHATS_NEW = listOf(
+    "New in 1.67" to "Edits with several colors, a pattern or a new material (red and teal, rainbow, leather, chainmail, lace) first take the old color out of the area, so it does not leak into the new look.",
     "New in 1.66" to "Color changes now work: the area is tinted to the new color before the repaint, so a green tunic asked to be red comes out red.",
     "New in 1.65" to "Claude can now run the real edit pipeline through the link (edit_with_words), to test edits end to end before a build reaches you.",
     "New in 1.64" to "Easel\u2019s editor now always uses the home server when it is on: it plans the edit and finds the thing by sight, even when the phone has no language model of its own. The Done line says who planned and who found it.",

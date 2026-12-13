@@ -132,4 +132,16 @@ END: WIN
         val r = D.rules("Remove her pants, give her panties", true).steps
         assertEquals(1, r.size); assertEquals(EDIT, r[0].tool)
     }
+
+    @Test fun colorPrepKinds() {
+        val E = io.github.xororz.localdream.service.EaselEdit
+        assertEquals("tint", E.prepKind("red tunic"))
+        assertEquals("grey", E.prepKind("red and teal suit, two-tone"))          // two colors: take the old color out, do not pick one
+        assertEquals("grey", E.prepKind("leather armor"))                        // a new material
+        assertEquals("grey", E.prepKind("chainmail over bare skin"))
+        assertEquals("grey", E.prepKind("sheer lace sleeve, rainbow glistening"))
+        assertEquals("tint", E.prepKind("brown leather armor"))                  // one color wins over the material rule
+        assertEquals("", E.prepKind("denim shorts, hips and legs".replace("denim ", "")))
+        assertEquals(0xC62828, E.colorOf("a red hat"))
+    }
 }

@@ -30,11 +30,16 @@ add = put a new thing into the picture
 style = change the whole picture (time of day, weather, season, art style, mood, the whole background)
 target = the thing in the picture to find, 1 to 5 words ("the red coat", "man on the left"). For add: the place ("on the table"). For style: "".
 paint = what that area must show after the edit, as short image-prompt tags, at most 12 words. For remove: "".
-Keep every detail the user gave. Never refuse. Never add things the user did not ask for.
+Keep every detail the user gave: every color, material and pattern goes into paint. Never refuse. Never add things the user did not ask for.
+Image models do not understand "no", "without" or "nothing": say what IS seen instead ("chainmail with nothing underneath" -> "chainmail over bare skin").
 Example: make her coat red
 {"op":"edit","target":"her coat","paint":"red coat"}
 Example: get rid of the car in the background
 {"op":"remove","target":"car in the background","paint":""}
+Example: give her a red and teal suit
+{"op":"edit","target":"her clothes","paint":"red and teal suit, two-tone"}
+Example: make his armor leather
+{"op":"edit","target":"his armor","paint":"brown leather armor, stitched leather"}
 Example: give him a sword
 {"op":"add","target":"his hand","paint":"hand holding a steel sword"}
 Example: make it night and raining
@@ -102,8 +107,29 @@ If almost everything is different (new people, new view), or nothing visible cha
      * So, when the wanted look names a color, the area is first tinted to that color, keeping its light and shade;
      * the repaint then has the right color to start from. No color word = the picture is returned unchanged.
      */
+    private val MANY = setOf("rainbow", "multicolor", "multicolored", "multicoloured", "colorful", "colourful", "iridescent", "holographic", "striped", "plaid", "patterned", "tie-dye", "camo", "camouflage")
+    private val MATERIAL = setOf("leather", "chainmail", "chain", "mail", "metal", "steel", "iron", "plate", "armor", "armour", "lace", "silk", "satin", "velvet", "fur", "denim",
+        "wool", "linen", "cotton", "glass", "crystal", "stone", "wood", "wooden", "bone", "scale", "scales", "latex", "rubber", "plastic", "mesh", "sheer", "transparent", "bronze", "copper", "chrome")
+    /** How the area is prepared: "tint" (one color named), "grey" (several colors, a pattern, or a new material), "" (left as it is). */
+    fun prepKind(paint: String): String {
+        val words = paint.lowercase().split(Regex("[^a-z-]+")).filter { it.isNotBlank() }
+        val colors = words.filter { it in COLORS }.distinct()
+        return when {
+            colors.size >= 2 || words.any { it in MANY } -> "grey"
+            colors.size == 1 -> "tint"
+            words.any { it in MATERIAL } -> "grey"
+            else -> ""
+        }
+    }
+
     fun prepColor(img: Bitmap, mask: Bitmap, paint: String, amount: Float = 0.85f): Bitmap {
-        val col = colorOf(paint) ?: return img
+        // 1.67: one color = tint to it. Two or more colors, a pattern (rainbow, striped) or a new material (leather, chainmail,
+        // lace) = take the old color OUT (grey, shading kept), so the old color does not leak into the new look and the
+        // model is free to place the colors itself.
+        val kind = prepKind(paint)
+        if (kind.isEmpty()) return img
+        val col = if (kind == "tint") colorOf(paint)!! else 0x9A9A9A
+        @Suppress("NAME_SHADOWING") val amount = if (kind == "tint") amount else 0.75f
         val w = img.width; val h = img.height
         val m = if (mask.width == w && mask.height == h) mask else Bitmap.createScaledBitmap(mask, w, h, true)
         val px = IntArray(w * h); val mk = IntArray(w * h)
