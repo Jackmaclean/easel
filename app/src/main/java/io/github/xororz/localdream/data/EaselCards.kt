@@ -116,7 +116,7 @@ object EaselCards {
         fun c(cats: List<String>, w: Float, notes: String) = Card(name, "lora", cats, weight = w, notes = notes)
         fun t(cats: List<String>, w: Float, trig: String, notes: String) = Card(name, "lora", cats, weight = w, triggers = trig, notes = notes)
         return when {
-            "ponyxl" in k || "sdxl" in k || "flux" in k -> c(emptyList(), 0.7f, "Made for a different base model (not SD 1.5): it does nothing here. Delete it.")
+            "flux" in k -> c(emptyList(), 0.7f, "Made for Flux: it does nothing here. Delete it.")
             k == "goodhands" -> t(listOf("hands"), 0.7f, "good hands", "Better hands")
             k == "detailedeyes" -> t(listOf("portrait", "people"), 0.5f, "", "Sharper eyes")
             k == "eyesfaceskin" -> t(listOf("portrait", "photo"), 0.5f, "", "Eyes, face and skin detail")

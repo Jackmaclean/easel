@@ -149,7 +149,7 @@
       <div id="f-shape" class="chips"></div>
       <label>Picture model</label>
       <select id="f-model"></select>
-      <label class="check"><input type="checkbox" id="f-fast" checked> Fast pictures (about 30–60 s)</label>
+      <input type="checkbox" id="f-fast" checked style="display:none">
       <label class="check"><input type="checkbox" id="f-face" checked> Fix faces</label>
     </section>
   </div>
@@ -196,7 +196,8 @@
       <label class="row"><input type="checkbox" id="s-living"> Scene pictures move gently (breathing, sway, camera drift, weather)</label>
       <label>Movement</label>
       <select id="s-living-k"><option value="0.6">Subtle</option><option value="1">Normal</option><option value="1.6">Strong</option></select>
-      <label class="row"><input type="checkbox" id="s-sdxl-face"> Fix faces on SDXL pictures too (adds about 5 minutes a picture)</label>
+      <label class="row"><input type="checkbox" id="s-face-all"> Fix every face, not only small ones (adds about 4 minutes a picture)</label>
+      <input type="checkbox" id="s-sdxl-face" style="display:none">
       <h3>Same place, same look</h3>
       <label class="row"><input type="checkbox" id="s-same-place"> When the story stays in the same place, start the next picture from the last one</label>
       <label>How much the next picture may change (0.3 = almost the same, 0.7 = default, 0.95 = all new)</label>
@@ -207,8 +208,7 @@
       <select id="s-cast-mode"><option value="edges">Edges only: the character stays your exact picture (default)</option><option value="whole">Whole character lightly: fits the art style more, faces can change</option></select>
       <label>Blend strength (0 = paste only, 0.3 = default)</label>
       <input id="s-cast-blend" type="number" min="0" max="0.8" step="0.05">
-      <h3>Auto picture engine</h3>
-      <select id="s-auto-engine"><option value="sdxl">SDXL first (best pictures, about 4 min each)</option><option value="sd15">SD 1.5 only (fast, LoRAs, face fix)</option><option value="any">Any (model cards decide)</option></select>
+      <select id="s-auto-engine" style="display:none"><option value="sdxl">SDXL first (best pictures, about 4 min each)</option><option value="sd15">SD 1.5 only (fast, LoRAs, face fix)</option><option value="any">Any (model cards decide)</option></select>
       <h3>Safety words</h3>
       <label>When to add them</label>
       <select id="s-safety-mode"><option value="explicit">Only sexual or nude pictures (default)</option><option value="always">Every picture</option><option value="off">Never</option></select>
@@ -227,18 +227,17 @@
 
     <section class="card">
       <h4>Pictures: settings</h4>
-      <label>Fast pictures (when a world has Fast pictures on)</label>
-      <div class="row2"><span>Steps</span><input type="number" id="s-fast-steps" min="4" max="16"><span>CFG</span><input type="number" id="s-fast-cfg" min="1" max="3" step="0.1"></div>
-      <label class="check"><input type="checkbox" id="s-use-card"> Normal pictures use each model's own card settings</label>
-      <div id="s-manual">
+      <div style="display:none"><input type="number" id="s-fast-steps"><input type="number" id="s-fast-cfg"></div>
+      <label class="check"><input type="checkbox" id="s-use-card"> Use each model's own card settings (steps, CFG, scheduler)</label>
+      <div style="display:none"><div id="s-manual">
         <div class="row2"><span>Steps</span><input type="number" id="s-steps" min="4" max="60"><span>CFG</span><input type="number" id="s-cfg" min="1" max="15" step="0.5"></div>
         <label>Scheduler</label>
         <select id="s-scheduler"></select>
-      </div>
-      <label class="check"><input type="checkbox" id="s-face"> Fix faces (SD 1.5 pictures)</label>
-      <label>SDXL pictures (when a world's Picture model is an SDXL model; SDXL takes no LoRAs)</label>
+      </div></div>
+      <label class="check"><input type="checkbox" id="s-face"> Fix faces (small or far-away faces are repainted; adds about 4 minutes when it runs)</label>
+      <label>Settings for a model whose card has none (or when the box above is off)</label>
       <div class="row2"><span>Steps</span><input type="number" id="s-sdxl-steps" min="1" max="40"><span>CFG</span><input type="number" id="s-sdxl-cfg" min="1" max="12" step="0.1"></div>
-      <label>SDXL scheduler</label>
+      <label>Scheduler</label>
       <select id="s-sdxl-scheduler"></select>
     </section>
 

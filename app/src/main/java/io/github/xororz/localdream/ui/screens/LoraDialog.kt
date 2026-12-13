@@ -187,7 +187,7 @@ fun LoraDialog(onDismiss: () -> Unit) {
                 HorizontalDivider()
                 Text("LoRAs", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Tick LoRAs to use. They work with every SD 1.5 GPU/CPU model. " +
+                    "Tick LoRAs to use. SDXL, Pony and Illustrious LoRAs work with your SDXL models; old SD 1.5 LoRAs are skipped. " +
                         "Changing the set takes a few seconds before the next image.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

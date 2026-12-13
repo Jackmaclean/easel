@@ -530,15 +530,17 @@ object EaselStoryEngine {
         // sd15 = SD 1.5 only (fast, LoRAs, face fix), any = let the model cards decide.
         val autoEngine = set.optString("auto_engine", "sdxl")
         val xl = models.filter { EaselModels.isSdxl(c, it.first) }
+        // 1.60: Stories paints with SDXL models only (an old SD 1.5 model is used only when no SDXL model is installed)
         val pool = when {
-            fixed != null -> models.filter { it.first == fixed }
-            autoEngine == "sdxl" -> xl.ifEmpty { models }
-            autoEngine == "sd15" -> models.filter { !EaselModels.isSdxl(c, it.first) }.ifEmpty { models }
-            else -> models
+            fixed != null && (xl.isEmpty() || xl.any { it.first == fixed }) -> models.filter { it.first == fixed }
+            else -> xl.ifEmpty { models }
         }
+        val poolIsXl = xl.isNotEmpty()
         val skip = set.optString("skip_loras").split(',', '\n').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
         val loraPool = if (set.optBoolean("loras_auto", true))
             LoraLibrary.names(c).filter { n -> !n.lowercase().contains("lcm") && !skipByWords(n, set.optString("skip_lora_words", SKIP_LORA_WORDS)) && n.lowercase() !in skip }
+                // only LoRAs that fit the model kind are offered to the planner, so none of the picked ones is wasted
+                .filter { n -> !poolIsXl || LoraLibrary.resolve(c, n)?.let { LoraLibrary.isSdxl(c, it) } == true }
             else emptyList()
         val plan = EaselCards.plan(c, prompt0, pool, serving, loraPool, 20, 7f, "dpm_karras")
             ?: throw IllegalStateException("Easel could not plan the picture.")
@@ -546,7 +548,7 @@ object EaselStoryEngine {
         val kept = plan.loras.take(maxLoras)
         var prompt = prompt0
         // trigger words only when every planned LoRA is used (they are not tied to one LoRA)
-        if (!EaselModels.isSdxl(c, plan.modelId) && kept.size == plan.loras.size && plan.triggers.isNotEmpty()) prompt += ", " + plan.triggers.take(3).joinToString(", ")
+        if (kept.size == plan.loras.size && plan.triggers.isNotEmpty()) prompt += ", " + plan.triggers.take(3).joinToString(", ")
         val loras = JSONArray()
         kept.forEach { (n, wt) -> loras.put(JSONObject().put("name", n).put("weight", wt.toDouble())) }
         var steps = plan.steps; var cfg = plan.cfg; var sch = plan.scheduler
@@ -669,7 +671,9 @@ object EaselStoryEngine {
             // Face fix, same as Easel's Create screen: find faces (or, when a face is too broken to be found,
             // the heads of people), sharpen the crop with the upscaler, and repaint only an oval over the face
             // with a face-only prompt. SDXL draws faces well at 1024 and a second SDXL pass costs minutes: skipped there.
-            if ((!isSdxl || set.optBoolean("sdxl_face", false)) && w.optBoolean("face", true) && set.optBoolean("face", true)) {
+            // 1.60: the face fix runs on SDXL too. SDXL paints near faces well, so there only small or far-away faces are
+            // repainted (each one costs a second pass); "face_all" in the settings repaints every face.
+            if (w.optBoolean("face", true) && set.optBoolean("face", true)) {
                 val key = w.optString("style")
                 val ov = set.optJSONObject("styles")?.optJSONObject(key) ?: w.optJSONObject("style_overrides")?.optJSONObject(key)
                 val styleWords = ov?.optString("words")?.takeIf { ov.has("words") } ?: STYLES[key] ?: ""
@@ -683,6 +687,8 @@ object EaselStoryEngine {
                 val boxes = EaselTools.findFaces(img).take(2).map { EaselTools.faceBoxAspect(it, img.width, img.height) }
                     .filter { it.width() <= img.width * 0.7f }
                     .ifEmpty { headBoxes(c, img, width, height) }
+                    .filter { !isSdxl || set.optBoolean("face_all", false) || it.width() <= img.width * 0.3f }
+                    .let { if (isSdxl) it.take(1) else it }
                 for (box in boxes) {
                     if (cancelled) break
                     progress("Fixing a face")

@@ -9,7 +9,7 @@ object EaselToolSchemas {
 [
  {
   "name": "generate_image",
-  "description": "Generate images on Geoffrey's phone (Easel, local SD 1.5 + runtime LoRAs). ~1.5-2 min per 512x512 image on GPU. Waits up to wait_seconds, else returns job_id for get_image. Prompts: SD 1.5 keyword style, most important first, max ~75 tokens; nothing is added to the prompt. SD 1.5 cannot draw readable text: make text-free art. Inputs for img2img/inpaint: init_job_id (earlier result, relay side), source_job_id (phone cache, also batch items 'JOBID_N'), init_svg (SVG markup you write: a sketch/layout the model paints over), init_url, or init_image_b64. Masks (white = repaint): mask_rects/mask_ellipses/mask_polygons (pixels) or mask_svg. Post steps run in this order: seamless, face_fix, upscale, transparent, trim, out_width/out_height (+pad, pixel), palette. batch_count>1 returns one contact sheet labelled by seed (cheap scouting; use scheduler lcm only with an LCM LoRA). Every result is saved on the phone in Pictures/Easel/Claude.",
+  "description": "Generate images on Geoffrey's phone (Easel, local SDXL models + SDXL LoRAs, CPU, use_gpu=false). About 4-7 min per 1024 image; use each model's card settings (get_cards). Waits up to wait_seconds, else returns job_id for get_image. Prompts: SD 1.5 keyword style, most important first, max ~75 tokens; nothing is added to the prompt. SD 1.5 cannot draw readable text: make text-free art. Inputs for img2img/inpaint: init_job_id (earlier result, relay side), source_job_id (phone cache, also batch items 'JOBID_N'), init_svg (SVG markup you write: a sketch/layout the model paints over), init_url, or init_image_b64. Masks (white = repaint): mask_rects/mask_ellipses/mask_polygons (pixels) or mask_svg. Post steps run in this order: seamless, face_fix, upscale, transparent, trim, out_width/out_height (+pad, pixel), palette. batch_count>1 returns one contact sheet labelled by seed (cheap scouting; use scheduler lcm only with an LCM LoRA). Every result is saved on the phone in Pictures/Easel/Claude.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -106,12 +106,12 @@ object EaselToolSchemas {
  },
  {
   "name": "install_lora",
-  "description": "Install an SD 1.5 LoRA from a direct download URL (e.g. a Hugging Face resolve link) into Easel's LoRA library. Installs without asking when Geoffrey's auto-install setting is on (default), otherwise he is asked on the phone. Returns its card (trained tags) when done. Then set its Auto card with set_card.",
+  "description": "Install an SDXL (or Pony / Illustrious) LoRA from a direct download URL (e.g. a Hugging Face resolve link) into Easel's LoRA library. Installs without asking when Geoffrey's auto-install setting is on (default), otherwise he is asked on the phone. Returns its card (trained tags) when done. Then set its Auto card with set_card.",
   "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}, "name": {"type": "string"}, "wait_seconds": {"type": "integer", "default": 240}}, "required": ["url"]}
  },
  {
   "name": "install_model",
-  "description": "Download and import an SD 1.5 checkpoint (.safetensors, ~2 GB) from a direct URL. Installs without asking when Geoffrey's auto-install setting is on (default). Import takes several minutes; poll with get_image. Then set its Auto card with set_card.",
+  "description": "Download and import an SDXL checkpoint (.safetensors, ~7 GB) or a ready-made SDXL package (.zip) from a direct URL. Installs without asking when Geoffrey's auto-install setting is on (default). Import takes several minutes; poll with get_image. Then set its Auto card with set_card.",
   "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}, "name": {"type": "string"}, "clip_skip": {"type": "integer", "default": 1}, "wait_seconds": {"type": "integer", "default": 60}}, "required": ["url"]}
  },
  {

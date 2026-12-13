@@ -28,9 +28,9 @@ object EaselStorage {
                 Item(d.name, size(d), listOf(d), kind, modelId = d.name, whole = true)
             }.sortedByDescending { it.bytes }
         val controls = File(models, "controlnet").listFiles().orEmpty().filter { it.isDirectory }
-            .map { Item(it.name, size(it), listOf(it), whole = true) }.sortedByDescending { it.bytes }
+            .map { Item(it.name, size(it), listOf(it), "SD 1.5 ControlNet", whole = true) }.sortedByDescending { it.bytes }
         val loras = LoraLibrary.dir(c).listFiles().orEmpty().filter { it.isFile }
-            .map { Item(it.nameWithoutExtension, it.length(), listOf(it)) }.sortedByDescending { it.bytes }
+            .map { Item(it.nameWithoutExtension, it.length(), listOf(it), if (runCatching { LoraLibrary.isSdxl(c, it) }.getOrDefault(false)) "SDXL LoRA" else "SD 1.5 LoRA") }.sortedByDescending { it.bytes }
         val llms = listOf(
             Triple("Story AI: Fast (1.5B)", EaselLlm.dir(c), "Easel's helper and the fast story AI"),
             Triple("Story AI: Smart (3B, unrestricted)", EaselLlm.dir3(c), ""),
@@ -38,7 +38,7 @@ object EaselStorage {
             Triple("OLD Story AI: Smart (3B, standard) - no longer used, safe to delete", EaselLlm.legacyDir3(c), "Replaced in 1.55"),
             Triple("OLD Story AI: Big (7B, standard) - no longer used, safe to delete", EaselLlm.legacyDir7(c), "Replaced in 1.55"),
         ).filter { it.second.exists() && size(it.second) > 0 }.map { Item(it.first, size(it.second), listOf(it.second), it.third, whole = true) }
-        val emb = ModelStorage.embeddingsDir(c).listFiles().orEmpty().filter { it.isFile }.map { Item(it.nameWithoutExtension, it.length(), listOf(it)) }
+        val emb = ModelStorage.embeddingsDir(c).listFiles().orEmpty().filter { it.isFile }.map { Item(it.nameWithoutExtension, it.length(), listOf(it), "SD 1.5 embedding") }
         val pictures = listOf(
             Item("Easel Stories pictures", size(EaselStoryEngine.picsDir(c)), listOf(EaselStoryEngine.picsDir(c)), "Story pictures disappear from your stories"),
             Item("Create history", size(File(c.filesDir, "history")), listOf(File(c.filesDir, "history")), "Your Gallery history in Easel"),

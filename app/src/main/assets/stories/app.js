@@ -1392,6 +1392,7 @@ function openSettings() {
   $('s-living-k').value = String(state.prefs.livingStrength || 1);
   $('s-cast-insert').checked = p.cast_insert !== false;
   $('s-sdxl-face').checked = !!p.sdxl_face;
+  $('s-face-all').checked = !!p.face_all;
   $('s-same-place').checked = p.same_place !== false;
   $('s-same-place-k').value = p.same_place_strength ?? 0.7;
   $('s-cast-blend').value = p.cast_blend ?? 0.3;
@@ -1524,6 +1525,7 @@ function saveSettings() {
     skip_loras: $('s-skip').value.split('\n').map(x => x.trim()).filter(Boolean).join(', '),
     skip_lora_words: $('s-skip-words').value.trim() === (st.default_skip_lora_words || '') ? null : $('s-skip-words').value.trim(),
     auto_engine: $('s-auto-engine').value,
+    face_all: $('s-face-all').checked,
     sdxl_face: $('s-sdxl-face').checked, same_place: $('s-same-place').checked, same_place_strength: Math.max(0.3, Math.min(0.95, parseFloat($('s-same-place-k').value) || 0.7)), cast_insert: $('s-cast-insert').checked, cast_blend: Math.max(0, Math.min(0.8, parseFloat($('s-cast-blend').value) || 0)), cast_blend_mode: $('s-cast-mode').value,
     safety_mode: $('s-safety-mode').value,
     safety_negative: $('s-safety-neg').value.trim() === (st.safety_negative || '') ? null : $('s-safety-neg').value.trim(),
@@ -1595,7 +1597,6 @@ function pictureMenu() {
       const xl = engineStatus().sdxl_models || [];
       pick('Picture model', [['', 'Auto (see Settings: Auto picture engine)'], ...names.map(n => [n, xl.includes(n) ? n + ' · SDXL (slower, 1024 px, no LoRAs)' : n])], w.imageModel, v => updateWorld(w.id, { imageModel: v, model: '' }));
     } },
-    { icon: '⚡', label: 'Fast pictures', opt: w.fast !== false ? 'On' : 'Off', run: () => { updateWorld(w.id, { fast: w.fast === false }); pictureMenu(); } },
     { icon: '🙂', label: 'Fix faces', opt: w.face !== false ? 'On' : 'Off', run: () => { updateWorld(w.id, { face: w.face === false }); pictureMenu(); } },
     { icon: '✎', label: 'Extra style words', opt: w.extra || 'none', run: async () => { const v = await askText('Extra style words for every picture (Custom style uses only these)', w.extra); if (v != null) updateWorld(w.id, { extra: v.trim() }); } },
     { icon: '⊘', label: 'Leave out of pictures', opt: w.negative || 'none', run: async () => { const v = await askText('Things to keep out of every picture', w.negative); if (v != null) updateWorld(w.id, { negative: v.trim() }); } },

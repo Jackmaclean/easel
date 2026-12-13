@@ -170,19 +170,20 @@ fun EaselStorageDialog(onClose: () -> Unit) {
                         ) { Text("Clean up leftovers") }
                     }
                     // one tap to drop every SD 1.5 model (Easel now runs SDXL); LoRAs and ControlNets stay
-                    val sd15 = g.firstOrNull { it.title == "Picture models" }?.items?.filter { it.note.startsWith("SD 1.5") }.orEmpty()
+                    val sd15 = g.flatMap { it.items }.filter { it.note.startsWith("SD 1.5") }
+                    val sd15Models = sd15.count { it.modelId != null }
                     if (sd15.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
                             onClick = {
                                 confirm = EaselStorage.Item(
-                                    "all ${sd15.size} SD 1.5 models", sd15.sumOf { it.bytes }, sd15.flatMap { it.files },
-                                    "Your LoRAs and ControlNets stay. Fast mode, ControlNet sketches and SD 1.5 repairs stop working until SDXL versions exist",
-                                    modelId = sd15.first().modelId, whole = true,
+                                    "everything made for SD 1.5 ($sd15Models models, ${sd15.size - sd15Models} LoRAs, ControlNets and embeddings)", sd15.sumOf { it.bytes }, sd15.flatMap { it.files },
+                                    "SDXL models and SDXL LoRAs stay. Easel then runs on SDXL only",
+                                    modelId = sd15.firstOrNull { it.modelId != null }?.modelId, whole = true,
                                 )
                             },
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Remove all SD 1.5 models (${sd15.size}, ${EaselStorage.mb(sd15.sumOf { it.bytes })})", color = SDanger) }
+                        ) { Text("Remove everything SD 1.5 (${sd15.size} items, ${EaselStorage.mb(sd15.sumOf { it.bytes })})", color = SDanger) }
                     }
                 }
                 g.forEach { grp ->
