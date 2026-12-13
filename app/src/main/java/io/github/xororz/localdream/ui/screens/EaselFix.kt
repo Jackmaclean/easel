@@ -9,6 +9,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -149,7 +155,16 @@ fun EaselFixDialog(
         var strength by remember { mutableFloatStateOf(defaultStrength) }
         val bmpImage = remember(image) { image.asImageBitmap() }
         val minSide = minOf(image.width, image.height)
-        val radius = minSide * listOf(0.018f, 0.035f, 0.07f)[brush]
+        // 1.71: zoom. Two fingers pinch and move the picture; one finger paints or taps. The brush gets finer as you zoom in.
+        var zoom by remember(image) { mutableFloatStateOf(1f) }
+        var pan by remember(image) { mutableStateOf(Offset.Zero) }
+        val radius = minSide * listOf(0.018f, 0.035f, 0.07f)[brush] / zoom
+        var viewW by remember { mutableFloatStateOf(0f) }; var viewH by remember { mutableFloatStateOf(0f) }
+        fun zoomAt(target: Float) {
+            val z = target.coerceIn(1f, 6f); val cx = viewW / 2; val cy = viewH / 2
+            val p = Offset(cx - (cx - pan.x) * z / zoom, cy - (cy - pan.y) * z / zoom)
+            zoom = z; pan = Offset(p.x.coerceIn(viewW * (1 - z), 0f), p.y.coerceIn(viewH * (1 - z), 0f))
+        }
 
         fun buildMask(): Bitmap {
             val m = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
@@ -191,33 +206,51 @@ fun EaselFixDialog(
                 ) {
                     val boxW = constraints.maxWidth.toFloat()
                     val k = image.width / boxW // image px per screen px
-                    Box(Modifier.fillMaxWidth().aspectRatio(image.width / image.height.toFloat()).clip(RoundedCornerShape(12.dp))) {
+                    val boxH = boxW * image.height / image.width
+                    viewW = boxW; viewH = boxH
+                    fun clampPan(p: Offset, z: Float) = Offset(p.x.coerceIn(boxW * (1 - z), 0f), p.y.coerceIn(boxH * (1 - z), 0f))
+                    Box(Modifier.fillMaxWidth().aspectRatio(image.width / image.height.toFloat()).clip(RoundedCornerShape(12.dp))
+                        .pointerInput(busy, brush, tapMode, subtract) {
+                            if (busy) return@pointerInput
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                fun toImg(o: Offset) = Offset((o.x - pan.x) / zoom, (o.y - pan.y) / zoom) * k
+                                var multi = false; var moved = false
+                                var stroke: FixStroke? = null
+                                if (!tapMode) { stroke = FixStroke(minSide * listOf(0.018f, 0.035f, 0.07f)[brush] / zoom).apply { points.add(toImg(down.position)) }; strokes.add(stroke); down.consume() }
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    val pressed = ev.changes.filter { it.pressed }
+                                    if (pressed.size >= 2) {
+                                        if (!multi) { multi = true; stroke?.let { strokes.remove(it) }; stroke = null }
+                                        val z0 = zoom
+                                        val z = (z0 * ev.calculateZoom()).coerceIn(1f, 6f)
+                                        val c = ev.calculateCentroid(useCurrent = false)
+                                        // keep the point under the fingers in place, then follow the fingers
+                                        val p = Offset(c.x - (c.x - pan.x) * z / z0, c.y - (c.y - pan.y) * z / z0) + ev.calculatePan()
+                                        zoom = z; pan = clampPan(p, z)
+                                        ev.changes.forEach { it.consume() }
+                                    } else if (pressed.size == 1 && !multi) {
+                                        val ch = pressed[0]
+                                        if ((ch.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
+                                        if (!tapMode) { stroke?.points?.add(toImg(ch.position)); ch.consume() }
+                                    }
+                                    if (pressed.isEmpty()) break
+                                }
+                                if (tapMode && !multi && !moved) { val q = toImg(down.position); taps.add(Triple(q.x, q.y, if (subtract) 0 else 1)); runSelect() }
+                            }
+                        }) {
+                      Box(Modifier.fillMaxSize().graphicsLayer(scaleX = zoom, scaleY = zoom, translationX = pan.x, translationY = pan.y, transformOrigin = TransformOrigin(0f, 0f))) {
                         Image(bmpImage, "Picture to fix", contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
                         existingOverlay?.let { Image(it, null, contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize().graphicsLayer(alpha = 0.5f)) }
                         samOverlay?.let { Image(it, null, contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize().graphicsLayer(alpha = 0.5f)) }
                         Canvas(
-                            Modifier.fillMaxSize().graphicsLayer(alpha = 0.5f)
-                                .pointerInput(busy, brush, tapMode, subtract) {
-                                    if (busy) return@pointerInput
-                                    detectTapGestures { o ->
-                                        if (tapMode) {
-                                            val p = o * k
-                                            taps.add(Triple(p.x, p.y, if (subtract) 0 else 1)); runSelect()
-                                        } else strokes.add(FixStroke(radius).apply { points.add(o * k) })
-                                    }
-                                }
-                                .pointerInput(busy, brush, tapMode) {
-                                    if (busy || tapMode) return@pointerInput
-                                    detectDragGestures(
-                                        onDragStart = { o -> strokes.add(FixStroke(radius).apply { points.add(o * k) }) },
-                                        onDrag = { change, _ -> change.consume(); strokes.lastOrNull()?.points?.add(change.position * k) },
-                                    )
-                                },
+                            Modifier.fillMaxSize().graphicsLayer(alpha = 0.5f),
                         ) {
                             val inv = 1f / k
                             for (t in taps) {
-                                drawCircle(Color.White, 9.dp.toPx(), Offset(t.first * inv, t.second * inv))
-                                drawCircle(if (t.third == 1) Color(0xFF2E7D32) else Color(0xFFC62828), 6.dp.toPx(), Offset(t.first * inv, t.second * inv))
+                                drawCircle(Color.White, 9.dp.toPx() / zoom, Offset(t.first * inv, t.second * inv))
+                                drawCircle(if (t.third == 1) Color(0xFF2E7D32) else Color(0xFFC62828), 6.dp.toPx() / zoom, Offset(t.first * inv, t.second * inv))
                             }
                             for (s in strokes) {
                                 val pts = s.points
@@ -227,6 +260,7 @@ fun EaselFixDialog(
                                 drawPath(path, ink, style = Stroke(width = s.radius * 2 * inv, cap = StrokeCap.Round, join = StrokeJoin.Round))
                             }
                         }
+                      }
                         if (busy) {
                             Column(
                                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xCC1F1B16)).padding(12.dp),
@@ -244,6 +278,13 @@ fun EaselFixDialog(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Zoom ${(zoom * 100).roundToInt()}%", color = Color(0xFF1A1410), fontSize = 14.sp)
+                        OutlinedButton(onClick = { zoomAt(zoom / 1.5f) }, enabled = zoom > 1f) { Text("−", color = Color(0xFF1A1410)) }
+                        OutlinedButton(onClick = { zoomAt(zoom * 1.5f) }, enabled = zoom < 6f) { Text("+", color = Color(0xFF1A1410)) }
+                        TextButton(onClick = { zoom = 1f; pan = Offset.Zero }, enabled = zoom > 1f) { Text("Fit", color = Color(0xFF145F74)) }
+                    }
+                    Text("Pinch with two fingers to zoom in. Move with two fingers. One finger paints or taps.", color = Color(0xFF4A3F35), fontSize = 12.sp)
                     Text(
                         message ?: if (keepMode) "Paint the parts that must stay exactly as they are: a person, the background, a sign. Everything else gets repainted."
                         else "Rub over the bad part: a hand, eyes, an extra finger, a strange object. Cover it fully, with a little margin.",

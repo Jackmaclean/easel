@@ -286,8 +286,45 @@ object EaselTools {
             if (on) area++
             out[i] = if (on) Color.WHITE else Color.BLACK
         }
-        if (personArea == 0 || area < personArea * 0.03f || area > personArea * 0.92f) return fallback()
-        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+        if (personArea == 0 || area > personArea * 0.92f) return fallback()
+        // 1.71: the outline tool often took only straps, a belt or a sash (the points land on them). When the result is thin,
+        // use the body band of the garment instead: the person's shape between two heights, without the face.
+        val (r0, r1) = when (g) {
+            io.github.xororz.localdream.data.EaselWords.Garment.LOWER -> 2.7f to 99f
+            io.github.xororz.localdream.data.EaselWords.Garment.FULL -> 0.15f to 99f
+            else -> 0.15f to 3.0f
+        }
+        val y0 = (chin + r0 * head).toInt().coerceIn(0, h); val y1 = (chin + r1 * head).toInt().coerceIn(y0, minOf(h, b.y2.toInt().coerceAtLeast(y0)))
+        var band = 0; var hit = 0
+        for (y in y0 until y1) for (x in 0 until w) { val i = y * w + x; if ((pp[i] shr 16 and 0xFF) > 127) { band++; if (out[i] == Color.WHITE) hit++ } }
+        if (band > 0 && hit < band * 0.6f) {
+            for (y in 0 until h) for (x in 0 until w) {
+                val i = y * w + x
+                val onFace = faceRect?.let { fr -> val dx = (x - fr.centerX()) / (fr.width() / 2); val dy = (y - fr.centerY()) / (fr.height() / 2); dx * dx + dy * dy <= 1f } ?: false
+                if (y in y0 until y1 && (pp[i] shr 16 and 0xFF) > 127 && !onFace) out[i] = Color.WHITE
+            }
+        }
+        return tidyMask(Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888))
+    }
+
+    /** Fills small holes and speckles in a mask (white = selected), so a selection is one solid area. */
+    fun tidyMask(mask: Bitmap, reach: Int = 3): Bitmap {
+        val w = mask.width; val h = mask.height; val s = 4
+        val sw = (w + s - 1) / s; val sh = (h + s - 1) / s
+        val px = IntArray(w * h); mask.getPixels(px, 0, w, 0, 0, w, h)
+        val cnt = IntArray(sw * sh)
+        for (y in 0 until h) for (x in 0 until w) if ((px[y * w + x] shr 16 and 0xFF) > 127) cnt[(y / s) * sw + x / s]++
+        var a = BooleanArray(sw * sh) { cnt[it] >= s * s / 4 }
+        fun pass(src: BooleanArray, grow: Boolean): BooleanArray {
+            val tmp = BooleanArray(sw * sh); val dst = BooleanArray(sw * sh)
+            for (y in 0 until sh) for (x in 0 until sw) { var v = !grow; for (d in -reach..reach) { val xx = (x + d).coerceIn(0, sw - 1); if (src[y * sw + xx] == grow) { v = grow; break } }; tmp[y * sw + x] = v }
+            for (y in 0 until sh) for (x in 0 until sw) { var v = !grow; for (d in -reach..reach) { val yy = (y + d).coerceIn(0, sh - 1); if (tmp[yy * sw + x] == grow) { v = grow; break } }; dst[y * sw + x] = v }
+            return dst
+        }
+        a = pass(pass(a, true), false)
+        // keep every pixel that was selected, add the filled holes
+        for (y in 0 until h) for (x in 0 until w) if (a[(y / s) * sw + x / s]) px[y * w + x] = Color.WHITE
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
     }
 
     /** Soft mask of every face in [img] (white = face). Used to put faces back exactly after an edit. */

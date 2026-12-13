@@ -1684,7 +1684,7 @@ fun EaselStudioScreen(
             keepMode = true, initialMask = keepMask,
             onTapSelect = { pts ->
                 withContext(Dispatchers.IO) {
-                    io.github.xororz.localdream.service.EaselTools.segment(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, srcImg, pts)
+                    io.github.xororz.localdream.service.EaselTools.tidyMask(io.github.xororz.localdream.service.EaselTools.segment(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, srcImg, pts), 2)
                 }
             },
         )
@@ -1698,12 +1698,13 @@ fun EaselStudioScreen(
             canUndo = fixStack.isNotEmpty(), canRetry = lastFix != null,
             canRedo = redoStack.isNotEmpty(), onRedo = { if (EaselShared.redo()) fixMsg = "Redone." },
             message = fixMsg ?: if (inpaintModels.isNotEmpty() && EaselRepair.get(context) != "same") "Repairs use ${repo.models.firstOrNull { it.id == repairModelId() }?.name ?: "the inpainting model"}, so they blend with the picture. Rub over the bad part."
+                else if (isXl) "Mark the part to change: tap it, or brush over it. Pinch to zoom in for small parts."
                 else "Tip: an inpainting model (for example \"Realistic Vision Inpainting\") blends repairs much better. Rub over the bad part.",
             defaultStrength = if (editStrength > 0f) editStrength else if (inpaintModels.isNotEmpty()) 1f else 0.75f,
             initialMask = fixMask,
             onTapSelect = { pts ->
                 withContext(Dispatchers.IO) {
-                    io.github.xororz.localdream.service.EaselTools.segment(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, img, pts)
+                    io.github.xororz.localdream.service.EaselTools.tidyMask(io.github.xororz.localdream.service.EaselTools.segment(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, img, pts), 2)
                 }
             },
             onRemove = { m -> fixMask = null; doErase(img, m) },
@@ -1874,7 +1875,7 @@ fun EaselStudioScreen(
                         placeholder = { Text(if (e.asksFill) "plain t-shirt, bare shoulders, short hair…" else "red dress") },
                         colors = easelFieldColors(), modifier = Modifier.fillMaxWidth(),
                     )
-                    if (inpaintModels.isEmpty()) Text("No inpainting model installed, so the edges may change a little. Import one (for example Realistic Vision Inpainting) for cleaner edits.", fontSize = 12.sp, color = Color(0xFF8A5A00))
+                    if (inpaintModels.isEmpty() && !isXl) Text("No inpainting model installed, so the edges may change a little. Import one (for example Realistic Vision Inpainting) for cleaner edits.", fontSize = 12.sp, color = Color(0xFF8A5A00))
                 }
             },
             confirmButton = {
@@ -2122,7 +2123,7 @@ fun EaselStudioScreen(
                                 TextButton(onClick = { io.github.xororz.localdream.ui.screens.EaselCurrent.set(context, maker) }) { Text("Use it", color = STeal) }
                             }
                         }
-                        if (inpaintModels.isEmpty()) Text("No inpainting model installed. Repairs work, but the area around them can change. Import one (for example Realistic Vision V6 Inpainting) in Models for clean edits.",
+                        if (inpaintModels.isEmpty() && !isXl) Text("No inpainting model installed. Repairs work, but the area around them can change. Import one (for example Realistic Vision V6 Inpainting) in Models for clean edits.",
                             fontSize = 12.sp, color = Color(0xFF8A5A00))
                     }
                     EaselMode.VIDEO -> {}
