@@ -354,7 +354,7 @@ object EaselStoryEngine {
 
     private fun nameLook(body: String): Pair<String, String>? {
         val name = body.substringBefore('=').substringBefore(':').trim().trim('*', '"')
-        val look = body.substringAfter('=', body.substringAfter(':', "")).trim()
+        val look = body.substringAfter('=', body.substringAfter(':', "")).trim().replace(Regex("^looks?\\s*[:=]\\s*", RegexOption.IGNORE_CASE), "")
         return if (name.isNotEmpty() && name.length < 30 && look.isNotEmpty()) name to look.take(160) else null
     }
 
@@ -425,6 +425,17 @@ object EaselStoryEngine {
      * Builds the final picture prompt: style + (focus character's looks first) + scene tags with
      * character names swapped for their looks + the world's extra style words.
      */
+    /** "Loading X 40 s · Painting 250 s · Face 180 s": stages with the same name (step counts removed) are added up. */
+    fun stageTimes(log: List<Pair<String, Long>>, end: Long): String {
+        val sum = LinkedHashMap<String, Long>()
+        for (i in log.indices) {
+            val key = log[i].first.replace(Regex("\\s*\\d+\\s*/\\s*\\d+"), "").replace(Regex("\\s*\\d+%"), "").trim().take(40)
+            val dt = (if (i + 1 < log.size) log[i + 1].second else end) - log[i].second
+            sum[key] = (sum[key] ?: 0L) + dt
+        }
+        return sum.filter { it.value >= 1000 }.entries.joinToString(" · ") { "${it.key} ${it.value / 1000} s" }
+    }
+
     fun buildPrompt(w: JSONObject, tags0: String, focus0: String = ""): String {
         val key = w.optString("style")
         val custom = w.optJSONObject("style_overrides")?.optJSONObject(key)
@@ -455,8 +466,11 @@ object EaselStoryEngine {
             }
         }
         val solo = looks.size == 1 && focus.isNotEmpty() && !focus.equals("scene", true)
-        val scene = tags.split(' ').take(if (looks.isEmpty()) 36 else 26).joinToString(" ")
-        val people = looks.values.joinToString(", ") { it.split(' ').take(16).joinToString(" ").trimEnd(',', '.') }
+        // 1.74: the text reader of the picture model takes about 75 word pieces and drops the rest. With two people the
+        // scene came last and was dropped (no lamp, no smoke). So: fewer words per person, and with two people the scene goes first.
+        val scene = tags.split(' ').take(if (looks.isEmpty()) 36 else if (looks.size >= 2) 18 else 22).joinToString(" ").trimEnd(',', ';')
+        val perLook = if (looks.size >= 2) 9 else 16
+        val people = looks.values.joinToString(", ") { it.replace(Regex("^\\s*looks?\\s*[:=]\\s*", RegexOption.IGNORE_CASE), "").split(' ').take(perLook).joinToString(" ").trimEnd(',', '.') }
         val extra = w.optString("extra_style").trim()
         val fr = w.optJSONObject("framing")
         val framing = when {
@@ -464,7 +478,7 @@ object EaselStoryEngine {
             looks.isNotEmpty() -> fr?.optString("group", null) ?: FRAME_GROUP
             else -> fr?.optString("scene", null) ?: FRAME_SCENE
         }
-        return listOf(style, framing, people, scene, extra, w.optString("quality", QUALITY))
+        return (if (looks.size >= 2) listOf(style, framing, scene, people, extra, w.optString("quality", QUALITY)) else listOf(style, framing, people, scene, extra, w.optString("quality", QUALITY)))
             .filter { it.isNotBlank() }.joinToString(", ")
     }
 
@@ -534,6 +548,10 @@ object EaselStoryEngine {
      * (output name), redo (bool: new seed). Returns {file, model, seed, prompt, seconds, why}.
      */
     suspend fun paint(c: Context, req: JSONObject, progress: (String) -> Unit): JSONObject {
+        // 1.74: how long each stage took, shown under the picture, so a slow picture can be explained
+        val stageLog = ArrayList<Pair<String, Long>>()
+        val progress0 = progress
+        @Suppress("NAME_SHADOWING") val progress: (String) -> Unit = { m -> synchronized(stageLog) { stageLog.add(m to System.currentTimeMillis()) }; progress0(m) }
         cancelled = false
         val w = req.getJSONObject("world")
         val tags = req.optString("tags").ifBlank { throw IllegalArgumentException("no scene to paint") }
@@ -875,6 +893,7 @@ object EaselStoryEngine {
         FileOutputStream(out).use { img.compress(Bitmap.CompressFormat.JPEG, 90, it) }
         return JSONObject().put("file", name).put("model", plan.modelId).put("model_name", plan.modelName)
             .put("seed", seed).put("prompt", prompt).put("seconds", (System.currentTimeMillis() - started) / 1000)
+            .put("timing", stageTimes(stageLog, System.currentTimeMillis()))
             .put("why", JSONArray(plan.why)).put("fast", fast).put("negative", negative)
             .put("steps", steps).put("cfg", cfg.toDouble()).put("scheduler", sch)
             .put("loras", JSONArray(loras.let { a -> (0 until a.length()).map { a.getJSONObject(it).optString("name") } }))

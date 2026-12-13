@@ -1083,7 +1083,7 @@ function queueTurnPic(turnId, redo = false, init = null) {
     .then(r => {
       if (r.note) toast(r.note);
       ver.pic = { status: 'done', file: r.file, model: r.model_name || r.model, seed: r.seed, seconds: r.seconds, prompt: r.prompt,
-        negative: r.negative, steps: r.steps, cfg: r.cfg, scheduler: r.scheduler, loras: r.loras, people: r.people || [] };
+        negative: r.negative, steps: r.steps, cfg: r.cfg, scheduler: r.scheduler, loras: r.loras, people: r.people || [], timing: r.timing || '' };
       if (!w.model && r.model && !w.imageModel) updateWorld(w.id, { model: r.model });   // one model per world keeps the look
     })
     .catch(e => { ver.pic = { status: 'error', msg: e.message, file: oldFile }; })
@@ -1303,7 +1303,7 @@ function openViewer(t) {
   $('viewer-img').src = picUrl(p.file);
   $('viewer-info').textContent = `${p.model || ''} · ${p.steps || '?'} steps · CFG ${p.cfg || '?'} · ${p.scheduler || ''} · seed ${p.seed || ''} · ${p.seconds || '?'} s` +
     (p.loras && p.loras.length ? `\nLoRAs: ${p.loras.join(', ')}` : '') +
-    (p.prompt ? `\n\nPrompt: ${p.prompt}` : '') + (p.negative ? `\n\nNegative: ${p.negative}` : '');
+    (p.timing ? `\n\nTime by stage: ${p.timing}` : '') + (p.prompt ? `\n\nPrompt: ${p.prompt}` : '') + (p.negative ? `\n\nNegative: ${p.negative}` : '');
   $('viewer-save').onclick = () => toast(NATIVE && NATIVE.saveToGallery(p.file) ? 'Saved to Gallery (Easel/Stories)' : 'Could not save');
   $('viewer-redo').onclick = () => { $('viewer').classList.add('hidden'); queueTurnPic(t.id, true); };
   $('viewer-i2i').innerHTML = [['Touch up', 0.3], ['Restyle', 0.5], ['Reimagine', 0.75]].map(([l, v]) => `<button class="soft-btn" data-st="${v}">${l}</button>`).join('') +

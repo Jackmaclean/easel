@@ -167,4 +167,15 @@ END: WIN
         assertEquals("anime", H.parseLook("The style is anime, not a photo"))
         assertEquals(null, H.parseLook("I cannot tell"))
     }
+
+    @Test fun stageTimesAddUp() {
+        val t = EaselStoryEngine.stageTimes(listOf("Loading X" to 0L, "Painting 1/6" to 40_000L, "Painting 2/6" to 90_000L, "Face 1/8" to 200_000L), 260_000L)
+        assertEquals("Loading X 40 s · Painting 160 s · Face 60 s", t)
+    }
+    @Test fun twoPeopleSceneFirst() {
+        val w = org.json.JSONObject().put("style", "painted").put("cast", org.json.JSONObject().put("Amelia", "looks: young woman, brown curls").put("Coffey", "tall woman, black hair"))
+        val p = EaselStoryEngine.buildPrompt(w, "hallway, brass lamp, silver smoke, Amelia, Coffey", "scene")
+        assertTrue(p.indexOf("brass lamp") < p.indexOf("brown curls"))
+        assertTrue(!p.contains("looks:"))
+    }
 }
