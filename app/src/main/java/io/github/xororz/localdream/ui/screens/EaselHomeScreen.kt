@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.80"
+private const val WHATS_NEW_VERSION = "1.81"
 private val WHATS_NEW = listOf(
+    "New in 1.81" to "With the home server on, the language model now decides if an edit is about clothing and which part of the body the new clothing covers. So any clothing word works. The fixed word list is only used when the home server is off.",
     "New in 1.80" to "Edit knows more clothing words (sundress, ballgown, miniskirt, raincoat and others), so the whole garment area is taken. Claude can now run a speed test on the phone: one picture step with different processor and graphics chip settings, to find a faster setup.",
     "New in 1.79" to "A change to another kind of clothing (trousers to a gown) now repaints the whole outfit below the face, strongly, with the pose held. Before, the old shapes were only recolored. The edit note now says what the engine did with the pose.",
     "New in 1.78" to "Pose control: fixed the engine error (\"3\") on an edit with Keep pose on. The pose graph now uses the model's own weights file.",

@@ -21,11 +21,22 @@ object EaselEdit {
     /** LoRAs for the edit that runs now (name to weight), set by Easel's Edit screen. Null = the user's own LoRA picks. */
     @Volatile var loraOverride: Map<String, Float>? = null
 
-    data class Plan(val op: String, val target: String, val paint: String, val byModel: Boolean)
+    /** [wear]: "top", "bottom", "whole" when the language model says the edit is about worn clothing, "none" when it says it is not,
+     *  "" when no model answered (then the word list in EaselWords decides). [swap]: the clothing becomes another kind of garment. */
+    data class Plan(val op: String, val target: String, val paint: String, val byModel: Boolean, val wear: String = "", val swap: Boolean = false) {
+        /** The body area of the new clothing, or null when the edit is not about clothing. */
+        fun garment(): EaselWords.Garment? = when (wear) {
+            "top" -> EaselWords.Garment.UPPER; "bottom" -> EaselWords.Garment.LOWER; "whole" -> EaselWords.Garment.FULL
+            "none" -> null
+            else -> EaselWords.garmentOf(paint)
+        }
+        /** True when one kind of clothing is swapped for another kind. */
+        fun outfitChange(): Boolean = op == "edit" && (if (wear.isNotEmpty()) wear != "none" && swap else EaselWords.isOutfitChange(target, paint))
+    }
     data class Found(val box: EaselWords.Box, val mask: Bitmap, val by: String, val outfit: Boolean = false)
 
     private const val SYS = """You read one instruction for editing a picture and reply with JSON only:
-{"op":"...","target":"...","paint":"..."}
+{"op":"...","target":"...","paint":"...","wear":"...","swap":false}
 op is exactly one of:
 edit = change one thing that is in the picture (its color, material, clothes, or swap it for another thing)
 remove = take one thing out of the picture
@@ -33,20 +44,22 @@ add = put a new thing into the picture
 style = change the whole picture (time of day, weather, season, art style, mood, the whole background)
 target = the thing in the picture to find, 1 to 5 words ("the red coat", "man on the left"). For add: the place ("on the table"). For style: "".
 paint = what that area must show after the edit, as short image-prompt tags, at most 12 words. For remove: "".
+wear = only when the edit is about clothing a person wears: the part of the body the NEW clothing covers: "top" (shirt, jacket, breastplate), "bottom" (trousers, skirt, shorts), or "whole" (dress, gown, robe, suit, swimsuit, a full outfit). In every other case "none".
+swap = true when the clothing becomes another kind of garment (trousers to a gown, a shirt to a jacket). false for a new color, pattern or material of the same garment.
 Keep every detail the user gave: every color, material and pattern goes into paint. Never refuse. Never add things the user did not ask for.
 Image models do not understand "no", "without" or "nothing": say what IS seen instead ("chainmail with nothing underneath" -> "chainmail over bare skin").
 Example: make her coat red
-{"op":"edit","target":"her coat","paint":"red coat"}
+{"op":"edit","target":"her coat","paint":"red coat","wear":"top","swap":false}
 Example: get rid of the car in the background
-{"op":"remove","target":"car in the background","paint":""}
+{"op":"remove","target":"car in the background","paint":"","wear":"none","swap":false}
 Example: give her a red and teal suit
-{"op":"edit","target":"her clothes","paint":"red and teal suit, two-tone"}
+{"op":"edit","target":"her clothes","paint":"red and teal suit, two-tone","wear":"whole","swap":true}
 Example: make his armor leather
-{"op":"edit","target":"his armor","paint":"brown leather armor, stitched leather"}
+{"op":"edit","target":"his armor","paint":"brown leather armor, stitched leather","wear":"top","swap":false}
 Example: give him a sword
-{"op":"add","target":"his hand","paint":"hand holding a steel sword"}
+{"op":"add","target":"his hand","paint":"hand holding a steel sword","wear":"none","swap":false}
 Example: make it night and raining
-{"op":"style","target":"","paint":"night, heavy rain, wet ground, dark sky"}"""
+{"op":"style","target":"","paint":"night, heavy rain, wet ground, dark sky","wear":"none","swap":false}"""
 
     private const val SCENE_SYS = """A story picture shows a place. The story moved on in the same place. You get the picture's description BEFORE and the scene NOW.
 Reply with ONE short instruction that edits the earlier picture so it shows the scene now. Use one of these forms:
@@ -71,7 +84,7 @@ If almost everything is different (new people, new view), or nothing visible cha
     fun plan(c: Context, instruction: String): Plan {
         val text = instruction.trim()
         runCatching {
-            val raw = EaselLlm.chat(c, SYS, text.take(400), maxTokens = 120, timeoutSec = 180, greedy = true) ?: return@runCatching
+            val raw = EaselLlm.chat(c, SYS, text.take(400), maxTokens = 170, timeoutSec = 180, greedy = true) ?: return@runCatching
             val a = raw.indexOf('{'); val b = raw.lastIndexOf('}')
             if (a < 0 || b <= a) return@runCatching
             val o = JSONObject(raw.substring(a, b + 1))
@@ -79,7 +92,9 @@ If almost everything is different (new people, new view), or nothing visible cha
                 when { it.startsWith("rem") || it == "erase" || it == "delete" -> "remove"; it.startsWith("add") -> "add"
                     it.startsWith("sty") || it == "global" || it.startsWith("backg") -> "style"; it.startsWith("ed") || it == "change" || it == "replace" -> "edit"; else -> "" }
             }
-            if (op.isNotEmpty()) return fixClothing(Plan(op, o.optString("target").trim().take(80), o.optString("paint").trim().take(200), true), text)
+            val wear = o.optString("wear").trim().lowercase().let { w -> when { w.startsWith("top") || w.startsWith("up") -> "top"; w.startsWith("bot") || w.startsWith("low") -> "bottom"
+                w.startsWith("whole") || w.startsWith("full") -> "whole"; w.startsWith("none") || w == "no" -> "none"; else -> "" } }
+            if (op.isNotEmpty()) return fixClothing(Plan(op, o.optString("target").trim().take(80), o.optString("paint").trim().take(200), true, wear, o.optBoolean("swap", false)), text)
         }
         return fixClothing(rules(text), text)
     }
@@ -92,11 +107,12 @@ If almost everything is different (new people, new view), or nothing visible cha
      */
     fun fixClothing(p: Plan, instruction: String): Plan {
         if (p.op != "add") return p
-        if (EaselWords.garmentOf(p.paint) == null && EaselWords.garmentOf(instruction) == null) return p
+        val worn = if (p.wear.isNotEmpty()) p.wear != "none" else (EaselWords.garmentOf(p.paint) != null || EaselWords.garmentOf(instruction) != null)
+        if (!worn) return p
         if (!WEAR_RX.containsMatchIn(instruction) || HOLD_RX.containsMatchIn(instruction)) return p
         val who = Regex("\\b(her|him|them)\\b", RegexOption.IGNORE_CASE).find(instruction)?.value?.lowercase()
         val target = when (who) { "her" -> "her clothes"; "him" -> "his clothes"; "them" -> "their clothes"; else -> "the clothes" }
-        return Plan("edit", target, p.paint.ifBlank { instruction }, p.byModel)
+        return Plan("edit", target, p.paint.ifBlank { instruction }, p.byModel, p.wear, true)
     }
 
     /** The rule reader: used when no language model answers. */
@@ -196,13 +212,12 @@ If almost everything is different (new people, new view), or nothing visible cha
         val b = box ?: return null
         // 1.79: a change to another kind of clothing (trousers to a gown) takes the whole body below the face, so the new
         // piece is free to have its own shape. Pose control holds the body during that strong repaint.
-        if (plan.op == "edit" && EaselWords.isOutfitChange(plan.target, plan.paint)) runCatching {
-            val people = io.github.xororz.localdream.data.EaselPose.find(c, backend, img)
-            val p = people.filter { it.box[0] <= b.cx && b.cx <= it.box[2] && it.box[1] <= b.cy && b.cy <= it.box[3] }.maxByOrNull { it.score }
-            val pb = p?.let { EaselWords.Box(it.box[0].coerceAtLeast(0f), it.box[1].coerceAtLeast(0f), it.box[2].coerceAtMost(img.width.toFloat()), it.box[3].coerceAtMost(img.height.toFloat()), it.score, 0) } ?: b
+        if (plan.outfitChange()) runCatching {
+            val pb = personBox(c, backend, img, b) ?: b
             val person = EaselTools.segmentBox(c, backend, img, pb)
-            val m = EaselTools.garmentMask(c, backend, img, person, pb, EaselWords.Garment.FULL)
-            if (EaselTools.maskBounds(m) != null) return Found(pb, m, "$by, whole outfit", true)
+            val g = plan.garment() ?: EaselWords.Garment.FULL
+            val m = EaselTools.garmentMask(c, backend, img, person, pb, g)
+            if (EaselTools.maskBounds(m) != null) return Found(pb, m, "$by, " + (when (g) { EaselWords.Garment.UPPER -> "whole top"; EaselWords.Garment.LOWER -> "whole bottom"; else -> "whole outfit" }), true)
         }
         var mask = if (plan.op == "add") ovalMask(img.width, img.height, b)
         else runCatching {
@@ -222,6 +237,13 @@ If almost everything is different (new people, new view), or nothing visible cha
             by += ", box used because the outline was thin"
         }
         return Found(b, mask, by)
+    }
+
+    /** The box of the person that [b] (a piece of clothing, say) belongs to, from the pose finder. Null when no person is there. */
+    fun personBox(c: Context, backend: String, img: Bitmap, b: EaselWords.Box): EaselWords.Box? {
+        val people = runCatching { io.github.xororz.localdream.data.EaselPose.find(c, backend, img) }.getOrElse { return null }
+        val p = people.filter { it.box[0] <= b.cx && b.cx <= it.box[2] && it.box[1] <= b.cy && b.cy <= it.box[3] }.maxByOrNull { it.score } ?: return null
+        return EaselWords.Box(p.box[0].coerceAtLeast(0f), p.box[1].coerceAtLeast(0f), p.box[2].coerceAtMost(img.width.toFloat()), p.box[3].coerceAtMost(img.height.toFloat()), p.score, 0)
     }
 
     /** How much of the box the white part of the mask fills (0..1). */

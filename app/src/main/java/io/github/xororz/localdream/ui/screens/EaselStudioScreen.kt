@@ -1045,8 +1045,13 @@ fun EaselStudioScreen(
                 val vb = if (plan == null || plan.op == "style") null else { note = "The home server is looking for ${plan.target.ifBlank { "it" }}…"; visionBox(img, raw) }
                 if (vb != null && plan != null) {
                     val act = if (plan.op == "remove") io.github.xororz.localdream.data.EaselWords.Action.REMOVE else io.github.xororz.localdream.data.EaselWords.Action.REPAINT
-                    applyWordEdit(img, e.copy(part = io.github.xororz.localdream.data.EaselWords.Part.WHOLE, action = act,
-                        newText = (if (!paint.isNullOrBlank()) paint else plan.paint.ifBlank { e.newText }), targetWord = plan.target.ifBlank { e.targetWord }), vb)
+                    // 1.81: the language model says if this is worn clothing and which part of the body the new clothing covers.
+                    // Then the area is that part of the person (not just the old piece), so any clothing word works, known or not.
+                    val wearG = if (plan.op == "edit") plan.garment() else null
+                    val pbox = if (wearG != null) withContext(Dispatchers.IO) { io.github.xororz.localdream.service.EaselEdit.personBox(context, backendUrl, img, vb) } else null
+                    applyWordEdit(img, e.copy(part = if (wearG != null) io.github.xororz.localdream.data.EaselWords.Part.CLOTHES else io.github.xororz.localdream.data.EaselWords.Part.WHOLE,
+                        garment = wearG, action = act,
+                        newText = (if (!paint.isNullOrBlank()) paint else plan.paint.ifBlank { e.newText }), targetWord = plan.target.ifBlank { e.targetWord }), pbox ?: vb)
                 } else { wordsBusy = false; doWords(img, raw, paint, askHome = false) }
             }
             return

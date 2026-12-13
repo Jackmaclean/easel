@@ -207,4 +207,17 @@ END: WIN
         assertEquals(null, W.garmentOf("a stop sign on the laptop"))
         assertEquals(true, W.isOutfitChange("her clothes", "rainbow flowing sundress"))
     }
+
+    @Test fun modelDecidesClothingArea() {
+        val P = { op: String, t: String, paint: String, wear: String, swap: Boolean -> io.github.xororz.localdream.service.EaselEdit.Plan(op, t, paint, true, wear, swap) }
+        // a word the list does not know: the model's answer is used
+        assertEquals(io.github.xororz.localdream.data.EaselWords.Garment.FULL, P("edit", "her clothes", "rainbow flowing zentai", "whole", true).garment())
+        assertEquals(true, P("edit", "her clothes", "rainbow flowing zentai", "whole", true).outfitChange())
+        assertEquals(false, P("edit", "her tunic", "red tunic", "top", false).outfitChange())
+        assertEquals(null, P("edit", "the wall", "blue wall", "none", false).garment())
+        // no model answer: the word list decides
+        assertEquals(io.github.xororz.localdream.data.EaselWords.Garment.FULL, io.github.xororz.localdream.service.EaselEdit.Plan("edit", "her clothes", "red sundress", false).garment())
+        val g = io.github.xororz.localdream.service.EaselEdit.fixClothing(P("add", "her", "glittering zentai", "whole", false), "give her a glittering zentai")
+        assertEquals("edit", g.op); assertEquals(true, g.outfitChange())
+    }
 }
