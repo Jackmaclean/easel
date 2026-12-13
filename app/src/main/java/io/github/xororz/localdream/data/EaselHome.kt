@@ -147,6 +147,36 @@ object EaselHome {
      * Asks the vision model where the thing is that an edit instruction is about.
      * Returns x1, y1, x2, y2 as fractions of the picture (0..1), or null when there is no vision model or no answer.
      */
+    /** The look of a picture, asked of the vision model: "photo", "painting", "anime" or "pixel". Null when it cannot say. */
+    fun look(c: Context, bmp: android.graphics.Bitmap): String? {
+        if (!enabled(c) || System.currentTimeMillis() < visionDownUntil) return null
+        return try {
+            val k = 512f / maxOf(bmp.width, bmp.height)
+            val small = if (k < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt(), (bmp.height * k).toInt(), true) else bmp
+            val bytes = java.io.ByteArrayOutputStream().also { small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+            val data = "data:image/jpeg;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+            val ask = "What is the visual style of this picture? Reply with one word only, from this list: photo, painting, anime, pixel." +
+                " photo = a real photograph or photorealistic render. painting = digital painting, illustration, concept art, 3D game art." +
+                " anime = anime, manga or cartoon drawing. pixel = pixel art."
+            val content = JSONArray()
+                .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", data)))
+                .put(JSONObject().put("type", "text").put("text", ask))
+            val req = JSONObject().put("model", "vision").put("temperature", 0.0).put("max_tokens", 8).put("stream", false)
+                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
+            val conn = URL(visionUrl(c) + "/v1/chat/completions").openConnection() as HttpURLConnection
+            conn.connectTimeout = 4000; conn.readTimeout = 120_000
+            conn.requestMethod = "POST"; conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            if (key(c).isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer " + key(c))
+            conn.outputStream.use { it.write(req.toString().toByteArray()) }
+            if (conn.responseCode !in 200..299) return null
+            val text = JSONObject(conn.inputStream.bufferedReader().readText()).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "").lowercase()
+            Log.i(TAG, "look: ${text.take(40)}")
+            parseLook(text)
+        } catch (e: Exception) { Log.w(TAG, "look failed: ${e.message}"); null }
+    }
+    fun parseLook(text: String): String? = listOf("photo", "painting", "anime", "pixel").map { it to text.lowercase().indexOf(it) }.filter { it.second >= 0 }.minByOrNull { it.second }?.first
+
     fun locate(c: Context, bmp: android.graphics.Bitmap, instruction: String, target: String, adding: String = ""): FloatArray? {
         if (!enabled(c) || System.currentTimeMillis() < visionDownUntil) return null
         return try {

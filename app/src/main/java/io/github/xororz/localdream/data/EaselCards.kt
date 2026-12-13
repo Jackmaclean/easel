@@ -277,6 +277,35 @@ object EaselCards {
         return Plan(best.first, best.second, picks, steps, cfg, sch, face || tall, trig, why, want.keys.toList(), tall)
     }
 
+    /** The pick for an EDIT. [look]: the look of the picture ("photo", "painting", "anime", "pixel") or null when not known.
+     *  The model follows the look of the picture, so the new part matches the rest. Without a look the current model stays.
+     *  LoRAs: only those about a subject named in [text] (no detail or hands LoRA: a LoRA change costs minutes). */
+    data class EditPick(val modelId: String, val modelName: String, val loras: Map<String, Float>, val steps: Int, val cfg: Float, val scheduler: String, val triggers: List<String>, val why: String)
+    fun planEdit(c: Context, text: String, look: String?, models: List<Pair<String, String>>, current: String, loras: List<String>, steps0: Int, cfg0: Float, sch0: String): EditPick? {
+        if (models.isEmpty()) return null
+        val want = read(text, customSubjects(c)).keys - setOf("detail", "hands")
+        val styles = setOf("photo", "anime", "painting", "semi-real", "pixel", "ghibli")
+        var id = current
+        if (look != null && model(c, current).cats.let { look !in it }) {
+            // another model has this look: the one that also knows most of the subjects wins
+            models.filter { look in model(c, it.first).cats }.maxByOrNull { m -> model(c, m.first).cats.count { it in want } + (if (!model(c, m.first).guessed) 0.5f else 0f) }?.let { id = it.first }
+        }
+        val name = models.firstOrNull { it.first == id }?.second ?: id
+        val card = model(c, id)
+        val picks = LinkedHashMap<String, Float>(); val trig = ArrayList<String>()
+        for (lc in loras.map { lora(c, it) }.sortedByDescending { l -> l.cats.count { it in want } }) {
+            if (picks.size >= 2) break
+            val subj = lc.cats.filter { it !in setOf("detail", "hands") && it !in styles }
+            if (subj.none { it in want }) continue
+            picks[lc.id] = lc.weight
+            lc.triggers.split(',').map { it.trim() }.filter { it.isNotEmpty() && !text.lowercase().contains(it.lowercase()) }.forEach { trig.add(it) }
+        }
+        val why = "Edit model: $name" + (if (look != null) " (the picture looks like: $look)" else " (look of the picture not known, so your model stays)") +
+            (if (picks.isNotEmpty()) ". LoRA: " + picks.keys.joinToString(", ") else ". No LoRA fits these words")
+        return EditPick(id, name, picks, if (id != current && card.steps > 0) card.steps else steps0, if (id != current && card.cfg > 0f) card.cfg else cfg0,
+            if (id != current) card.scheduler.ifBlank { sch0 } else sch0, trig, why)
+    }
+
     // ---------------------------------------------------------------- link tools (Claude reads and writes cards)
 
     fun dump(c: Context): JSONObject {

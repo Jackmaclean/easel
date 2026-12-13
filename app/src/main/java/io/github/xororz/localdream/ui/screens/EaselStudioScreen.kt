@@ -288,11 +288,15 @@ fun EaselStudioScreen(
     // The engine may hold the picture model or the repair (inpainting) model.
     val isInpaintModel by remember { androidx.compose.runtime.derivedStateOf { EaselModels.isInpaint(context, engineModelId) } }
     val inpaintModels = repo.models.filter { it.isDownloaded && EaselModels.isInpaint(context, it.id) }
+    // 1.72: on SDXL, "Automatic" picks the model and LoRA for each edit (see chooseForEdit)
+    var editPick by remember { mutableStateOf<io.github.xororz.localdream.data.EaselCards.EditPick?>(null) }
+    val lookCache = remember { HashMap<Int, String>() }
     /** The repair model: the user's pick, else the inpainting model whose name best matches this model. */
     fun repairModelId(): String {
         val pick = EaselRepair.get(context)
         val ok = repo.models.filter { it.isDownloaded }.map { it.id }
         return when {
+            isXl && pick == "auto" -> editPick?.modelId?.takeIf { it in ok } ?: modelId
             pick == "same" -> modelId
             pick != "auto" && pick in ok -> pick
             else -> inpaintModels.maxByOrNull { m -> m.id.lowercase().commonPrefixWith(modelId.lowercase()).length }?.id ?: modelId
@@ -411,8 +415,9 @@ fun EaselStudioScreen(
                 putExtra("prompt", text)
                 putExtra("negative_prompt", neg ?: negative)
                 val useFast = fast && hasLcm
-                putExtra("steps", if (useFast) 6 else steps)
-                putExtra("cfg", if (useFast) 1.5f else cfg)
+                val ep = editPick?.takeIf { io.github.xororz.localdream.service.EaselEdit.loraOverride != null }
+                putExtra("steps", if (useFast) 6 else ep?.steps ?: steps)
+                putExtra("cfg", if (useFast) 1.5f else ep?.cfg ?: cfg)
                 if (useFast) putExtra("fast", true)
                 seed?.let { putExtra("seed", it) }
                 putExtra("width", cs.w)
@@ -421,7 +426,7 @@ fun EaselStudioScreen(
                 putExtra("effective_height", cs.h)
                 putExtra("denoise_strength", str)
                 putExtra("use_opencl", gpu)
-                putExtra("scheduler", if (useFast) "lcm" else scheduler)
+                putExtra("scheduler", if (useFast) "lcm" else ep?.scheduler ?: scheduler)
                 putExtra("backend_host", BackgroundGenerationService.LOCAL_BACKEND_HOST)
                 putExtra("live_preview", true)
                 if (src != null) putExtra("has_image", true)
@@ -523,6 +528,23 @@ fun EaselStudioScreen(
         }
     }
     suspend fun prepareEngine(repair: Boolean) = useEngine(if (repair) repairModelId() else modelId)
+    /** Picks the model and LoRA for one edit: the model that fits the look of the picture, the LoRA that fits the words. */
+    suspend fun chooseForEdit(img: Bitmap, text: String) {
+        editPick = null; io.github.xororz.localdream.service.EaselEdit.loraOverride = null
+        if (!isXl || EaselRepair.get(context) != "auto") return
+        val key = System.identityHashCode(img)
+        if (lookCache[key] == null && io.github.xororz.localdream.data.EaselHome.enabled(context)) {
+            note = "Home server is looking at the picture style…"
+            withContext(Dispatchers.IO) { io.github.xororz.localdream.data.EaselHome.look(context, img) }?.let { lookCache[key] = it }
+        }
+        val models = repo.models.filter { it.isDownloaded && it.runOnCpu && !EaselModels.isInpaint(context, it.id) && it.id !in EaselModels.hidden(context) &&
+            runCatching { EaselModels.isSdxl(context, it.id) }.getOrDefault(false) }.map { it.id to it.name }
+        val loras = LoraLibrary.list(context).filter { runCatching { LoraLibrary.isSdxl(context, it) }.getOrDefault(false) }.map { it.nameWithoutExtension }
+        val pl = io.github.xororz.localdream.data.EaselCards.planEdit(context, text.ifBlank { prompt }, lookCache[key], models, modelId, loras, steps, cfg, scheduler) ?: return
+        editPick = pl
+        io.github.xororz.localdream.service.EaselEdit.loraOverride = pl.loras
+        note = pl.why
+    }
 
     suspend fun runPass(src: Bitmap?, mask: Bitmap?, str: Float, text: String, seed: Long? = seedText.toLongOrNull(), soft: Boolean = false, neg: String? = null, ctrl: Pair<String, Bitmap>? = null, repair: Boolean = false): Pair<Bitmap, Long?>? {
         EaselStudioFlags.stopped.value = false
@@ -758,6 +780,8 @@ fun EaselStudioScreen(
         val base = io.github.xororz.localdream.service.EaselEdit.prepColor(base0, mask, text)
         running = true; error = null; fixMsg = null; progress = 0f; preview = null
         scope.launch {
+            chooseForEdit(base0, text)
+            val pickWhy = editPick?.why
             prepareEngine(repair = true)
             withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
             val inpaint = isInpaintModel
@@ -775,7 +799,9 @@ fun EaselStudioScreen(
             }
             if (job == null) { fixMsg = "Nothing marked. Rub over the spot first."; note = fixMsg; running = false; return@launch }
             val (rect, soft, pair) = job
-            val r = runPass(pair.first, pair.second, strength, text.ifBlank { prompt }, seed = null, soft = !inpaint, repair = true)
+            val trig = editPick?.triggers.orEmpty().joinToString(", ")
+            val r = try { runPass(pair.first, pair.second, strength, text.ifBlank { prompt } + (if (trig.isNotBlank()) ", $trig" else ""), seed = null, soft = !inpaint, repair = true) }
+                finally { io.github.xororz.localdream.service.EaselEdit.loraOverride = null }   // Create keeps the user's own LoRA picks
             if (r != null) {
                 val out = withContext(Dispatchers.Default) {
                     var o = T.pasteMasked(base, r.first, rect, soft)
@@ -784,8 +810,8 @@ fun EaselStudioScreen(
                 }
                 lastFix = Triple(base, mask, text to str)
                 record(out, r.second, img2img = true)
-                fixMsg = done ?: "Fixed. Mark another spot, try again for a different version, or close."
-                note = done ?: "Fixed. Tap Undo if you don't like it."
+                fixMsg = (done ?: "Fixed. Mark another spot, try again for a different version, or close.") + (pickWhy?.let { "\n$it." } ?: "")
+                note = (done ?: "Fixed. Tap Undo if you don't like it.") + (pickWhy?.let { " $it." } ?: "")
             } else { fixMsg = "Repaint failed: ${error ?: "stopped"}"; note = fixMsg }
             running = false; preview = null; progress = 0f
         }
@@ -1923,10 +1949,12 @@ fun EaselStudioScreen(
                         Text(title + if (cur == id) "  ✓" else "", fontWeight = FontWeight.SemiBold, color = SInk); Text(sub, fontSize = 12.sp, color = SInkSoft)
                     }
                 }
-                opt("auto", "Automatic", if (inpaintModels.isEmpty()) "No inpainting model installed: uses the picture model" else "Best matching inpainting model")
-                opt("same", "Same as picture model", "No model switch, but edges can change")
+                opt("auto", "Automatic", if (isXl) "For each edit: the model that fits the look of the picture (the home server looks at it) and the LoRA that fits your words" else if (inpaintModels.isEmpty()) "No inpainting model installed: uses the picture model" else "Best matching inpainting model")
+                opt("same", "Same as picture model", if (isXl) "No model switch. Your own LoRA picks are used" else "No model switch, but edges can change")
+                if (isXl) repo.models.filter { it.isDownloaded && it.id != modelId && !EaselModels.isInpaint(context, it.id) && runCatching { EaselModels.isSdxl(context, it.id) }.getOrDefault(false) }
+                    .forEach { m -> opt(m.id, m.name, "Always use this model for edits") }
                 inpaintModels.forEach { m -> opt(m.id, m.name, "Inpainting model") }
-                if (inpaintModels.isEmpty()) Text("Import an inpainting model in Models (for example Realistic Vision V6 Inpainting).", fontSize = 12.sp, color = Color(0xFF8A5A00))
+                if (inpaintModels.isEmpty() && !isXl) Text("Import an inpainting model in Models (for example Realistic Vision V6 Inpainting).", fontSize = 12.sp, color = Color(0xFF8A5A00))
             }
         }
     }

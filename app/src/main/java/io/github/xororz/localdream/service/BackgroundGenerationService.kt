@@ -305,7 +305,7 @@ class BackgroundGenerationService : Service() {
                 ?.let { io.github.xororz.localdream.data.EaselStyles.get(applicationContext, it) }
             val easelLocal = backendHost.startsWith("127.0.0.1") || backendHost.startsWith("localhost")
             val easelLoras = if (easelLocal) {
-                val sel = io.github.xororz.localdream.data.LoraLibrary.selection(applicationContext).toMutableMap()
+                val sel = (EaselEdit.loraOverride ?: io.github.xororz.localdream.data.LoraLibrary.selection(applicationContext)).toMutableMap()
                 if (fastLcm) io.github.xororz.localdream.data.LoraLibrary.list(applicationContext)
                     .firstOrNull { it.nameWithoutExtension.lowercase().contains("lcm") }
                     ?.let { sel[it.nameWithoutExtension] = 1.0f }

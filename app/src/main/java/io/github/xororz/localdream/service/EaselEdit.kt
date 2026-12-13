@@ -18,6 +18,9 @@ import org.json.JSONObject
  *  3. The caller erases or repaints that area only, or repaints the whole picture for a change of look.
  */
 object EaselEdit {
+    /** LoRAs for the edit that runs now (name to weight), set by Easel's Edit screen. Null = the user's own LoRA picks. */
+    @Volatile var loraOverride: Map<String, Float>? = null
+
     data class Plan(val op: String, val target: String, val paint: String, val byModel: Boolean)
     data class Found(val box: EaselWords.Box, val mask: Bitmap, val by: String)
 

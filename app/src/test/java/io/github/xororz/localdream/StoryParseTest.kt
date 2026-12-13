@@ -159,4 +159,12 @@ END: WIN
         org.junit.Assert.assertNull(E.gradeFor("a knight in armor"))   // "night" inside another word does not count
         assertTrue(E.gradeFor("night")!![0] < 0.6f)
     }
+
+    @Test fun lookWords() {
+        val H = io.github.xororz.localdream.data.EaselHome
+        assertEquals("painting", H.parseLook("Painting."))
+        assertEquals("photo", H.parseLook("photo\n"))
+        assertEquals("anime", H.parseLook("The style is anime, not a photo"))
+        assertEquals(null, H.parseLook("I cannot tell"))
+    }
 }
