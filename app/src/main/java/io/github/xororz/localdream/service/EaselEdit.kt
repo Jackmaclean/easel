@@ -79,9 +79,24 @@ If almost everything is different (new people, new view), or nothing visible cha
                 when { it.startsWith("rem") || it == "erase" || it == "delete" -> "remove"; it.startsWith("add") -> "add"
                     it.startsWith("sty") || it == "global" || it.startsWith("backg") -> "style"; it.startsWith("ed") || it == "change" || it == "replace" -> "edit"; else -> "" }
             }
-            if (op.isNotEmpty()) return Plan(op, o.optString("target").trim().take(80), o.optString("paint").trim().take(200), true)
+            if (op.isNotEmpty()) return fixClothing(Plan(op, o.optString("target").trim().take(80), o.optString("paint").trim().take(200), true), text)
         }
-        return rules(text)
+        return fixClothing(rules(text), text)
+    }
+
+    private val WEAR_RX = Regex("\\b(give|put|dress|clothe)\\s+(her|him|them|the \\w+)\\b|\\bwear(s|ing)?\\b|\\bchange (her|his|their) (clothes|outfit)\\b", RegexOption.IGNORE_CASE)
+    private val HOLD_RX = Regex("\\b(holding|holds|in (her|his|their) hands?|on the (table|floor|ground|wall|chair|bed)|hanging|next to|beside|behind)\\b", RegexOption.IGNORE_CASE)
+    /**
+     * 1.76: "give her a rainbow gown" was read as "add an object", and a small rainbow thing was painted in her hand.
+     * Clothing that a person is given to wear is a change of their clothes, not a new object.
+     */
+    fun fixClothing(p: Plan, instruction: String): Plan {
+        if (p.op != "add") return p
+        if (EaselWords.garmentOf(p.paint) == null && EaselWords.garmentOf(instruction) == null) return p
+        if (!WEAR_RX.containsMatchIn(instruction) || HOLD_RX.containsMatchIn(instruction)) return p
+        val who = Regex("\\b(her|him|them)\\b", RegexOption.IGNORE_CASE).find(instruction)?.value?.lowercase()
+        val target = when (who) { "her" -> "her clothes"; "him" -> "his clothes"; "them" -> "their clothes"; else -> "the clothes" }
+        return Plan("edit", target, p.paint.ifBlank { instruction }, p.byModel)
     }
 
     /** The rule reader: used when no language model answers. */

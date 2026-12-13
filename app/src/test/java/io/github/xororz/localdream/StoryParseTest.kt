@@ -178,4 +178,14 @@ END: WIN
         assertTrue(p.indexOf("brass lamp") < p.indexOf("brown curls"))
         assertTrue(!p.contains("looks:"))
     }
+
+    @Test fun gownIsClothesNotObject() {
+        val E = io.github.xororz.localdream.service.EaselEdit
+        val a = E.fixClothing(io.github.xororz.localdream.service.EaselEdit.Plan("add", "her", "flowing rainbow evening gown", true), "give her a flowing rainbow evening gown")
+        assertEquals("edit", a.op); assertEquals("her clothes", a.target)
+        val b = E.fixClothing(io.github.xororz.localdream.service.EaselEdit.Plan("add", "", "a red dress on the chair", true), "add a red dress on the chair")
+        assertEquals("add", b.op)
+        val c = E.fixClothing(io.github.xororz.localdream.service.EaselEdit.Plan("add", "tree", "glowing lantern", true), "add a glowing lantern hanging from the tree")
+        assertEquals("add", c.op)
+    }
 }

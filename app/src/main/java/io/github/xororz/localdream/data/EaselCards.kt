@@ -300,7 +300,7 @@ object EaselCards {
             picks[lc.id] = lc.weight
             lc.triggers.split(',').map { it.trim() }.filter { it.isNotEmpty() && !text.lowercase().contains(it.lowercase()) }.forEach { trig.add(it) }
         }
-        val why = "Edit model: $name" + (if (look != null) " (the picture looks like: $look)" else " (look of the picture not known, so your model stays)") +
+        val why = "Edit model: $name" + (if (look != null) " (the picture looks like: $look)" else " (the model that is open stays)") +
             (if (picks.isNotEmpty()) ". LoRA: " + picks.keys.joinToString(", ") else ". No LoRA fits these words")
         return EditPick(id, name, picks, if (id != current && card.steps > 0) card.steps else steps0, if (id != current && card.cfg > 0f) card.cfg else cfg0,
             if (id != current) card.scheduler.ifBlank { sch0 } else sch0, trig, why)

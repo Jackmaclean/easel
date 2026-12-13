@@ -22,7 +22,6 @@ import java.io.RandomAccessFile
 object EaselPose {
     private const val URL = "https://huggingface.co/TencentARC/t2i-adapter-openpose-sdxl-1.0/resolve/main/diffusion_pytorch_model.safetensors"
     private const val WEIGHT_BYTES = 316_112_640L
-    private const val UNET_G = 3_205_792L          // the SDXL graph the edited graph was made from
     private const val PREFS = "easel_pose"
 
     fun dir(c: Context) = File(Model.getModelsDir(c), "controlnet/pose_xl")
@@ -68,32 +67,6 @@ object EaselPose {
         c.assets.open("sdxl/t2i_pose.mnn").use { i -> File(d, "t2i_pose.mnn").outputStream().use { i.copyTo(it) } }
         st.delete()
         progress("Pose control ready")
-    }
-
-    /**
-     * Builds models/<id>/unet_t2i.mnn: the graph with the adapter inputs, with this model's own small values (kept inside
-     * unet.mnn) copied in. Returns null when the model does not have the standard SDXL graph.
-     */
-    fun ensureUnet(c: Context, modelId: String): File? {
-        val md = File(Model.getModelsDir(c), modelId)
-        val src = File(md, "unet.mnn")
-        if (src.length() != UNET_G) return null
-        val out = File(md, "unet_t2i.mnn")
-        val assetSize = runCatching { c.assets.openFd("sdxl/unet_t2i.mnn").length }.getOrDefault(-1L)
-        if (out.exists() && out.lastModified() >= src.lastModified() && (assetSize <= 0 || out.length() == assetSize)) return out
-        val tmp = File(md, "unet_t2i.mnn.tmp")
-        c.assets.open("sdxl/unet_t2i.mnn").use { i -> tmp.outputStream().use { i.copyTo(it) } }
-        val table = JSONArray(c.assets.open("sdxl/unet_t2i_table.json").bufferedReader().use { it.readText() })
-        RandomAccessFile(src, "r").use { from ->
-            RandomAccessFile(tmp, "rw").use { to ->
-                for (i in 0 until table.length()) {
-                    val e = table.getJSONArray(i)
-                    val buf = ByteArray(e.getInt(2)); from.seek(e.getLong(0)); from.readFully(buf); to.seek(e.getLong(1)); to.write(buf)
-                }
-            }
-        }
-        tmp.renameTo(out)
-        return out
     }
 
     data class Person(val box: FloatArray, val score: Float, val kp: Array<FloatArray>)
@@ -163,10 +136,9 @@ object EaselPose {
         if (!on(c)) { why = "pose control is off"; return null }
         if (!installed(c)) { why = "pose control is not installed"; return null }
         if (picture.width != 1024 || picture.height != 1024) { why = "pose control needs a square 1024 repaint"; return null }
-        if (ensureUnet(c, modelId) == null) { why = "this model's graph does not take pose control"; return null }
         val people = runCatching { find(c, backend, picture) }.getOrElse { why = "pose finder failed: ${it.message}"; return null }
         val sk = draw(people, 1024, 1024) ?: run { why = "no clear person found for pose control"; return null }
-        why = "pose held (${people.size} person${if (people.size == 1) "" else "s"} found)"
+        why = "skeleton of ${people.size} person${if (people.size == 1) "" else "s"} sent"
         return Control(sk, dir(c).absolutePath, scale(c))
     }
 

@@ -2,6 +2,7 @@
 #define PIPELINESDXLMNN_HPP
 
 #include <array>
+#include <filesystem>
 #include <fstream>
 #include "PipelineSdxl.hpp"
 
@@ -50,13 +51,23 @@ class PipelineSdxlMnn : public PipelineSdxl {
     adapter_on_ = false;
     const std::string t2i_unet = model_dir_ + "/unet_t2i.mnn";
     const std::string t2i_model = req.control_dir + "/t2i_pose.mnn";
+    g_easel_pose_status.clear();
     if (req.controlnet && !req.control_dir.empty() && std::ifstream(t2i_model).good()) {
-      if (!std::ifstream(t2i_unet).good()) std::cout << "Pose: this model has no unet_t2i.mnn, painting without pose control" << std::endl;
-      else if (req.control_image.size() != (size_t)3 * 1024 * 1024) std::cout << "Pose: the control picture is not 1024x1024, painting without pose control" << std::endl;
+      // the graph with the adapter inputs is made from this model's own unet.mnn, once
+      try {
+        std::error_code ec;
+        const bool stale = !std::filesystem::exists(t2i_unet) ||
+            std::filesystem::last_write_time(t2i_unet, ec) < std::filesystem::last_write_time(unet_path_, ec);
+        if (stale && g_easel_make_t2i) { g_easel_make_t2i(unet_path_, t2i_unet); std::cout << "Pose: made " << t2i_unet << std::endl; }
+      } catch (const std::exception &e) { g_easel_pose_status = std::string("not used: this model's graph could not take the pose inputs (") + e.what() + ")"; }
+      if (!g_easel_pose_status.empty()) {}
+      else if (!std::ifstream(t2i_unet).good()) g_easel_pose_status = "not used: no pose graph for this model";
+      else if (req.control_image.size() != (size_t)3 * 1024 * 1024) g_easel_pose_status = "not used: the repaint is not 1024x1024";
       else {
-        try { runAdapter(req, t2i_model); adapter_on_ = true; }
-        catch (const std::exception &e) { std::cout << "Pose: adapter failed (" << e.what() << "), painting without pose control" << std::endl; }
+        try { runAdapter(req, t2i_model); adapter_on_ = true; g_easel_pose_status = "held"; }
+        catch (const std::exception &e) { g_easel_pose_status = std::string("not used: the pose adapter failed (") + e.what() + ")"; }
       }
+      std::cout << "Pose: " << g_easel_pose_status << std::endl;
     }
     adapter_scale_ = req.control_scale;
     adapter_tmin_ = 1000.f * (1.f - std::min(1.f, std::max(0.f, req.control_end)));

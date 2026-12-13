@@ -166,6 +166,67 @@ struct Graph {
   }
 };
 
+// Easel 1.76: makes the UNet graph that takes a T2I-Adapter (pose control). It is the same graph with four more
+// inputs, each added to one tensor of the down path / middle block. Nothing else changes, so the weights file is shared.
+// Works on any SDXL unet.mnn that kept the usual tensor names.
+inline void makeT2iUnet(const std::string &src, const std::string &dst) {
+  Graph g; g.load(src);
+  if (!g.net) throw std::runtime_error("cannot read " + src);
+  auto &net = *g.net;
+  struct Point { const char *input; const char *tensor; std::vector<int32_t> dims; };
+  const Point pts[4] = {
+      {"adapter_0", "/unet/down_blocks.0/downsamplers.0/conv/Conv_output_0", {1, 320, 64, 64}},
+      {"adapter_1", "/unet/down_blocks.1/attentions.1/Add_output_0", {1, 640, 64, 64}},
+      {"adapter_2", "/unet/down_blocks.2/attentions.1/Add_output_0", {1, 1280, 32, 32}},
+      {"adapter_3", "/unet/mid_block/resnets.1/Add_1_output_0", {1, 1280, 32, 32}}};
+  auto addTensor = [&](const std::string &n) { net.tensorName.push_back(n); return (int)net.tensorName.size() - 1; };
+  for (auto &p : pts) {
+    int t = -1;
+    for (size_t i = 0; i < net.tensorName.size(); ++i) if (net.tensorName[i] == p.tensor) { t = (int)i; break; }
+    if (t < 0) throw std::runtime_error(std::string("this graph has no tensor ") + p.tensor);
+    size_t pos = net.oplists.size(); bool c4 = false;
+    for (size_t i = 0; i < net.oplists.size() && pos == net.oplists.size(); ++i)
+      for (int o : net.oplists[i]->outputIndexes) if (o == t) { pos = i; c4 = net.oplists[i]->type == MNN::OpType_Convolution; }
+    if (pos == net.oplists.size()) throw std::runtime_error(std::string("no op makes ") + p.tensor);
+    const auto fmt = net.oplists[pos]->defaultDimentionFormat;
+    std::vector<std::unique_ptr<MNN::OpT>> fresh;
+    const int tin = addTensor(p.input);
+    {
+      auto op = std::make_unique<MNN::OpT>();
+      op->type = MNN::OpType_Input; op->name = p.input; op->outputIndexes = {tin}; op->defaultDimentionFormat = fmt;
+      auto *ip = new MNN::InputT; ip->dims = p.dims; ip->dtype = MNN::DataType_DT_FLOAT; ip->dformat = MNN::MNN_DATA_FORMAT_NCHW;
+      op->main.type = MNN::OpParameter_Input; op->main.value = ip;
+      fresh.push_back(std::move(op));
+    }
+    int addend = tin;
+    if (c4) {   // a convolution output is in the packed layout: bring the new input to the same layout first
+      const int tc = addTensor(std::string(p.input) + "___tr4");
+      auto op = std::make_unique<MNN::OpT>();
+      op->type = MNN::OpType_ConvertTensor; op->name = std::string(p.input) + "___tr4"; op->inputIndexes = {tin}; op->outputIndexes = {tc}; op->defaultDimentionFormat = fmt;
+      auto *cp = new MNN::TensorConvertInfoT; cp->source = MNN::MNN_DATA_FORMAT_NCHW; cp->dest = MNN::MNN_DATA_FORMAT_NC4HW4;
+      op->main.type = MNN::OpParameter_TensorConvertInfo; op->main.value = cp;
+      fresh.push_back(std::move(op));
+      addend = tc;
+    }
+    const std::string sum_name = std::string(p.tensor) + "__plus_" + p.input;
+    const int tout = addTensor(sum_name);
+    int rewired = 0;
+    for (auto &op : net.oplists) for (auto &ix : op->inputIndexes) if (ix == t) { ix = tout; ++rewired; }
+    if (rewired == 0) throw std::runtime_error(std::string("nothing reads ") + p.tensor);
+    {
+      auto op = std::make_unique<MNN::OpT>();
+      op->type = MNN::OpType_BinaryOp; op->name = sum_name; op->inputIndexes = {t, addend}; op->outputIndexes = {tout}; op->defaultDimentionFormat = fmt;
+      auto *bp = new MNN::BinaryOpT; bp->opType = MNN::BinaryOpOperation_ADD; bp->T = MNN::DataType_DT_FLOAT;
+      op->main.type = MNN::OpParameter_BinaryOp; op->main.value = bp;
+      fresh.push_back(std::move(op));
+    }
+    net.oplists.insert(net.oplists.begin() + pos + 1, std::make_move_iterator(fresh.begin()), std::make_move_iterator(fresh.end()));
+  }
+  net.tensorNumber = (int)net.tensorName.size();
+  g.save(dst + ".tmp");
+  fs::rename(dst + ".tmp", dst);
+}
+
 // progress(fraction, message)
 inline void convert(const std::string &dir, const std::function<void(float, const std::string &)> &progress) {
   const fs::path d(dir);

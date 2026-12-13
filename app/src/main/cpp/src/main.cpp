@@ -705,7 +705,8 @@ static void registerGenerateEndpoint(httplib::Server &svr, Pipeline *pipeline) {
                   {"height", result.height},
                   {"channels", result.channels},
                   {"generation_time_ms", result.generation_time_ms},
-                  {"first_step_time_ms", result.first_step_time_ms}};
+                  {"first_step_time_ms", result.first_step_time_ms},
+                  {"pose", g_easel_pose_status}};
               std::string ev = "event: complete\ndata: " + c.dump() + "\n\n";
               auto send_start = std::chrono::high_resolution_clock::now();
               sink.write(ev.c_str(), ev.size());
@@ -1209,6 +1210,7 @@ int main(int argc, char **argv) {
   registerDetectEndpoint(svr);
   registerEmbedEndpoint(svr);
   registerPoseEndpoint(svr);
+  g_easel_make_t2i = [](const std::string &a, const std::string &b) { easel_sdxl::makeT2iUnet(a, b); };
   if (text_encoder) registerTokenizeEndpoint(svr, text_encoder.get());
 
   std::cout << "Server listening on " << opts.listen_address << ":" << opts.port

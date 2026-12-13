@@ -761,13 +761,14 @@ object EaselStoryEngine {
                                     // 1.75: pose control holds the skeleton of the person, so a repaint of clothes keeps the body
                                     val pose = if (isSdxl && ep.op == "edit" && req.optBoolean("pose", true)) withContext(Dispatchers.IO) {
                                         io.github.xororz.localdream.data.EaselPose.control(c, backend, plan.modelId, Bitmap.createScaledBitmap(crop0, P, P, true)) } else null
-                                    if (isSdxl && ep.op == "edit") editNote += " (${io.github.xororz.localdream.data.EaselPose.why})"
                                     progress("Repainting ${ep.target.ifBlank { "the area" }} close up")
-                                    val patch = EaselTools.decodeB64(gen(request(zp, seed).put("width", P).put("height", P)
+                                    val patchRes = gen(request(zp, seed).put("width", P).put("height", P)
                                         .put("image", EaselTools.pngB64(crop)).put("mask", EaselTools.pngB64(m)).put("soft_inpaint", true)
                                         .apply { pose?.let { put("control_image", io.github.xororz.localdream.data.EaselPose.b64(it.image)).put("control_dir", it.dir)
                                             .put("control_scale", req.optDouble("pose_scale", it.scale.toDouble())).put("control_end", req.optDouble("pose_end", 1.0)) } }
-                                        .put("denoise_strength", strength), "Edit").getString("image"))
+                                        .put("denoise_strength", strength), "Edit")
+                                    val patch = EaselTools.decodeB64(patchRes.getString("image"))
+                                    if (isSdxl && ep.op == "edit") editNote += " (pose: " + (patchRes.optString("pose").ifBlank { io.github.xororz.localdream.data.EaselPose.why }) + ")"
                                     preEdited = EaselTools.pasteSoft(fitted, Bitmap.createScaledBitmap(patch, side, side, true), r)
                                     editNote += " (found by the ${found.by}, repainted close up)"
                                 } else {

@@ -47,6 +47,10 @@ struct ReferenceImage {
   int height = 0;
 };
 
+// Easel 1.76: pose control. main.cpp sets the graph maker; the SDXL pipeline says what happened with pose control.
+inline std::function<void(const std::string &, const std::string &)> g_easel_make_t2i;
+inline std::string g_easel_pose_status;
+
 struct GenerationRequest {
   // Easel Motion (AnimateDiff-Lightning): 16 frames in one UNet batch
   bool motion = false;

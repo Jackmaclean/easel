@@ -297,6 +297,8 @@ fun EaselStudioScreen(
     // 1.72: on SDXL, "Automatic" picks the model and LoRA for each edit (see chooseForEdit)
     var editPick by remember { mutableStateOf<io.github.xororz.localdream.data.EaselCards.EditPick?>(null) }
     val lookCache = remember { HashMap<Int, String>() }
+    // 1.76: a picture made here keeps the model that made it. Only a photo opened from the phone gets a model by its look.
+    var pictureForeign by remember { mutableStateOf(false) }
     /** The repair model: the user's pick, else the inpainting model whose name best matches this model. */
     fun repairModelId(): String {
         val pick = EaselRepair.get(context)
@@ -543,14 +545,14 @@ fun EaselStudioScreen(
         editPick = null; io.github.xororz.localdream.service.EaselEdit.loraOverride = null
         if (!isXl || EaselRepair.get(context) != "auto") return
         val key = System.identityHashCode(img)
-        if (lookCache[key] == null && io.github.xororz.localdream.data.EaselHome.enabled(context)) {
+        if (pictureForeign && lookCache[key] == null && io.github.xororz.localdream.data.EaselHome.enabled(context)) {
             note = "Home server is looking at the picture style…"
             withContext(Dispatchers.IO) { io.github.xororz.localdream.data.EaselHome.look(context, img) }?.let { lookCache[key] = it }
         }
         val models = repo.models.filter { it.isDownloaded && it.runOnCpu && !EaselModels.isInpaint(context, it.id) && it.id !in EaselModels.hidden(context) &&
             runCatching { EaselModels.isSdxl(context, it.id) }.getOrDefault(false) }.map { it.id to it.name }
         val loras = LoraLibrary.list(context).filter { runCatching { LoraLibrary.isSdxl(context, it) }.getOrDefault(false) }.map { it.nameWithoutExtension }
-        val pl = io.github.xororz.localdream.data.EaselCards.planEdit(context, text.ifBlank { prompt }, lookCache[key], models, modelId, loras, steps, cfg, scheduler) ?: return
+        val pl = io.github.xororz.localdream.data.EaselCards.planEdit(context, text.ifBlank { prompt }, if (pictureForeign) lookCache[key] else null, models, modelId, loras, steps, cfg, scheduler) ?: return
         editPick = pl
         io.github.xororz.localdream.service.EaselEdit.loraOverride = pl.loras
         note = pl.why
@@ -658,7 +660,7 @@ fun EaselStudioScreen(
     fun record(bmp: Bitmap, seed: Long?, img2img: Boolean) {
         // edits go on the Undo list; a new picture from words starts a new history
         if (img2img) { result?.takeIf { it !== bmp }?.let { EaselShared.pushUndo(it) }; redoStack.clear() }
-        else EaselShared.startOver(null, modelId)
+        else { EaselShared.startOver(null, modelId); pictureForeign = false }
         result = bmp
         resultSeed = seed
         recent.add(0, bmp)
@@ -1427,7 +1429,8 @@ fun EaselStudioScreen(
                     if (m > 2048) Bitmap.createScaledBitmap(b, b.width * 2048 / m, b.height * 2048 / m, true) else b
                 }
             }
-            keepFace = true
+pictureForeign = true
+                        keepFace = true
             if (mode != EaselMode.CREATE && source != null) { EaselShared.startOver(source, null); resultSeed = null; editTool = "words" }
             keepMask = null
             source?.let { b ->
