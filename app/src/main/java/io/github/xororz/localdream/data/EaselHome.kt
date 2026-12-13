@@ -123,7 +123,7 @@ object EaselHome {
                 ?: return out.put("ok", false).put("error", "The server is reachable but did not answer a chat request.")
             return out.put("ok", true).put("reply", a.take(160)).put("chat_ms", System.currentTimeMillis() - t1)
         } catch (e: Exception) {
-            return out.put("ok", false).put("error", "Cannot reach the server: ${e.message}. Is Tailscale on, and is the PC awake?")
+            return out.put("ok", false).put("error", "No answer from " + urls(c).joinToString(" or ") + " (${e.message}). At home: is the PC awake? Away: is Tailscale on?")
         }
     }
 }

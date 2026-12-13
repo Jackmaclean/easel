@@ -174,16 +174,16 @@
       <label>Away address (Tailscale). The app uses whichever one answers.</label>
       <input id="s-home-url2" type="text" placeholder="http://100.x.y.z:8080" autocomplete="off" autocapitalize="off" spellcheck="false">
       <label>Key</label>
-      <input id="s-home-key" type="password" placeholder="Leave empty to keep the saved key" autocomplete="off">
+      <input id="s-home-key" type="text" class="secret" placeholder="Leave empty to keep the saved key" autocomplete="off" autocapitalize="off" spellcheck="false">
       <label>Model name (only if your server needs one)</label>
-      <input id="s-home-model" type="text" placeholder="local" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <input id="s-home-model" type="text" name="easel-home-model-x" placeholder="Leave empty" autocomplete="off" autocapitalize="off" spellcheck="false">
       <div class="row"><button class="pill-btn" id="s-home-save">Save and test</button></div>
       <p id="s-home-result" class="muted small"></p>
     </section>
 
     <section class="card">
       <h4>Story AI</h4>
-      <p class="muted small">The AI that writes the story. Bigger writes better but slower. It runs on your phone.</p>
+      <p class="muted small">The story AI on your phone. It is used when the home server is off or does not answer. Bigger writes better but slower.</p>
       <div id="s-llm" class="llm-list"></div>
       <p id="s-space" class="muted small"></p>
     </section>

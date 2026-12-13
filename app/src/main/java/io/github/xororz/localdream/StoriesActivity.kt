@@ -77,6 +77,16 @@ class StoriesActivity : ComponentActivity() {
         web.loadUrl("https://$HOST/index.html")
     }
 
+    // Android 17 blocks home Wi-Fi addresses until the user allows "nearby devices / local network" for the app
+    private var lanPermId: String? = null
+    private val lanPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        val id = lanPermId ?: return@registerForActivityResult
+        lanPermId = null
+        send("easelDone", id, "ok", JSONObject().put("granted", ok).toString())
+    }
+    private fun lanAllowed() = android.os.Build.VERSION.SDK_INT < 37 ||
+        checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == android.content.pm.PackageManager.PERMISSION_GRANTED
+
     private var importId: String? = null
     private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val id = importId ?: return@registerForActivityResult
@@ -252,6 +262,12 @@ class StoriesActivity : ComponentActivity() {
             return where
         }
 
+        @JavascriptInterface fun homePermission(id: String, json: String) {
+            if (lanAllowed()) { send("easelDone", id, "ok", JSONObject().put("granted", true).toString()); return }
+            lanPermId = id
+            runOnUiThread { lanPerm.launch("android.permission.ACCESS_LOCAL_NETWORK") }
+        }
+
         @JavascriptInterface fun homeGet(): String = EaselHome.info(this@StoriesActivity).toString()
 
         @JavascriptInterface fun homeSave(id: String, json: String) = work(id) {
@@ -260,7 +276,7 @@ class StoriesActivity : ComponentActivity() {
             EaselStoryEngine.status(this@StoriesActivity)
         }
 
-        @JavascriptInterface fun homeTest(id: String, json: String) = work(id) { EaselHome.test(this@StoriesActivity) }
+        @JavascriptInterface fun homeTest(id: String, json: String) = work(id) { EaselHome.test(this@StoriesActivity).put("lan_allowed", lanAllowed()) }
 
         @JavascriptInterface fun deleteBigLlm(): Boolean { EaselLlm.deleteBig(this@StoriesActivity); return true }
 

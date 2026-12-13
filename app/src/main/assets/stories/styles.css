@@ -231,7 +231,10 @@ button { font: inherit; cursor: pointer; color: inherit; }
 .llm-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .llm-row { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--bg); }
 .llm-row.on { border-color: var(--accent); background: var(--accent-soft); }
-.llm-row .t { flex: 1; min-width: 0; }
+.llm-row { flex-wrap: wrap; }
+.llm-row .t { flex: 1 1 100%; min-width: 0; }
+.llm-row button { width: auto; flex: 0 0 auto; }
+input.secret { -webkit-text-security: disc; }
 .llm-row .t b { display: block; }
 .llm-row .t span { font-size: .8rem; color: var(--muted); }
 .llm-row button { flex-shrink: 0; }

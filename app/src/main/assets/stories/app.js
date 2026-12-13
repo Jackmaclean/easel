@@ -271,6 +271,7 @@ function mock(kind, id, p) {
       setTimeout(() => done({ file: 'mock.jpg', model_name: 'Mock', seed: 1, seconds: 2, prompt: 'mock' }), 150 * steps.length + 100);
     } else if (kind === 'summarize') done({ summary: 'You took over the café and met Dylan.' });
     else if (kind === 'worldGen') done({ premise: p.idea + ' (expanded)', background: 'Long ago...', hero: 'Mara', look: 'old woman, grey braid', objective: 'Find the truth', skills: 'Wits = 6\nStrength = 3', track: 'Health = 10\nOil = 5', characters: 'Edda = young woman, red hair; assistant', events: 'When the lamp goes out -> a ship crashes', writing: 'Moody', style: 'dark' });
+    else if (kind === 'homePermission') done({ granted: true });
     else if (kind === 'homeTest') done({ ok: true, model: 'mock-30b', reply: 'Hello! I like slow-burn mystery.', ping_ms: 40, chat_ms: 3000 });
     else if (kind === 'tags') done({ tags: 'a lighthouse on a rocky island, storm, night' });
     else if (kind === 'importWorld') easelDone(id, 'error', JSON.stringify({ error: 'Only on the phone' }));
@@ -1464,7 +1465,9 @@ function renderHome() {
       await nativeCall('homeSave', { url: [$('s-home-url').value.trim(), $('s-home-url2').value.trim()].filter(Boolean).join('\n'), key, keep_key: !key, model: $('s-home-model').value.trim(), on: $('s-home-on').checked });
       engineStatus(true);
       if (!$('s-home-on').checked) { out.textContent = 'Saved. The home server is off; the story AI on the phone is used.'; return; }
+      const perm = await nativeCall('homePermission', {});
       const r = await nativeCall('homeTest', {});
+      if (!r.ok && (perm.granted === false || r.lan_allowed === false)) r.error = 'Android is blocking home Wi-Fi addresses for Easel. Tap Save and test again and choose Allow, or allow "Nearby devices" for Easel in the phone settings. ' + r.error;
       out.textContent = r.ok ? `Works${r.via ? ' through ' + r.via : ''}. Model: ${r.model || 'unknown'} · reply in ${(r.chat_ms / 1000).toFixed(1)} s: “${r.reply}”` : 'Not working: ' + r.error;
     } catch (e) { out.textContent = 'Could not save: ' + e.message; }
   };
