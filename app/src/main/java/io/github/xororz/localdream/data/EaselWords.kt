@@ -54,18 +54,24 @@ object EaselWords {
         "computer" to "laptop", "doughnut" to "donut", "pony" to "horse", "lamb" to "sheep", "calf" to "cow",
     )
     private val UPPER = setOf("shirt", "jacket", "coat", "top", "sweater", "hoodie", "blouse", "tshirt", "t-shirt", "vest", "cardigan",
-        "blazer", "sweatshirt", "tanktop", "bra", "corset", "armor", "armour", "cape", "cloak", "tunic", "jersey", "polo", "breastplate", "poncho", "camisole")
+        "blazer", "sweatshirt", "tanktop", "bra", "corset", "armor", "armour", "cape", "cloak", "tunic", "jersey", "polo", "breastplate", "poncho", "camisole", "raincoat", "overcoat", "waistcoat", "undershirt", "crop-top", "chainmail", "hauberk")
     private val LOWER = setOf("pants", "jeans", "skirt", "shorts", "trousers", "leggings", "slacks", "sweatpants", "joggers", "tights", "stockings",
-        "kilt", "underwear", "panties", "briefs", "boxers", "thong", "trunks", "greaves", "breeches", "chaps")
+        "kilt", "underwear", "panties", "briefs", "boxers", "thong", "trunks", "greaves", "breeches", "chaps", "miniskirt", "underpants", "loincloth")
     private val FULL = setOf("dress", "outfit", "clothes", "clothing", "robe", "suit", "uniform", "costume", "gown", "bikini", "swimsuit", "jumpsuit", "kimono",
-        "lingerie", "pajamas", "pyjamas", "overalls", "nightgown", "toga", "sari", "wetsuit", "spacesuit", "bodysuit", "leotard")
+        "lingerie", "sundress", "minidress", "nightdress", "ballgown", "tracksuit", "catsuit", "playsuit", "romper", "tuxedo", "pajamas", "pyjamas", "overalls", "nightgown", "toga", "sari", "wetsuit", "spacesuit", "bodysuit", "leotard")
 
+    private fun clothingWord(w: String): String? {
+        if (w in UPPER || w in LOWER || w in FULL) return w
+        val one = w.removeSuffix("s")
+        if (one in UPPER || one in LOWER || one in FULL) return one
+        return null
+    }
     private val GENERIC = setOf("clothes", "clothing", "outfit")
     /** The clothing word in the text ("gown", "tunic"), or null. A plain word like "clothes" is returned only when no other is there. */
     fun garmentNoun(text: String): String? {
         var generic: String? = null
         for (w in text.lowercase().split(Regex("[^a-z-]+"))) {
-            val k = w.removeSuffix("s").let { if (it in UPPER || it in LOWER || it in FULL) it else w }
+            val k = clothingWord(w) ?: continue
             if (k in GENERIC) { generic = generic ?: k; continue }
             if (k in UPPER || k in LOWER || k in FULL) return k
         }
@@ -85,7 +91,7 @@ object EaselWords {
     /** Which body area a piece of clothing named in the text covers (the first clothing word wins), or null. */
     fun garmentOf(text: String): Garment? {
         for (w in text.lowercase().split(Regex("[^a-z-]+"))) {
-            val k = w.removeSuffix("s").let { if (it in UPPER || it in LOWER || it in FULL) it else w }
+            val k = clothingWord(w) ?: continue
             if (k in UPPER) return Garment.UPPER
             if (k in LOWER) return Garment.LOWER
             if (k in FULL) return Garment.FULL

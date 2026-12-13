@@ -23,6 +23,7 @@
 #include "SafeTensor2MNN.hpp"
 #include "LoraRuntime.hpp"
 #include "SdxlImport.hpp"
+#include "SpeedProbe.hpp"
 #include "EaselRemoveBg.hpp"
 #include "EaselSegment.hpp"
 #include "ControlNetConvert.hpp"
@@ -319,6 +320,8 @@ static void runConvertMode(const ServerOptions &opts) {
   if (!std::filesystem::exists(opts.model_dir)) {
     showHelpAndExit("Model directory does not exist: " + opts.model_dir);
   }
+  // Easel: a folder with probe.txt is a speed probe, not a conversion (SpeedProbe.hpp)
+  if (easel_probe::maybeRun(opts.model_dir)) return;
   // Easel: a ControlNet folder (controlnet.safetensors) converts to controlnet.mnn.weight.
   if (std::filesystem::exists(std::filesystem::path(opts.model_dir) / "motion.safetensors")) {
     easel_motion::convert(opts.model_dir);

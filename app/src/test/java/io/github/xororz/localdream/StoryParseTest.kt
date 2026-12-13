@@ -198,4 +198,13 @@ END: WIN
         assertEquals(false, W.isOutfitChange("her clothes", "red clothes"))
         assertEquals(false, W.isOutfitChange("the wall", "blue wall"))
     }
+
+    @Test fun compoundClothingWords() {
+        val W = io.github.xororz.localdream.data.EaselWords
+        assertEquals(io.github.xororz.localdream.data.EaselWords.Garment.FULL, W.garmentOf("rainbow flowing sundress"))
+        assertEquals(io.github.xororz.localdream.data.EaselWords.Garment.FULL, W.garmentOf("a black ballgown"))
+        assertEquals(io.github.xororz.localdream.data.EaselWords.Garment.LOWER, W.garmentOf("red miniskirt"))
+        assertEquals(null, W.garmentOf("a stop sign on the laptop"))
+        assertEquals(true, W.isOutfitChange("her clothes", "rainbow flowing sundress"))
+    }
 }

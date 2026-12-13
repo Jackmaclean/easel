@@ -278,6 +278,7 @@ class RelayBridgeService : Service() {
                 "get_cards" -> null to io.github.xororz.localdream.data.EaselCards.dump(this)
                 "set_card" -> null to io.github.xororz.localdream.data.EaselCards.setFromJson(this, p)
                 "edit_with_words" -> editWordsJob(id, p)   // takes the engine lock itself (inside the Stories painter)
+                "speed_probe" -> speedProbeJob(relay, id, p)
                 else -> {
                     // engine jobs wait their turn if the studio is painting
                     if (EaselEngine.owner.value != null) setState("Job $id: waiting for the studio to finish")
@@ -814,6 +815,56 @@ class RelayBridgeService : Service() {
     }
 
     /** Installs ControlNet types on the phone (download ~720 MB each, converted to ~400 MB 8-bit MNN). */
+    /**
+     * 1.80: measures one SDXL step in several engine settings (processor threads, graphics chip modes). Every mode runs in
+     * its own process, so a crash of the graphics driver stops only that test. Nothing is changed on the phone.
+     */
+    private suspend fun speedProbeJob(relay: String, id: String, p: JSONObject): Pair<String?, JSONObject> {
+        val model = p.optString("model").ifBlank { throw IllegalArgumentException("need a model") }
+        val md = java.io.File(io.github.xororz.localdream.data.Model.getModelsDir(this), model)
+        if (!java.io.File(md, "unet.mnn").exists()) throw IllegalArgumentException("no unet.mnn in $model")
+        val modes = p.optJSONArray("modes")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: listOf("cpu4")
+        val limit = p.optLong("timeout_s", 420L).coerceIn(30L, 1200L)
+        val am = getSystemService(android.app.ActivityManager::class.java)
+        val mi = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        val out = JSONObject().put("phone", android.os.Build.MODEL).put("soc", android.os.Build.SOC_MANUFACTURER + " " + android.os.Build.SOC_MODEL)
+            .put("hardware", android.os.Build.HARDWARE).put("ram_total_mb", mi.totalMem / 1_000_000).put("ram_free_mb", mi.availMem / 1_000_000)
+            .put("cores", Runtime.getRuntime().availableProcessors())
+        val results = org.json.JSONArray()
+        val exe = java.io.File(applicationInfo.nativeLibraryDir, "libstable_diffusion_core.so")
+        EaselEngine.use(EaselEngine.CLAUDE) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                for (mode in modes) {
+                    setState("Job $id: speed test $mode")
+                    runCatching { post("$relay/progress/$id", JSONObject().put("status", "speed test $mode")) }
+                    java.io.File(md, "probe.txt").writeText(mode + "\n")
+                    val r = JSONObject().put("mode", mode)
+                    try {
+                        val pb = ProcessBuilder(listOf(exe.absolutePath, "--convert", md.absolutePath)).apply {
+                            directory(java.io.File(applicationInfo.nativeLibraryDir)); redirectErrorStream(true)
+                            environment()["LD_LIBRARY_PATH"] = listOf(applicationInfo.nativeLibraryDir, "/system/lib64", "/vendor/lib64").joinToString(":")
+                        }
+                        val proc = pb.start()
+                        val lines = java.util.Collections.synchronizedList(ArrayList<String>())
+                        val reader = Thread { runCatching { proc.inputStream.bufferedReader().forEachLine { lines.add(it) } } }.apply { start() }
+                        val done = proc.waitFor(limit, java.util.concurrent.TimeUnit.SECONDS)
+                        if (!done) { proc.destroyForcibly(); r.put("timed_out_after_s", limit) }
+                        reader.join(3000)
+                        r.put("exit", if (done) proc.exitValue() else -1)
+                        r.put("probe", org.json.JSONArray(lines.filter { it.startsWith("PROBE") }))
+                        r.put("other_output", lines.filterNot { it.startsWith("PROBE") }.takeLast(12).joinToString(" | ").takeLast(1500))
+                    } catch (e: Exception) { r.put("error", e.message) }
+                    finally {
+                        java.io.File(md, "probe.txt").delete()
+                        md.listFiles { f -> f.name.startsWith("probe_") && f.name.endsWith(".mnnc") }?.forEach { it.delete() }
+                    }
+                    results.put(r)
+                }
+            }
+        }
+        return null to out.put("results", results)
+    }
+
     private suspend fun installControlJob(relay: String, id: String, p: JSONObject): Pair<String?, JSONObject> {
         val wanted = (p.optJSONArray("types")?.let { a -> (0 until a.length()).map { a.getString(it) } }
             ?: listOf(p.optString("type"))).map { it.trim().lowercase() }.filter { it.isNotBlank() }
@@ -1066,6 +1117,7 @@ class RelayBridgeService : Service() {
         fun describe(id: String, kind: String, p: JSONObject): JobView {
             val what = when (kind) {
                 "edit_with_words" -> "Edit: " + p.optString("instruction")
+                "speed_probe" -> "Speed test: " + p.optString("modes")
                 "install_lora", "install_model", "install_embedding", "install_controlnet" -> "Install " + p.optString("name").ifBlank { p.optString("url").substringAfterLast('/') }
                 "postprocess" -> "Post-process a picture"
                 "make_sheet" -> "Make a sheet"
