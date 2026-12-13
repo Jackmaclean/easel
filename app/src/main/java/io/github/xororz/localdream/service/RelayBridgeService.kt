@@ -476,6 +476,7 @@ class RelayBridgeService : Service() {
         put("width", w)
         put("height", h)
         put("use_opencl", p.optBoolean("use_gpu", true))
+        if (p.optBoolean("fast_decode", EaselSdxlImport.fastDecode(this@RelayBridgeService))) put("fast_decode", true)
         put("denoise_strength", p.optDouble("denoise_strength", 0.6))
         put("output_format", "png")
         put("preview_format", "jpeg")

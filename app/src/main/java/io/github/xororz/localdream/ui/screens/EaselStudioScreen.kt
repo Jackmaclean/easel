@@ -239,6 +239,7 @@ fun EaselStudioScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var upscaling by remember { mutableStateOf(false) }
     var fast by remember { mutableStateOf(prefs.getBoolean("fast", false)) }
+    var fastDecode by remember { mutableStateOf(io.github.xororz.localdream.service.EaselSdxlImport.fastDecode(context)) }
     var uiPiece by remember { mutableStateOf<Pair<io.github.xororz.localdream.data.EaselUiPieces.Piece, io.github.xororz.localdream.data.EaselUiPieces.Swatch>?>(null) }
     var showUiSheet by remember { mutableStateOf(false) }
     var showExpand by remember { mutableStateOf(false) }
@@ -973,11 +974,26 @@ fun EaselStudioScreen(
         doFix(pl.img, pl.mask, text, str, protect = protect, tight = true,
             done = "Done: \"$text\" painted on the ${e.label}. Tap Undo if you don't like it.")
     }
-    fun doWords(img: Bitmap, raw: String, paint: String? = null) {
+    fun doWords(img: Bitmap, raw: String, paint: String? = null, askHome: Boolean = true) {
         if (running || wordsBusy) return
         val W = io.github.xororz.localdream.data.EaselWords
         val T = io.github.xororz.localdream.service.EaselTools
         val e = W.parse(raw).let { if (!paint.isNullOrBlank()) it.copy(newText = paint) else it }
+        // 1.62: with a home server, it reads the instruction and finds the thing by sight first ("make the dress red",
+        // "change it to pants"); the phone's own finder is the fallback.
+        if (askHome && io.github.xororz.localdream.data.EaselHome.enabled(context)) {
+            wordsBusy = true; error = null; note = "The home server is reading your instruction…"
+            scope.launch {
+                val plan = withContext(Dispatchers.IO) { runCatching { io.github.xororz.localdream.service.EaselEdit.plan(context, raw) }.getOrNull() }
+                val vb = if (plan == null || plan.op == "style") null else { note = "The home server is looking for ${plan.target.ifBlank { "it" }}…"; visionBox(img, raw) }
+                if (vb != null && plan != null) {
+                    val act = if (plan.op == "remove") io.github.xororz.localdream.data.EaselWords.Action.REMOVE else io.github.xororz.localdream.data.EaselWords.Action.REPAINT
+                    applyWordEdit(img, e.copy(part = io.github.xororz.localdream.data.EaselWords.Part.WHOLE, action = act,
+                        newText = (if (!paint.isNullOrBlank()) paint else plan.paint.ifBlank { e.newText }), targetWord = plan.target.ifBlank { e.targetWord }), vb)
+                } else { wordsBusy = false; doWords(img, raw, paint, askHome = false) }
+            }
+            return
+        }
         if (e.classes.isEmpty() && io.github.xororz.localdream.data.EaselHome.enabled(context)) {
             wordsBusy = true; error = null; note = "Asking the home server to find it…"
             scope.launch {
@@ -1953,10 +1969,11 @@ fun EaselStudioScreen(
                         Image(painterResource(R.drawable.ic_launcher_foreground), null, modifier = Modifier.size(96.dp))
                         Text(when (mode) {
                             EaselMode.CREATE -> "Your picture appears here"
-                            EaselMode.EDIT -> "Paint a picture in Create first.\nThen fix spots on it here."
+                            EaselMode.EDIT -> "Open a photo from your phone, or paint a picture in Create.\nThen tell Easel what to change."
                             EaselMode.VIDEO -> ""
                         }, color = SInkSoft, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                        if (mode == EaselMode.EDIT) EaselGoldButton("Go to Create", true, { onGoTab(EaselMode.CREATE) }, Modifier.width(200.dp))
+                        if (mode == EaselMode.EDIT) EaselGoldButton("Open a photo", true, { picker.launch("image/*") }, Modifier.width(200.dp))
+                        if (mode == EaselMode.EDIT) OutlinedButton(onClick = { onGoTab(EaselMode.CREATE) }, modifier = Modifier.width(200.dp)) { Text("Go to Create", color = SInk) }
                     }
                 }
                 if (wordsBusy && !running) {
@@ -2041,9 +2058,10 @@ fun EaselStudioScreen(
                         }
                         // ---- Ask Easel: the main tool, right under the picture
                         if (editTool == "words") askBox()
-                        Text("Fix tools", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = SInk)
+                        Text("Edit tools", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = SInk)
                         EaselToolGrid(listOf(
-                            EaselTool("Ask Easel", "\"make her dress red\", \"remove the man\", \"fix her face\"", ok, editTool == "words") { editTool = if (editTool == "words") null else "words" },
+                            EaselTool("Edit with words", "\"make her dress red\", \"change it to pants\", \"remove the man\"", ok, editTool == "words") { editTool = if (editTool == "words") null else "words" },
+                            EaselTool("Open a photo", "Edit a picture from your phone", !running) { picker.launch("image/*") },
                             EaselTool("Fix or remove", "Brush or tap a part, then repaint or remove it", ok) { fixMsg = null; fixPrefill = ""; fixing = true },
                             EaselTool("Fix face", "Repaint faces sharper, same person", ok) { result?.let { fixFaceTool(it) } },
                             EaselTool("Fix hands", "Brush over a bad hand, Easel redraws it", ok) {
@@ -2211,6 +2229,7 @@ fun EaselStudioScreen(
                         FilterChip(selected = false, onClick = { showTune = true }, label = { Text("Steps, CFG, seed · $steps steps") })
                         FilterChip(selected = enhance, onClick = { enhance = !enhance; EaselStyles.setEnhance(context, enhance) }, label = { Text(if (enhance) "Enhance on" else "Enhance off") })
                         FilterChip(selected = faceFix, onClick = { faceFix = !faceFix; prefs.edit().putBoolean("face_fix", faceFix).apply() }, label = { Text(if (faceFix) "Face fix on" else "Face fix") })
+                        FilterChip(selected = fastDecode, onClick = { fastDecode = !fastDecode; io.github.xororz.localdream.service.EaselSdxlImport.setFastDecode(context, fastDecode) }, label = { Text(if (fastDecode) "Fast finish on" else "Fast finish") })
                 FilterChip(
                         selected = fast && hasLcm,
                         onClick = {

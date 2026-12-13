@@ -614,6 +614,7 @@ object EaselStoryEngine {
                 .put("denoise_strength", 0.55).put("output_format", "png").put("preview_format", "jpeg")
                 .put("show_diffusion_process", false).put("seed", s)
                 .apply { loraReq?.let { put("loras", it) } }
+                .apply { if (set.optBoolean("fast_decode", true)) put("fast_decode", true) }
             // Same safety nets as Easel's Create screen: if the engine was restarting, wait for it and try once
             // more; if the GPU fails, try again on the CPU and stay on the CPU for the rest of this picture.
             var gpu = true
@@ -645,7 +646,13 @@ object EaselStoryEngine {
                     first.put("image", EaselTools.pngB64(fitted)).put("denoise_strength", req.optDouble("init_strength", 0.6).coerceIn(0.1, 0.95))
                     progress("Starting from the earlier picture")
                     // Edit with words (1.59): read the instruction, find the thing, then erase it or repaint only that area
-                    val editText = req.optString("edit").trim()
+                    var editText = req.optString("edit").trim()
+                    // 1.62: the story edits its own pictures. Same place as the last picture + a home server:
+                    // ask the story AI what changed, and repaint only that. No answer = the old way (a soft repaint).
+                    if (editText.isEmpty() && req.optBoolean("scene_edit") && EaselHome.enabled(c)) {
+                        progress("Working out what changed in the scene")
+                        withContext(Dispatchers.IO) { EaselEdit.sceneInstruction(c, req.optString("prev_tags"), req.optString("tags")) }?.let { editText = it }
+                    }
                     if (editText.isNotEmpty()) {
                         progress("Reading the instruction")
                         val ep = withContext(Dispatchers.IO) { EaselEdit.plan(c, editText) }

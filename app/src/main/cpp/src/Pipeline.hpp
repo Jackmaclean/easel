@@ -70,6 +70,7 @@ struct GenerationRequest {
   // Easel: Differential-Diffusion soft inpaint: the soft mask is a change
   // map; each step lets a little more of its edge change.
   bool soft_inpaint = false;
+  bool fast_decode = false;  // Easel: small fast VAE decoder (TAESDXL) when the model folder has one
   // Easel: ControlNet. control_image is [3, H, W] in 0..1 at the output size.
   bool controlnet = false;
   std::string control_dir;

@@ -213,6 +213,7 @@
       <input id="s-same-place-k" type="number" min="0.3" max="0.95" step="0.05">
       <h3>Character pictures</h3>
       <label class="row"><input type="checkbox" id="s-cast-insert"> Put my character pictures into scenes</label>
+      <label class="row"><input type="checkbox" id="s-scene-edit"> Same place: let the story edit the last picture (only what changed is repainted). Needs the home server.</label>
       <label class="row"><input type="checkbox" id="s-cast-evolve"> Change my character pictures when the story changes their look (new clothes, wounds, age). About 5 minutes each; only that story is changed.</label>
       <label>Blend</label>
       <select id="s-cast-mode"><option value="edges">Edges only: the character stays your exact picture (default)</option><option value="whole">Whole character lightly: fits the art style more, faces can change</option></select>
@@ -244,6 +245,7 @@
         <label>Scheduler</label>
         <select id="s-scheduler"></select>
       </div></div>
+      <label class="check"><input type="checkbox" id="s-fast-decode"> Fast finish: a quicker last step for every picture (saves about a minute; very slightly less fine detail)</label>
       <label class="check"><input type="checkbox" id="s-face"> Fix faces (small or far-away faces are repainted; adds about 4 minutes when it runs)</label>
       <label>Settings for a model whose card has none (or when the box above is off)</label>
       <div class="row2"><span>Steps</span><input type="number" id="s-sdxl-steps" min="1" max="40"><span>CFG</span><input type="number" id="s-sdxl-cfg" min="1" max="12" step="0.1"></div>

@@ -40,6 +40,21 @@ Example: give him a sword
 Example: make it night and raining
 {"op":"style","target":"","paint":"night, heavy rain, wet ground, dark sky"}"""
 
+    private const val SCENE_SYS = """A story picture shows a place. The story moved on in the same place. You get the picture's description BEFORE and the scene NOW.
+Reply with ONE short instruction that edits the earlier picture so it shows the scene now. Use one of these forms:
+add <thing> <where> | remove <thing> | make <thing> <new look> | make it <time of day or weather>
+Pick the single most important visible change. Keep it under 14 words. No explanations.
+If almost everything is different (new people, new view), or nothing visible changed, reply with the one word: NEW"""
+
+    /** Story-driven edit: one instruction that turns the last picture of a place into the scene now, or null to repaint. */
+    fun sceneInstruction(c: Context, before: String, now: String): String? {
+        if (before.isBlank() || now.isBlank() || before.trim() == now.trim()) return null
+        val raw = runCatching { EaselLlm.chat(c, SCENE_SYS, "BEFORE: ${before.take(500)}\nNOW: ${now.take(500)}", maxTokens = 40, timeoutSec = 120, greedy = true) }.getOrNull() ?: return null
+        val line = raw.lines().map { it.trim().trim('"', '.', ' ') }.firstOrNull { it.isNotEmpty() } ?: return null
+        if (line.equals("NEW", true) || line.length < 6 || line.length > 140 || !Regex("^(add|remove|make|change|turn|put|give)\\b", RegexOption.IGNORE_CASE).containsMatchIn(line)) return null
+        return line
+    }
+
     private val REMOVE_RX = Regex("^\\s*(please\\s+)?(remove|erase|delete|get rid of|take out|take away|clear away)\\b", RegexOption.IGNORE_CASE)
     private val ADD_RX = Regex("^\\s*(please\\s+)?(add|put|place|give (him|her|them|it))\\b", RegexOption.IGNORE_CASE)
     private val STYLE_RX = Regex("\\b(make it|turn it into|night|day(time)?|sunset|sunrise|winter|summer|autumn|spring|snow(ing|y)?|rain(ing|y)?|storm(y)?|fog(gy)?|watercolou?r|oil painting|anime|sketch|photo|whole (picture|image|scene)|background|everything)\\b", RegexOption.IGNORE_CASE)

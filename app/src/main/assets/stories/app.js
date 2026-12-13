@@ -293,6 +293,7 @@ function mock(kind, id, p) {
       setTimeout(() => done({ file: 'mock.jpg', model_name: 'Mock', seed: 1, seconds: 2, prompt: 'mock' }), 150 * steps.length + 100);
       if (p.edit) window.__lastEdit = p.edit;
       if (p.keep_shape) window.__evolve = p;
+      if (p.scene_edit) window.__sceneEdit = p;
     } else if (kind === 'summarize') done({ summary: 'You took over the café and met Dylan.' });
     else if (kind === 'worldGen') done({ premise: p.idea + ' (expanded)', background: 'Long ago...', hero: 'Mara', look: 'old woman, grey braid', objective: 'Find the truth', skills: 'Wits = 6\nStrength = 3', track: 'Health = 10\nOil = 5', characters: 'Edda = young woman, red hair; assistant', events: 'When the lamp goes out -> a ship crashes', writing: 'Moody', style: 'dark' });
     else if (kind === 'keysSave') done({ civitai: !!p.civitai });
@@ -1068,7 +1069,11 @@ function queueTurnPic(turnId, redo = false, init = null) {
   else if (!redo && ps.same_place !== false) {
     const i = g.turns.indexOf(t), prev = g.turns.slice(0, i).reverse().map(cur).find(x => x && x.pic && x.pic.status === 'done' && x.pic.file);
     const place = s => String((s && s.place) || '').trim().toLowerCase();
-    if (prev && place(ver.state) && place(prev.state) === place(ver.state)) { payload.init_file = prev.pic.file; payload.init_strength = ps.same_place_strength || 0.7; }
+    if (prev && place(ver.state) && place(prev.state) === place(ver.state)) {
+      payload.init_file = prev.pic.file; payload.init_strength = ps.same_place_strength || 0.7;
+      // 1.62: with the home server, the story edits the last picture (only what changed is repainted) instead of repainting it all
+      if (ps.scene_edit !== false && prev.tags) { payload.scene_edit = true; payload.prev_tags = prev.tags; }
+    }
   }
   const cp = castPicFor(Object.assign({}, w, { castPics: Object.assign({}, w.castPics || {}, g.castPics || {}) }), ver.focus);
   if (cp && !(init && init.edit)) { payload.cast_pic = cp.file; payload.cast_creature = !!cp.creature; }
@@ -1302,14 +1307,7 @@ function openViewer(t) {
   $('viewer-save').onclick = () => toast(NATIVE && NATIVE.saveToGallery(p.file) ? 'Saved to Gallery (Easel/Stories)' : 'Could not save');
   $('viewer-redo').onclick = () => { $('viewer').classList.add('hidden'); queueTurnPic(t.id, true); };
   $('viewer-i2i').innerHTML = [['Touch up', 0.3], ['Restyle', 0.5], ['Reimagine', 0.75]].map(([l, v]) => `<button class="soft-btn" data-st="${v}">${l}</button>`).join('') +
-    '<button class="soft-btn" data-mine="1">📷 Start from my picture</button>' +
-    '<button class="pill-btn" data-words="1">✎ Edit with words</button>';
-  $('viewer-i2i').querySelector('[data-words]').onclick = async () => {
-    $('viewer').classList.add('hidden');   // the question box sits under the viewer
-    const v = await askText('Say what to change in this picture. Examples: make her coat red · remove the car · add a lantern on the table · make it night', '');
-    if (!v || !v.trim()) { $('viewer').classList.remove('hidden'); return; }
-    queueTurnPic(t.id, true, { file: p.file, strength: 0.6, edit: v.trim() });
-  };
+    '<button class="soft-btn" data-mine="1">📷 Start from my picture</button>';
   $('viewer-i2i').querySelectorAll('[data-st]').forEach(b => { b.onclick = () => { $('viewer').classList.add('hidden'); queueTurnPic(t.id, true, { file: p.file, strength: parseFloat(b.dataset.st) }); }; });
   $('viewer-i2i').querySelector('[data-mine]').onclick = async () => {
     try { const r = await nativeCall('pickCastPic', {}); $('viewer').classList.add('hidden'); queueTurnPic(t.id, true, { file: r.file, strength: 0.6 }); }
@@ -1420,6 +1418,8 @@ function openSettings() {
   $('s-living-k').value = String(state.prefs.livingStrength || 1);
   $('s-cast-insert').checked = p.cast_insert !== false;
   $('s-cast-evolve').checked = p.cast_evolve !== false;
+  $('s-scene-edit').checked = p.scene_edit !== false;
+  $('s-fast-decode').checked = p.fast_decode !== false;
   $('s-sdxl-face').checked = !!p.sdxl_face;
   $('s-face-all').checked = !!p.face_all;
   $('s-same-place').checked = p.same_place !== false;
@@ -1563,7 +1563,7 @@ function saveSettings() {
     skip_loras: $('s-skip').value.split('\n').map(x => x.trim()).filter(Boolean).join(', '),
     skip_lora_words: $('s-skip-words').value.trim() === (st.default_skip_lora_words || '') ? null : $('s-skip-words').value.trim(),
     auto_engine: $('s-auto-engine').value,
-    face_all: $('s-face-all').checked, cast_evolve: $('s-cast-evolve').checked,
+    face_all: $('s-face-all').checked, cast_evolve: $('s-cast-evolve').checked, scene_edit: $('s-scene-edit').checked, fast_decode: $('s-fast-decode').checked,
     sdxl_face: $('s-sdxl-face').checked, same_place: $('s-same-place').checked, same_place_strength: Math.max(0.3, Math.min(0.95, parseFloat($('s-same-place-k').value) || 0.7)), cast_insert: $('s-cast-insert').checked, cast_blend: Math.max(0, Math.min(0.8, parseFloat($('s-cast-blend').value) || 0)), cast_blend_mode: $('s-cast-mode').value,
     safety_mode: $('s-safety-mode').value,
     safety_negative: $('s-safety-neg').value.trim() === (st.safety_negative || '') ? null : $('s-safety-neg').value.trim(),

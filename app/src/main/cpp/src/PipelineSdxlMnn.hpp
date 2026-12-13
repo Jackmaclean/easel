@@ -112,8 +112,16 @@ class PipelineSdxlMnn : public PipelineSdxl {
 
   void vaeDecode(const GenerationRequest &req, const float *latents,
                  float *pixels) override {
-    auto &net = loadStage(2, vae_decoder_path_, req);
+    // Easel 1.62: the fast decoder (TAESDXL, about 2 MB) has the same contract as the real one (latents / scale in,
+    // pixels -1..1 out) and is many times quicker. Used when the request asks for it and the file is in the model folder.
+    const std::string fast_path = model_dir_ + "/taesdxl_decoder.mnn";
+    const bool fast = req.fast_decode && tile_pixels_ == 640 && std::ifstream(fast_path).good();  // the file is made for 640 px tiles
+    if (nets_[2] && dec_fast_ != fast) nets_[2].reset();
+    const bool fresh = !nets_[2];
+    auto &net = loadStage(2, fast ? fast_path : vae_decoder_path_, req);
+    dec_fast_ = fast;
     auto input = net.getSessionInput(sessions_[2], "input");
+    if (fast && fresh) std::cout << "VAE: fast decoder (TAESDXL)" << std::endl;
     MNN::Tensor host(input, MNN::Tensor::CAFFE);
     memcpy(host.host<float>(), latents, host.size());
     input->copyFromHostTensor(&host);
@@ -163,6 +171,7 @@ class PipelineSdxlMnn : public PipelineSdxl {
   }
 
   int tile_pixels_ = 640;
+  bool dec_fast_ = false;
   std::string unet_weight_;
   bool gpu_ok_ = false;
   // Only meaningful while nets_[0] is live; every reset path goes through the

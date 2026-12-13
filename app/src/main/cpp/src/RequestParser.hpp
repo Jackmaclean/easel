@@ -99,6 +99,7 @@ inline GenerationRequest parseGenerationRequest(const nlohmann::json &json,
   }
   req.denoise_strength = json.value("denoise_strength", 0.6f);
   req.soft_inpaint = json.value("soft_inpaint", false);  // Easel
+  req.fast_decode = json.value("fast_decode", false);    // Easel
   // Easel: ControlNet control picture (decoded and resized to the output size)
   if (json.contains("control_image") && json.contains("control_dir")) {
     std::string bin = base64_decode(json["control_image"].get<std::string>());

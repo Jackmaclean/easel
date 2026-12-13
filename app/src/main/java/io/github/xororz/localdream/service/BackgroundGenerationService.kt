@@ -360,6 +360,7 @@ class BackgroundGenerationService : Service() {
                 put("denoise_strength", denoiseStrength)
                 if (softInpaint) put("soft_inpaint", true)
                 put("use_opencl", useOpenCL)
+                if (EaselSdxlImport.fastDecode(this@BackgroundGenerationService)) put("fast_decode", true)
                 put("scheduler", scheduler)
                 // Ultrafix never streams previews: each one would tile-decode
                 // the full image (the backend rejects it as well).

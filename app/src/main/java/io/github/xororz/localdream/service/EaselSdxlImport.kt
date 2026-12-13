@@ -30,7 +30,13 @@ object EaselSdxlImport {
         val f = File(modelDir, "sdxl_recipe.tsv")
         val bytes = c.assets.open("sdxl/sdxl_recipe.tsv").use { it.readBytes() }
         if (!f.exists() || f.length() != bytes.size.toLong()) runCatching { f.writeBytes(bytes) }
+        // 1.62: the fast decoder (TAESDXL, 2 MB) goes into every SDXL model folder; the engine uses it when a request asks
+        val d = File(modelDir, "taesdxl_decoder.mnn")
+        val size = runCatching { c.assets.openFd("sdxl/taesdxl_decoder.mnn").length }.getOrDefault(-1L)
+        if (!d.exists() || (size > 0 && d.length() != size)) runCatching { c.assets.open("sdxl/taesdxl_decoder.mnn").use { i -> d.outputStream().use { i.copyTo(it) } } }
     }
+    fun fastDecode(c: Context) = c.getSharedPreferences("easel_engine", Context.MODE_PRIVATE).getBoolean("fast_decode", false)
+    fun setFastDecode(c: Context, on: Boolean) = c.getSharedPreferences("easel_engine", Context.MODE_PRIVATE).edit().putBoolean("fast_decode", on).apply()
 
     /** True when the safetensors header keys are an SDXL checkpoint. */
     fun isSdxl(keys: Collection<String>) =
