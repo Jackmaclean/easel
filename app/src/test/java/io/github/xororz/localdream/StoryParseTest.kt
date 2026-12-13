@@ -90,4 +90,26 @@ END: WIN
         assertTrue(EaselStoryEngine.clothed("photo, a family picnic with two kids", off).contains("fully clothed"))
         assertEquals("photo, nude woman", EaselStoryEngine.clothed("photo, nude woman"))
     }
+
+    @Test fun editBoxAndRules() {
+        val H = io.github.xororz.localdream.data.EaselHome
+        // 0..1000 relative (what the vision model is asked for)
+        val a = H.parseBox("""{"bbox_2d":[250, 100, 750, 900],"label":"coat"}""", 896, 672)!!
+        assertEquals(0.25f, a[0], 0.001f); assertEquals(0.1f, a[1], 0.001f); assertEquals(0.75f, a[2], 0.001f); assertEquals(0.9f, a[3], 0.001f)
+        // fractions, and corners in the wrong order
+        val b = H.parseBox("bbox: [0.8, 0.6, 0.2, 0.1]", 896, 672)!!
+        assertEquals(0.2f, b[0], 0.001f); assertEquals(0.1f, b[1], 0.001f)
+        // pixels larger than 1000 are read against the sent size
+        val c = H.parseBox("[100, 50, 1100, 600]", 1200, 800)!!
+        assertEquals(1100f / 1200f, c[2], 0.001f); assertEquals(0.75f, c[3], 0.001f)
+        // nothing found, a degenerate box, and the whole picture are all "not found"
+        org.junit.Assert.assertNull(H.parseBox("""{"bbox_2d":null}""", 896, 672))
+        org.junit.Assert.assertNull(H.parseBox("[500,500,502,503]", 896, 672))
+        org.junit.Assert.assertNull(H.parseBox("[0,0,1000,1000]", 896, 672))
+        val E = io.github.xororz.localdream.service.EaselEdit
+        assertEquals("remove", E.rules("remove the lamp on the desk").op)
+        assertEquals("lamp on the desk", E.rules("remove the lamp on the desk").target.removePrefix("the "))
+        assertEquals("style", E.rules("make it night and raining").op)
+        assertEquals("add", E.rules("add a lantern on the table").op)
+    }
 }

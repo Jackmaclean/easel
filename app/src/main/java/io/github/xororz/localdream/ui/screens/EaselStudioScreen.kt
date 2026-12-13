@@ -918,6 +918,12 @@ fun EaselStudioScreen(
     }
 
     // ---- Edit with words: find the thing, select only the part asked about, show it, then paint
+    /** 1.59: ask the home server's vision model where the thing is (null when there is no vision model or no answer). */
+    suspend fun visionBox(img: Bitmap, raw: String): io.github.xororz.localdream.data.EaselWords.Box? = withContext(Dispatchers.IO) {
+        io.github.xororz.localdream.data.EaselHome.locate(context, img, raw, "")?.let {
+            io.github.xororz.localdream.data.EaselWords.Box(it[0] * img.width, it[1] * img.height, it[2] * img.width, it[3] * img.height, 1f, -1)
+        }
+    }
     suspend fun selectFor(img: Bitmap, e: io.github.xororz.localdream.data.EaselWords.Edit, box: io.github.xororz.localdream.data.EaselWords.Box): Bitmap? {
         val T = io.github.xororz.localdream.service.EaselTools
         return withContext(Dispatchers.IO) {
@@ -972,6 +978,19 @@ fun EaselStudioScreen(
         val W = io.github.xororz.localdream.data.EaselWords
         val T = io.github.xororz.localdream.service.EaselTools
         val e = W.parse(raw).let { if (!paint.isNullOrBlank()) it.copy(newText = paint) else it }
+        if (e.classes.isEmpty() && io.github.xororz.localdream.data.EaselHome.enabled(context)) {
+            wordsBusy = true; error = null; note = "Asking the home server to find it…"
+            scope.launch {
+                val vb = visionBox(img, raw)
+                if (vb != null) applyWordEdit(img, e.copy(part = io.github.xororz.localdream.data.EaselWords.Part.WHOLE), vb)
+                else {
+                    wordsBusy = false; fixPrefill = e.newText
+                    fixMsg = "I can't find that by myself. Tap it (or brush over it), then Repaint or Remove."
+                    note = fixMsg; fixing = true
+                }
+            }
+            return
+        }
         if (e.classes.isEmpty()) {
             fixPrefill = e.newText
             fixMsg = "I can't find \"${e.label}\" by myself. Tap it (or brush over it), then Repaint or Remove."
@@ -986,6 +1005,8 @@ fun EaselStudioScreen(
                 box != null -> applyWordEdit(img, e, box)
                 cands.size > 1 -> { chooser = Triple(img, e, cands); wordsBusy = false; note = "Which one? Tap a number." }
                 else -> {
+                    val vb = if (io.github.xororz.localdream.data.EaselHome.enabled(context)) { note = "Asking the home server to find it…"; visionBox(img, raw) } else null
+                    if (vb != null) { applyWordEdit(img, e.copy(part = io.github.xororz.localdream.data.EaselWords.Part.WHOLE), vb); return@launch }
                     wordsBusy = false
                     fixPrefill = if (e.action == io.github.xororz.localdream.data.EaselWords.Action.REPAINT || e.asksFill) e.newText else ""
                     fixMsg = "I couldn't find the ${e.label}. Tap it yourself, then ${if (e.action == io.github.xororz.localdream.data.EaselWords.Action.REMOVE && !e.asksFill) "Remove" else "Repaint"}."
@@ -1060,12 +1081,20 @@ fun EaselStudioScreen(
         val W = io.github.xororz.localdream.data.EaselWords
         val T = io.github.xororz.localdream.service.EaselTools
         val e0 = W.parse(st.clause)
-        val e = if (st.tool == io.github.xororz.localdream.data.EaselDirector.Tool.EDIT && st.text.isNotBlank()) e0.copy(newText = st.text) else e0
-        if (e.classes.isEmpty()) return false
+        val e1 = if (st.tool == io.github.xororz.localdream.data.EaselDirector.Tool.EDIT && st.text.isNotBlank()) e0.copy(newText = st.text) else e0
+        var e = e1
         wordsBusy = true; note = "Looking for the ${e.label}…"
-        val dets = withContext(Dispatchers.IO) { runCatching { T.detect(context, backendUrl, img) }.getOrElse { emptyList() } }
-        val (box, cands) = W.pick(e, dets)
-        val b = box ?: cands.maxByOrNull { it.area }
+        var b: io.github.xororz.localdream.data.EaselWords.Box? = null
+        if (e.classes.isNotEmpty()) {
+            val dets = withContext(Dispatchers.IO) { runCatching { T.detect(context, backendUrl, img) }.getOrElse { emptyList() } }
+            val (box, cands) = W.pick(e, dets)
+            b = box ?: cands.maxByOrNull { it.area }
+        }
+        if (b == null && io.github.xororz.localdream.data.EaselHome.enabled(context)) {
+            note = "Asking the home server to find it…"
+            b = visionBox(img, st.clause)
+            if (b != null) e = e.copy(part = WPart.WHOLE, action = if (st.tool == io.github.xororz.localdream.data.EaselDirector.Tool.REMOVE) WAction.REMOVE else WAction.REPAINT)
+        }
         if (b == null) { wordsBusy = false; return false }
         note = "Selecting the ${e.label}…"
         val mask = selectFor(img, e, b)

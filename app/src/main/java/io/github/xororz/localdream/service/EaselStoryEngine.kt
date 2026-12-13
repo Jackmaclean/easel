@@ -9,7 +9,9 @@ import io.github.xororz.localdream.data.EaselLlm
 import io.github.xororz.localdream.data.EaselModels
 import io.github.xororz.localdream.data.LoraLibrary
 import io.github.xororz.localdream.remote.RemoteProtocol
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
@@ -591,6 +593,7 @@ object EaselStoryEngine {
             .filter { it.isNotBlank() }.joinToString(", ")
         val started = System.currentTimeMillis()
         var peopleBoxes: List<List<Float>> = emptyList()
+        var editNote = ""
         val img: Bitmap = EaselEngine.use(EaselEngine.STORIES) {
             progress("Loading ${plan.modelName}")
             EaselImport.heavy.withLock { ensureModel(plan.modelId, if (isSdxl) 1024 else width, if (isSdxl) 1024 else height) }
@@ -624,6 +627,7 @@ object EaselStoryEngine {
                 }
             }
             // Image to image: start from an earlier picture (same place, a redo with a strength, or the user's own picture)
+            var preEdited: Bitmap? = null
             val first = request(prompt, seed)
             req.optString("init_file").takeIf { it.isNotBlank() }?.let { f ->
                 android.graphics.BitmapFactory.decodeFile(File(picsDir(c), File(f).name).absolutePath)?.let { src ->
@@ -632,9 +636,36 @@ object EaselStoryEngine {
                     val fitted = Bitmap.createScaledBitmap(EaselTools.crop(src, r), width, height, true)
                     first.put("image", EaselTools.pngB64(fitted)).put("denoise_strength", req.optDouble("init_strength", 0.6).coerceIn(0.1, 0.95))
                     progress("Starting from the earlier picture")
+                    // Edit with words (1.59): read the instruction, find the thing, then erase it or repaint only that area
+                    val editText = req.optString("edit").trim()
+                    if (editText.isNotEmpty()) {
+                        progress("Reading the instruction")
+                        val ep = withContext(Dispatchers.IO) { EaselEdit.plan(c, editText) }
+                        editNote = "Edit: ${ep.op}" + (if (ep.target.isNotBlank()) " · ${ep.target}" else "") + (if (ep.paint.isNotBlank()) " → ${ep.paint}" else "")
+                        val found = if (ep.op == "style") null else withContext(Dispatchers.IO) { EaselEdit.find(c, backend, fitted, editText, ep, progress) }
+                        when {
+                            found != null && ep.op == "remove" -> {
+                                progress("Removing ${ep.target.ifBlank { "it" }}")
+                                preEdited = withContext(Dispatchers.IO) { eraseRegion(c, fitted, found.mask, found.box) }
+                                editNote += " (found by the ${found.by})"
+                            }
+                            found != null -> {
+                                val (ep2, _) = safety((ep.paint.ifBlank { editText }) + ", " + prompt, set)
+                                first.put("prompt", ep2).put("mask", EaselTools.pngB64(EaselTools.softMask(found.mask))).put("soft_inpaint", true)
+                                    .put("denoise_strength", req.optDouble("edit_strength", if (ep.op == "add") 0.9 else 0.8).coerceIn(0.3, 1.0))
+                                editNote += " (found by the ${found.by})"
+                            }
+                            else -> {
+                                // a change of the whole look, or the thing was not found: repaint the whole picture, gently
+                                val (ep2, _) = safety((ep.paint.ifBlank { editText }) + ", " + prompt, set)
+                                first.put("prompt", ep2).put("denoise_strength", if (ep.op == "style") 0.6 else 0.5)
+                                if (ep.op != "style") editNote += " (could not find it: the whole picture was repainted instead)"
+                            }
+                        }
+                    }
                 }
             }
-            var img = EaselTools.decodeB64(gen(first, "Painting").getString("image"))
+            var img = preEdited ?: EaselTools.decodeB64(gen(first, "Painting").getString("image"))
             // Face fix, same as Easel's Create screen: find faces (or, when a face is too broken to be found,
             // the heads of people), sharpen the crop with the upscaler, and repaint only an oval over the face
             // with a face-only prompt. SDXL draws faces well at 1024 and a second SDXL pass costs minutes: skipped there.
@@ -741,6 +772,7 @@ object EaselStoryEngine {
             .put("steps", steps).put("cfg", cfg.toDouble()).put("scheduler", sch)
             .put("loras", JSONArray(loras.let { a -> (0 until a.length()).map { a.getJSONObject(it).optString("name") } }))
             .put("people", JSONArray(peopleBoxes.map { JSONArray(it.map { v -> v.toDouble() }) }))
+            .put("note", editNote)
     }
 
     /** Separable box blur (two passes per axis) of a float image. */

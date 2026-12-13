@@ -63,6 +63,7 @@ object EaselHome {
     fun info(c: Context): JSONObject = JSONObject()
         .put("on", prefs(c).getBoolean("on", false)).put("url", prefs(c).getString("url", "") ?: "")
         .put("model", model(c)).put("has_key", key(c).isNotEmpty()).put("enabled", enabled(c))
+        .put("vision_port", prefs(c).getInt("vision_port", 8081))
 
     private fun open(c: Context, path: String, connectMs: Int, readMs: Int): HttpURLConnection {
         val conn = URL(url(c) + path).openConnection() as HttpURLConnection
@@ -121,9 +122,82 @@ object EaselHome {
             val t1 = System.currentTimeMillis()
             val a = chat(c, "Answer in one short sentence.", "Say hello and name the story genre you like best.", 40, 120, true, null)
                 ?: return out.put("ok", false).put("error", "The server is reachable but did not answer a chat request.")
-            return out.put("ok", true).put("reply", a.take(160)).put("chat_ms", System.currentTimeMillis() - t1)
+            return out.put("ok", true).put("reply", a.take(160)).put("chat_ms", System.currentTimeMillis() - t1).put("vision", visionOk(c))
         } catch (e: Exception) {
             return out.put("ok", false).put("error", "No answer from " + urls(c).joinToString(" or ") + " (${e.message}). At home: is the PC awake? Away: is Tailscale on?")
         }
+    }
+
+    // ---- Vision (1.59): a second, small model on the same computer that can look at a picture and point at things.
+    fun visionUrl(c: Context): String {
+        val b = url(c); if (b.isEmpty()) return ""
+        return Regex(":\\d+$").replace(b, "") + ":" + prefs(c).getInt("vision_port", 8081)
+    }
+    @Volatile private var visionDownUntil = 0L
+
+    /** Is the vision model reachable right now? (for the settings page) */
+    fun visionOk(c: Context): Boolean = try {
+        val conn = URL(visionUrl(c) + "/v1/models").openConnection() as HttpURLConnection
+        conn.connectTimeout = 3000; conn.readTimeout = 6000
+        if (key(c).isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer " + key(c))
+        val ok = conn.responseCode in 200..299; conn.disconnect(); if (ok) visionDownUntil = 0L; ok
+    } catch (e: Exception) { false }
+
+    /**
+     * Asks the vision model where the thing is that an edit instruction is about.
+     * Returns x1, y1, x2, y2 as fractions of the picture (0..1), or null when there is no vision model or no answer.
+     */
+    fun locate(c: Context, bmp: android.graphics.Bitmap, instruction: String, target: String): FloatArray? {
+        if (!enabled(c) || System.currentTimeMillis() < visionDownUntil) return null
+        return try {
+            val k = 896f / maxOf(bmp.width, bmp.height)
+            val small = if (k < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt(), (bmp.height * k).toInt(), true) else bmp
+            val bytes = java.io.ByteArrayOutputStream().also { small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it) }.toByteArray()
+            val data = "data:image/jpeg;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+            val ask = "A user wants to edit this picture. Instruction: \"" + instruction.take(300) + "\"." +
+                (if (target.isNotBlank()) " The thing to find: " + target + "." else "") +
+                " Find the one object or area that must be changed. If something new is added, give the place where it should go." +
+                " Reply with JSON only: {\"bbox_2d\":[x1,y1,x2,y2],\"label\":\"name\"}." +
+                " Coordinates are whole numbers from 0 to 1000, relative to the picture width and height. If it is not in the picture, reply {\"bbox_2d\":null}."
+            val content = JSONArray()
+                .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", data)))
+                .put(JSONObject().put("type", "text").put("text", ask))
+            val req = JSONObject().put("model", "vision").put("temperature", 0.0).put("max_tokens", 120).put("stream", false)
+                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
+            val conn = URL(visionUrl(c) + "/v1/chat/completions").openConnection() as HttpURLConnection
+            conn.connectTimeout = 4000; conn.readTimeout = 600_000
+            conn.requestMethod = "POST"; conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            if (key(c).isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer " + key(c))
+            conn.outputStream.use { it.write(req.toString().toByteArray()) }
+            val code = conn.responseCode
+            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
+            if (code !in 200..299) { Log.w(TAG, "vision answered $code: ${body.take(200)}"); return null }
+            val text = JSONObject(body).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "")
+            Log.i(TAG, "vision: ${text.take(200)}")
+            parseBox(text, small.width, small.height)
+        } catch (e: java.net.ConnectException) { visionDownUntil = System.currentTimeMillis() + 60_000; Log.i(TAG, "no vision model: ${e.message}"); null
+        } catch (e: java.net.SocketTimeoutException) { visionDownUntil = System.currentTimeMillis() + 60_000; Log.i(TAG, "vision timeout: ${e.message}"); null
+        } catch (e: Exception) { Log.w(TAG, "vision failed: ${e.message}"); null }
+    }
+
+    /** Reads four numbers from the model's answer. Accepts 0..1, 0..1000 (asked for) and pixels of the sent picture. */
+    fun parseBox(text: String, w: Int, h: Int): FloatArray? {
+        // start at the bracket after "bbox_2d" (the 2 in that name is not a coordinate)
+        val key = text.indexOf("bbox")
+        val from = if (key < 0) 0 else text.indexOf('[', key).let { if (it < 0) (key + 7).coerceAtMost(text.length) else it }
+        val n = Regex("-?\\d+(?:\\.\\d+)?").findAll(text.substring(from)).map { it.value.toFloat() }.take(4).toList()
+        if (n.size < 4) return null
+        val mx = n.max()
+        val f = when {
+            mx <= 1.0f -> floatArrayOf(n[0], n[1], n[2], n[3])
+            mx <= 1000f -> floatArrayOf(n[0] / 1000f, n[1] / 1000f, n[2] / 1000f, n[3] / 1000f)
+            else -> floatArrayOf(n[0] / w, n[1] / h, n[2] / w, n[3] / h)
+        }
+        val x1 = minOf(f[0], f[2]).coerceIn(0f, 1f); val x2 = maxOf(f[0], f[2]).coerceIn(0f, 1f)
+        val y1 = minOf(f[1], f[3]).coerceIn(0f, 1f); val y2 = maxOf(f[1], f[3]).coerceIn(0f, 1f)
+        val area = (x2 - x1) * (y2 - y1)
+        if (x2 - x1 < 0.01f || y2 - y1 < 0.01f || area > 0.97f) return null
+        return floatArrayOf(x1, y1, x2, y2)
     }
 }

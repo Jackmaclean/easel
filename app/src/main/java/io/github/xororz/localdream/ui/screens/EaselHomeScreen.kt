@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.58"
+private const val WHATS_NEW_VERSION = "1.59"
 private val WHATS_NEW = listOf(
+    "New in 1.59" to "Edit with words. In Stories, open a picture and tap Edit with words: say what to change (make her coat red, remove the car, add a lantern, make it night). The home server reads the instruction and, with its vision model, finds the thing; the phone erases or repaints only that part. In Easel, Edit with words now asks the home server when it cannot find the thing itself.",
     "New in 1.58" to "Home server now works on home Wi-Fi: Easel asks Android for local network access (Android 17 blocked it). Clearer error text, and the Story AI list is no longer squeezed.",
     "New in 1.57" to "Home server: two addresses (home Wi-Fi and away). Stories uses whichever one answers, so you never retype it. Paste the setup text once and the boxes fill themselves.",
     "New in 1.56" to "Home server: Stories Settings now has a Home server box. Point it at your own computer (llama.cpp or any OpenAI-style server, over home Wi-Fi or Tailscale) and the story writer and the Easel helpers run there, with the phone model as the fallback. Bigger, smarter, free.",
