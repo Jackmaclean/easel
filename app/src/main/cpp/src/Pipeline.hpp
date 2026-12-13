@@ -76,6 +76,7 @@ struct GenerationRequest {
   std::string control_dir;
   std::vector<float> control_image;
   float control_scale = 1.0f;
+  float control_end = 1.0f;
   // Easel: ControlNet memory. cn_low_memory keeps the ControlNet's 8-bit weights 8-bit on the GPU
   // (MNN Memory_Low) instead of expanding them; cn_cpu runs the ControlNet on the CPU.
   bool cn_low_memory = true;

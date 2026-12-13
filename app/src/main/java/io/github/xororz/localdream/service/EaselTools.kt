@@ -156,6 +156,7 @@ object EaselTools {
         return f
     }
 
+    fun postJsonPublic(backend: String, path: String, body: JSONObject): JSONObject = postJson(backend, path, body)
     private fun postJson(backend: String, path: String, body: JSONObject): JSONObject {
         val req = Request.Builder().url("$backend$path")
             .post(okhttp3.RequestBody.create(null, body.toString().toByteArray()))

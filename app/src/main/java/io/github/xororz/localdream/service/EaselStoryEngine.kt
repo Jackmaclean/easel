@@ -758,9 +758,15 @@ object EaselStoryEngine {
                                     val ov = set.optJSONObject("styles")?.optJSONObject(key) ?: w.optJSONObject("style_overrides")?.optJSONObject(key)
                                     val styleWords = ov?.optString("words")?.takeIf { ov.has("words") } ?: STYLES[key] ?: ""
                                     val (zp, _) = safety(listOf(ep.paint.ifBlank { editText }, styleWords).filter { it.isNotBlank() }.joinToString(", "), set)
+                                    // 1.75: pose control holds the skeleton of the person, so a repaint of clothes keeps the body
+                                    val pose = if (isSdxl && ep.op == "edit" && req.optBoolean("pose", true)) withContext(Dispatchers.IO) {
+                                        io.github.xororz.localdream.data.EaselPose.control(c, backend, plan.modelId, Bitmap.createScaledBitmap(crop0, P, P, true)) } else null
+                                    if (isSdxl && ep.op == "edit") editNote += " (${io.github.xororz.localdream.data.EaselPose.why})"
                                     progress("Repainting ${ep.target.ifBlank { "the area" }} close up")
                                     val patch = EaselTools.decodeB64(gen(request(zp, seed).put("width", P).put("height", P)
                                         .put("image", EaselTools.pngB64(crop)).put("mask", EaselTools.pngB64(m)).put("soft_inpaint", true)
+                                        .apply { pose?.let { put("control_image", io.github.xororz.localdream.data.EaselPose.b64(it.image)).put("control_dir", it.dir)
+                                            .put("control_scale", req.optDouble("pose_scale", it.scale.toDouble())).put("control_end", req.optDouble("pose_end", 1.0)) } }
                                         .put("denoise_strength", strength), "Edit").getString("image"))
                                     preEdited = EaselTools.pasteSoft(fitted, Bitmap.createScaledBitmap(patch, side, side, true), r)
                                     editNote += " (found by the ${found.by}, repainted close up)"
@@ -768,6 +774,12 @@ object EaselStoryEngine {
                                     val (ep2, _) = safety((ep.paint.ifBlank { editText }) + ", " + prompt, set)
                                     first.put("prompt", ep2).put("mask", EaselTools.pngB64(EaselTools.softMask(found.mask))).put("soft_inpaint", true)
                                         .put("denoise_strength", strength)
+                                    if (isSdxl && ep.op == "edit" && req.optBoolean("pose", true)) {
+                                        withContext(Dispatchers.IO) { io.github.xororz.localdream.data.EaselPose.control(c, backend, plan.modelId, fitted) }?.let {
+                                            first.put("control_image", io.github.xororz.localdream.data.EaselPose.b64(it.image)).put("control_dir", it.dir)
+                                                .put("control_scale", req.optDouble("pose_scale", it.scale.toDouble())).put("control_end", req.optDouble("pose_end", 1.0)) }
+                                        editNote += " (${io.github.xororz.localdream.data.EaselPose.why})"
+                                    }
                                     if (tinted !== fitted) first.put("image", EaselTools.pngB64(tinted))
                                     editNote += " (found by the ${found.by})"
                                 }

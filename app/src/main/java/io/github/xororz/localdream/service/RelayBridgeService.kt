@@ -626,6 +626,7 @@ class RelayBridgeService : Service() {
             val world = JSONObject().put("model", p.optString("model").ifBlank { "auto" }).put("style", "").put("face", false).put("name", "relay edit")
             val req = JSONObject().put("world", world).put("tags", p.optString("description").ifBlank { "picture" }).put("turn", 0).put("redo", true)
                 .put("file", "relay_edit_$id").put("init_file", inFile.name).put("init_strength", 0.6).put("keep_shape", true).put("edit", instruction)
+                .apply { for (k in listOf("pose", "pose_scale", "pose_end", "edit_strength", "clean_remove")) if (p.has(k)) put(k, p.get(k)) }
                 .put("settings", JSONObject().put("max_loras", 0).put("face", false).put("use_card", true))
             if (p.has("strength")) req.put("edit_strength", p.optDouble("strength"))
             val steps = JSONArray()
@@ -817,6 +818,16 @@ class RelayBridgeService : Service() {
         val wanted = (p.optJSONArray("types")?.let { a -> (0 until a.length()).map { a.getString(it) } }
             ?: listOf(p.optString("type"))).map { it.trim().lowercase() }.filter { it.isNotBlank() }
         val all = io.github.xororz.localdream.data.EaselControl.types
+        // 1.75: "pose_xl" is the SDXL pose control (T2I-Adapter), installed on its own path
+        if (wanted == listOf("pose_xl")) {
+            val t0 = System.currentTimeMillis()
+            EaselImport.heavy.withLock {
+                io.github.xororz.localdream.data.EaselPose.install(this) { line -> setState("Job $id: $line"); runCatching { post("$relay/progress/$id", JSONObject().put("status", line)) } }
+            }
+            val mb = io.github.xororz.localdream.data.EaselPose.dir(this).listFiles()?.sumOf { it.length() }?.div(1_000_000) ?: 0
+            return null to JSONObject().put("pose_xl", "installed (${mb} MB on phone, ${(System.currentTimeMillis() - t0) / 1000} s)")
+                .put("installed", io.github.xororz.localdream.data.EaselPose.installed(this))
+        }
         if (wanted.isEmpty()) throw IllegalArgumentException("give types, e.g. [\"lineart\", \"scribble\"]. Known: ${all.joinToString { it.id }}")
         val out = JSONObject()
         for (w in wanted) {

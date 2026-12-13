@@ -842,6 +842,27 @@ static void registerDetectEndpoint(httplib::Server &svr) {
   });
 }
 
+// POST /pose {"image": b64, "model": path, "min_score": 0.35} -> {"people": [{"box": [...], "score", "keypoints": [[x, y, visible] x 17]}]}
+static void registerPoseEndpoint(httplib::Server &svr) {
+  svr.Post("/pose", [](const httplib::Request &request, httplib::Response &res) {
+    try {
+      auto json = nlohmann::json::parse(request.body);
+      int w = 0, h = 0;
+      auto people = easel_seg::pose(json.at("image").get<std::string>(), json.at("model").get<std::string>(), json.value("min_score", 0.35f), w, h);
+      nlohmann::json arr = nlohmann::json::array();
+      for (auto &p : people) {
+        nlohmann::json kp = nlohmann::json::array();
+        for (int k = 0; k < 17; ++k) kp.push_back({p.kp[k][0], p.kp[k][1], p.kp[k][2]});
+        arr.push_back({{"box", {p.x1, p.y1, p.x2, p.y2}}, {"score", p.score}, {"keypoints", kp}});
+      }
+      res.set_content(nlohmann::json({{"people", arr}, {"width", w}, {"height", h}}).dump(), "application/json");
+    } catch (const std::exception &e) {
+      res.status = 400;
+      res.set_content(nlohmann::json({{"error", e.what()}}).dump(), "application/json");
+    }
+  });
+}
+
 // POST /embed {"image": b64, "model": path} -> {"embedding": [512 floats, unit length]}
 static void registerEmbedEndpoint(httplib::Server &svr) {
   svr.Post("/embed", [](const httplib::Request &request, httplib::Response &res) {
@@ -1187,6 +1208,7 @@ int main(int argc, char **argv) {
   registerEraseEndpoint(svr);
   registerDetectEndpoint(svr);
   registerEmbedEndpoint(svr);
+  registerPoseEndpoint(svr);
   if (text_encoder) registerTokenizeEndpoint(svr, text_encoder.get());
 
   std::cout << "Server listening on " << opts.listen_address << ":" << opts.port

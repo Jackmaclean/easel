@@ -212,6 +212,50 @@ inline std::vector<Det> detect(const std::string &b64, const std::string &model,
   return out;
 }
 
+// ---------------------------------------------------------------- body pose (YOLO11n-pose, 17 COCO keypoints)
+struct Pose { float x1, y1, x2, y2, score; float kp[17][3]; };
+inline std::vector<Pose> pose(const std::string &b64, const std::string &model, float min_score, int &w, int &h) {
+  std::vector<uint8_t> rgb = decodeRgb(b64, w, h);
+  const int S = 640;
+  float sc = (float)S / std::max(w, h);
+  int nw = (int)std::lround(w * sc), nh = (int)std::lround(h * sc);
+  std::vector<float> in((size_t)3 * S * S, 114.f / 255.f);
+  std::vector<float> plane((size_t)w * h);
+  for (int ch = 0; ch < 3; ++ch) {
+    for (size_t i = 0; i < (size_t)w * h; ++i) plane[i] = rgb[i * 3 + ch] / 255.f;
+    for (int y = 0; y < nh; ++y)
+      for (int x = 0; x < nw; ++x)
+        in[(size_t)ch * S * S + (size_t)y * S + x] = sample(plane.data(), w, h, (x + 0.5f) / sc - 0.5f, (y + 0.5f) / sc - 0.5f);
+  }
+  auto r = runModel(model, {{"images", {{1, 3, S, S}, in.data()}}}, {"output0"});
+  const auto &o = r[0];  // [56, N]: cx, cy, w, h, score, then 17 x (x, y, visible)
+  const size_t N = o.size() / 56;
+  std::vector<Pose> all;
+  for (size_t i = 0; i < N; ++i) {
+    float score = o[4 * N + i];
+    if (score < min_score) continue;
+    float cx = o[i], cy = o[N + i], bw = o[2 * N + i], bh = o[3 * N + i];
+    Pose p{(cx - bw / 2) / sc, (cy - bh / 2) / sc, (cx + bw / 2) / sc, (cy + bh / 2) / sc, score, {}};
+    for (int k = 0; k < 17; ++k) {
+      p.kp[k][0] = o[(5 + k * 3) * N + i] / sc; p.kp[k][1] = o[(6 + k * 3) * N + i] / sc; p.kp[k][2] = o[(7 + k * 3) * N + i];
+    }
+    all.push_back(p);
+  }
+  std::sort(all.begin(), all.end(), [](const Pose &a, const Pose &b) { return a.score > b.score; });
+  std::vector<Pose> keep;
+  for (auto &p : all) {
+    bool ok = true;
+    for (auto &q : keep) {
+      float iw = std::max(0.f, std::min(p.x2, q.x2) - std::max(p.x1, q.x1)), ih = std::max(0.f, std::min(p.y2, q.y2) - std::max(p.y1, q.y1));
+      float inter = iw * ih, uni = (p.x2 - p.x1) * (p.y2 - p.y1) + (q.x2 - q.x1) * (q.y2 - q.y1) - inter;
+      if (inter / std::max(uni, 1e-6f) > 0.5f) { ok = false; break; }
+    }
+    if (ok) keep.push_back(p);
+    if (keep.size() >= 6) break;
+  }
+  return keep;
+}
+
 // ---------------------------------------------------------------- MobileCLIP-S0 image embedding
 inline std::vector<float> embedImage(const std::string &b64, const std::string &model) {
   int w = 0, h = 0;

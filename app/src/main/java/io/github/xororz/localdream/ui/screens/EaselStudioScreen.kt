@@ -90,6 +90,7 @@ import io.github.xororz.localdream.data.EaselStyles
 import io.github.xororz.localdream.data.GenerationMode
 import io.github.xororz.localdream.data.HistoryManager
 import io.github.xororz.localdream.data.LoraLibrary
+import kotlinx.coroutines.sync.withLock
 import io.github.xororz.localdream.data.ModelRepository
 import io.github.xororz.localdream.navigation.Screen
 import io.github.xororz.localdream.service.BackendService
@@ -288,6 +289,11 @@ fun EaselStudioScreen(
     // The engine may hold the picture model or the repair (inpainting) model.
     val isInpaintModel by remember { androidx.compose.runtime.derivedStateOf { EaselModels.isInpaint(context, engineModelId) } }
     val inpaintModels = repo.models.filter { it.isDownloaded && EaselModels.isInpaint(context, it.id) }
+    // 1.75: pose control for SDXL edits (see EaselPose)
+    var poseOn by remember { mutableStateOf(io.github.xororz.localdream.data.EaselPose.on(context)) }
+    var poseInstalled by remember { mutableStateOf(io.github.xororz.localdream.data.EaselPose.installed(context)) }
+    var poseBusy by remember { mutableStateOf<String?>(null) }
+    var posePass by remember { mutableStateOf<io.github.xororz.localdream.data.EaselPose.Control?>(null) }
     // 1.72: on SDXL, "Automatic" picks the model and LoRA for each edit (see chooseForEdit)
     var editPick by remember { mutableStateOf<io.github.xororz.localdream.data.EaselCards.EditPick?>(null) }
     val lookCache = remember { HashMap<Int, String>() }
@@ -396,7 +402,9 @@ fun EaselStudioScreen(
         // ControlNet: an explicit control for this pass, else the active one (normal models only)
         val useCtrl = (ctrl ?: controlType?.let { t -> controlBmp?.let { t to it } })
             ?.takeIf { !isInpaintModel && io.github.xororz.localdream.data.EaselControl.installed(context, it.first) }
-        if (useCtrl != null) withContext(Dispatchers.IO) {
+        val poseUse = posePass?.takeIf { isXl && cs.w == 1024 && cs.h == 1024 }
+        if (poseUse != null) withContext(Dispatchers.IO) { io.github.xororz.localdream.data.EaselControl.writeControlPng(context, poseUse.image) }
+        else if (useCtrl != null) withContext(Dispatchers.IO) {
             io.github.xororz.localdream.data.EaselControl.ensureUnetCn(context, modelId)
             io.github.xororz.localdream.data.EaselControl.writeControlPng(context, Bitmap.createScaledBitmap(useCtrl.second, cs.w, cs.h, true))
         }
@@ -432,7 +440,9 @@ fun EaselStudioScreen(
                 if (src != null) putExtra("has_image", true)
                 if (src != null && mask != null) putExtra("has_mask", true)
                 if (soft && mask != null) putExtra("soft_inpaint", true)
-                if (useCtrl != null) {
+                if (poseUse != null) {
+                    putExtra("control_dir", poseUse.dir); putExtra("control_scale", poseUse.scale)
+                } else if (useCtrl != null) {
                     putExtra("control_dir", io.github.xororz.localdream.data.EaselControl.dir(context, useCtrl.first).absolutePath)
                     putExtra("control_scale", if (ctrl != null) 1.0f else controlScale)
                 }
@@ -800,8 +810,15 @@ fun EaselStudioScreen(
             if (job == null) { fixMsg = "Nothing marked. Rub over the spot first."; note = fixMsg; running = false; return@launch }
             val (rect, soft, pair) = job
             val trig = editPick?.triggers.orEmpty().joinToString(", ")
+            // pose control: hold the skeleton of the person in the area that is repainted
+            var poseWhy: String? = null
+            if (isXl && poseInstalled && poseOn && !inpaint) {
+                note = "Finding the pose…"
+                posePass = withContext(Dispatchers.IO) { io.github.xororz.localdream.data.EaselPose.control(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, repairModelId(), pair.first) }
+                poseWhy = io.github.xororz.localdream.data.EaselPose.why
+            }
             val r = try { runPass(pair.first, pair.second, strength, text.ifBlank { prompt } + (if (trig.isNotBlank()) ", $trig" else ""), seed = null, soft = !inpaint, repair = true) }
-                finally { io.github.xororz.localdream.service.EaselEdit.loraOverride = null }   // Create keeps the user's own LoRA picks
+                finally { io.github.xororz.localdream.service.EaselEdit.loraOverride = null; posePass = null }   // Create keeps the user's own LoRA picks
             if (r != null) {
                 val out = withContext(Dispatchers.Default) {
                     var o = T.pasteMasked(base, r.first, rect, soft)
@@ -810,8 +827,8 @@ fun EaselStudioScreen(
                 }
                 lastFix = Triple(base, mask, text to str)
                 record(out, r.second, img2img = true)
-                fixMsg = (done ?: "Fixed. Mark another spot, try again for a different version, or close.") + (pickWhy?.let { "\n$it." } ?: "")
-                note = (done ?: "Fixed. Tap Undo if you don't like it.") + (pickWhy?.let { " $it." } ?: "")
+                fixMsg = (done ?: "Fixed. Mark another spot, try again for a different version, or close.") + (pickWhy?.let { "\n$it." } ?: "") + (poseWhy?.let { "\nPose: $it." } ?: "")
+                note = (done ?: "Fixed. Tap Undo if you don't like it.") + (pickWhy?.let { " $it." } ?: "") + (poseWhy?.let { " Pose: $it." } ?: "")
             } else { fixMsg = "Repaint failed: ${error ?: "stopped"}"; note = fixMsg }
             running = false; preview = null; progress = 0f
         }
@@ -2119,6 +2136,18 @@ fun EaselStudioScreen(
                         }
                         // ---- Ask Easel: the main tool, right under the picture
                         if (editTool == "words") askBox()
+                        if (isXl) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (poseInstalled) FilterChip(selected = poseOn, onClick = { poseOn = !poseOn; io.github.xororz.localdream.data.EaselPose.setOn(context, poseOn) }, label = { Text(if (poseOn) "Keep pose on" else "Keep pose off") })
+                            else FilterChip(selected = false, enabled = poseBusy == null && !running, onClick = {
+                                poseBusy = "Starting…"
+                                scope.launch {
+                                    val r = withContext(Dispatchers.IO) { runCatching { io.github.xororz.localdream.service.EaselImport.heavy.withLock { io.github.xororz.localdream.data.EaselPose.install(context) { m -> poseBusy = m } } } }
+                                    poseInstalled = io.github.xororz.localdream.data.EaselPose.installed(context); poseBusy = null
+                                    note = if (poseInstalled) "Pose control is ready. Edits of people now keep the body." else "Pose control did not install: ${r.exceptionOrNull()?.message}"
+                                }
+                            }, label = { Text(poseBusy ?: "Keep pose: get it (316 MB)") })
+                            Text(if (poseInstalled) "Holds the body when clothes change (square 1024 size)" else "Holds the body when clothes change", fontSize = 12.sp, color = SInkSoft, modifier = Modifier.weight(1f))
+                        }
                         Text("Edit tools", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = SInk)
                         EaselToolGrid(listOf(
                             EaselTool("Edit with words", "\"make her dress red\", \"change it to pants\", \"remove the man\"", ok, editTool == "words") { editTool = if (editTool == "words") null else "words" },

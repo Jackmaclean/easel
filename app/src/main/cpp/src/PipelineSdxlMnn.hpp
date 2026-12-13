@@ -45,9 +45,27 @@ class PipelineSdxlMnn : public PipelineSdxl {
     // request and twice per ultrafix pass, and a rebuild costs a multi-GB
     // reload.
     const bool gpu = req.use_opencl && gpu_ok_;
-    if (nets_[0] && mnn_unet_tokens_ == tokens && mnn_unet_opencl_ == gpu) return;
+    // Easel 1.75: pose control (T2I-Adapter). The request carries a skeleton picture and the adapter folder; the model
+    // folder must hold unet_t2i.mnn (the same UNet graph with four more inputs). The adapter runs once per picture.
+    adapter_on_ = false;
+    const std::string t2i_unet = model_dir_ + "/unet_t2i.mnn";
+    const std::string t2i_model = req.control_dir + "/t2i_pose.mnn";
+    if (req.controlnet && !req.control_dir.empty() && std::ifstream(t2i_model).good()) {
+      if (!std::ifstream(t2i_unet).good()) std::cout << "Pose: this model has no unet_t2i.mnn, painting without pose control" << std::endl;
+      else if (req.control_image.size() != (size_t)3 * 1024 * 1024) std::cout << "Pose: the control picture is not 1024x1024, painting without pose control" << std::endl;
+      else {
+        try { runAdapter(req, t2i_model); adapter_on_ = true; }
+        catch (const std::exception &e) { std::cout << "Pose: adapter failed (" << e.what() << "), painting without pose control" << std::endl; }
+      }
+    }
+    adapter_scale_ = req.control_scale;
+    adapter_tmin_ = 1000.f * (1.f - std::min(1.f, std::max(0.f, req.control_end)));
+    const bool t2i = adapter_on_;
+    if (nets_[0] && mnn_unet_tokens_ == tokens && mnn_unet_opencl_ == gpu && mnn_unet_t2i_ == t2i) return;
     nets_[0].reset();
-    auto &net = loadStage(0, unet_path_, req);
+    mnn_unet_t2i_ = t2i;
+    if (t2i) std::cout << "Pose: UNet with adapter inputs, scale " << adapter_scale_ << std::endl;
+    auto &net = loadStage(0, t2i ? t2i_unet : unet_path_, req);
     auto context = net.getSessionInput(sessions_[0], "encoder_hidden_states");
     net.resizeTensor(context, {1, tokens, 2048});
     net.resizeSession(sessions_[0]);
@@ -74,6 +92,15 @@ class PipelineSdxlMnn : public PipelineSdxl {
           else if (name == "encoder_hidden_states") source = side ? cond.posHidden() : cond.negHidden();
           else if (name == "text_embeds") source = side ? cond.posPooled() : cond.negPooled();
           else if (name == "time_ids") source = cond.time_ids.data() + side * 6;
+          else if (name.rfind("adapter_", 0) == 0) {
+            const int k = name[8] - '0';
+            float *dst = host.host<float>(); const size_t n = host.elementSize();
+            if (adapter_on_ && k >= 0 && k < 4 && adapter_[k].size() == n && timestep >= adapter_tmin_)
+              for (size_t i = 0; i < n; ++i) dst[i] = adapter_[k][i] * adapter_scale_;
+            else memset(dst, 0, n * sizeof(float));
+            input->copyFromHostTensor(&host);
+            continue;
+          }
           else throw std::runtime_error(name);
           memcpy(host.host<float>(), source, host.size());
         }
@@ -140,6 +167,33 @@ class PipelineSdxlMnn : public PipelineSdxl {
   }
 
  private:
+  // Runs the pose adapter once: skeleton picture [3,1024,1024] in 0..1 -> four feature maps kept for the UNet steps.
+  void runAdapter(const GenerationRequest &req, const std::string &path) {
+    std::unique_ptr<MNN::Interpreter> net(createMnnInterpreterMmap(path.c_str(), path + ".weight"));
+    if (!net) throw std::runtime_error("cannot load " + path);
+    MNN::ScheduleConfig config; MNN::BackendConfig backend;
+    backend.memory = MNN::BackendConfig::Memory_Low; backend.precision = MNN::BackendConfig::Precision_Low;
+    config.backendConfig = &backend; config.type = MNN_FORWARD_CPU; config.numThread = 4;
+    auto session = net->createSession(config);
+    if (!session) throw std::runtime_error("cannot start " + path);
+    auto input = net->getSessionInput(session, "control");
+    MNN::Tensor host(input, MNN::Tensor::CAFFE);
+    if ((size_t)host.elementSize() != req.control_image.size()) throw std::runtime_error("control size");
+    memcpy(host.host<float>(), req.control_image.data(), req.control_image.size() * sizeof(float));
+    input->copyFromHostTensor(&host);
+    const auto code = net->runSession(session);
+    if (code != MNN::NO_ERROR) throw std::runtime_error("adapter run " + std::to_string(code));
+    const char *names[4] = {"f0", "f1", "f2", "f3"};
+    for (int k = 0; k < 4; ++k) {
+      auto out = net->getSessionOutput(session, names[k]);
+      if (!out) throw std::runtime_error(std::string("adapter output ") + names[k]);
+      MNN::Tensor oh(out, MNN::Tensor::CAFFE);
+      out->copyToHostTensor(&oh);
+      adapter_[k].assign(oh.host<float>(), oh.host<float>() + oh.elementSize());
+    }
+    std::cout << "Pose: adapter features ready" << std::endl;
+  }
+
   MNN::Interpreter &loadStage(size_t stage, const std::string &path,
                               const GenerationRequest &req) {
     if (nets_[stage]) return *nets_[stage];
@@ -178,6 +232,10 @@ class PipelineSdxlMnn : public PipelineSdxl {
   // null check in beginDenoise.
   int mnn_unet_tokens_ = 0;
   bool mnn_unet_opencl_ = false;
+  bool mnn_unet_t2i_ = false;
+  bool adapter_on_ = false;
+  float adapter_scale_ = 1.f, adapter_tmin_ = 0.f;
+  std::array<std::vector<float>, 4> adapter_;
   std::array<std::unique_ptr<MNN::Interpreter>, 3> nets_;
   std::array<MNN::Session *, 3> sessions_{};
 };

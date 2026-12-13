@@ -116,6 +116,7 @@ inline GenerationRequest parseGenerationRequest(const nlohmann::json &json,
     stbi_image_free(px);
     req.control_dir = json["control_dir"].get<std::string>();
     req.control_scale = json.value("control_scale", 1.0f);
+    req.control_end = json.value("control_end", 1.0f);   // Easel: part of the steps the pose adapter acts on (SDXL)
     req.cn_low_memory = json.value("cn_low_memory", true);
     req.unet_low_memory = json.value("unet_low_memory", false);
     req.cn_cpu = json.value("cn_cpu", true);

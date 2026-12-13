@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.74"
+private const val WHATS_NEW_VERSION = "1.75"
 private val WHATS_NEW = listOf(
+    "New in 1.75" to "Pose control for SDXL edits (first test build). Edit screen: tap \"Keep pose: get it\" (316 MB, one time). Then an edit of a person holds the head, limbs and proportions while the clothes change. Works on square 1024 pictures, with models Easel imported.",
     "New in 1.74" to "Story pictures: tap a picture to see the time each stage took. With two people in view, the place and the objects now go first in the picture words, so they are not dropped.",
     "New in 1.73" to "Stories with the home server: the writer now gets the whole world text (long worlds were cut short before) and the role of each world character (it was never sent). The story AI also makes a short list of facts that must hold, such as a character who cannot speak, and gets it on every turn.",
     "New in 1.72" to "Edit now picks its own model and LoRA. The home server looks at the picture (photo, painting, anime, pixel) and Easel uses the model with that look, plus a LoRA when your words name its subject. The Done line says what was used. To change this: Edit, Repair model.",
