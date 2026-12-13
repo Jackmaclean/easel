@@ -658,6 +658,8 @@ object EaselStoryEngine {
                         val ep = withContext(Dispatchers.IO) { EaselEdit.plan(c, editText) }
                         editNote = "Edit: ${ep.op}" + (if (ep.target.isNotBlank()) " · ${ep.target}" else "") + (if (ep.paint.isNotBlank()) " → ${ep.paint}" else "")
                         val found = if (ep.op == "style") null else withContext(Dispatchers.IO) { EaselEdit.find(c, backend, fitted, editText, ep, progress) }
+                        found?.box?.let { fb -> editNote += " @[${fb.x1.toInt()},${fb.y1.toInt()},${fb.x2.toInt()},${fb.y2.toInt()}] of ${width}x$height" }
+                        editNote += if (ep.byModel) " (read by the ${io.github.xororz.localdream.data.EaselLlm.lastBy})" else " (read by the rule reader: no language model answered)"
                         when {
                             found != null && ep.op == "remove" -> {
                                 progress("Removing ${ep.target.ifBlank { "it" }}")

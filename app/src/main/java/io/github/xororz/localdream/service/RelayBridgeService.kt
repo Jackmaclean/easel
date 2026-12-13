@@ -273,6 +273,7 @@ class RelayBridgeService : Service() {
                 "save_style" -> saveStyleJob(p)
                 "get_cards" -> null to io.github.xororz.localdream.data.EaselCards.dump(this)
                 "set_card" -> null to io.github.xororz.localdream.data.EaselCards.setFromJson(this, p)
+                "edit_with_words" -> editWordsJob(id, p)   // takes the engine lock itself (inside the Stories painter)
                 else -> {
                     // engine jobs wait their turn if the studio is painting
                     if (EaselEngine.owner.value != null) setState("Job $id: waiting for the studio to finish")
@@ -597,6 +598,38 @@ class RelayBridgeService : Service() {
             }
         }
         return img
+    }
+
+    /**
+     * 1.65: the app's real edit pipeline, for testing from the relay. It is the same code path Easel Stories uses
+     * (plan by the language model, find by the home server's vision model or the phone, erase / close-up repaint).
+     */
+    private suspend fun editWordsJob(id: String, p: JSONObject): Pair<String?, JSONObject> {
+        val instruction = p.optString("instruction").trim().ifBlank { throw IllegalArgumentException("need an instruction") }
+        val src = p.optString("source_job_id").takeIf { it.isNotBlank() }?.let { EaselTools.cachedResult(this, it) }
+            ?: p.optString("image_url").takeIf { it.isNotBlank() }?.let { EaselTools.fetchImage(it) }
+            ?: throw IllegalArgumentException("need source_job_id or image_url")
+        val dir = EaselStoryEngine.picsDir(this)
+        val inFile = java.io.File(dir, "relay_src_$id.png")
+        inFile.outputStream().use { src.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        try {
+            val world = JSONObject().put("model", p.optString("model").ifBlank { "auto" }).put("style", "").put("face", false).put("name", "relay edit")
+            val req = JSONObject().put("world", world).put("tags", p.optString("description").ifBlank { "picture" }).put("turn", 0).put("redo", true)
+                .put("file", "relay_edit_$id").put("init_file", inFile.name).put("init_strength", 0.6).put("keep_shape", true).put("edit", instruction)
+                .put("settings", JSONObject().put("max_loras", 0).put("face", false).put("use_card", true))
+            if (p.has("strength")) req.put("edit_strength", p.optDouble("strength"))
+            val steps = JSONArray()
+            val r = EaselStoryEngine.paint(this, req) { m -> if (steps.length() == 0 || steps.optString(steps.length() - 1) != m) steps.put(m); setState("Job $id: $m") }
+            val outFile = java.io.File(dir, java.io.File(r.optString("file")).name)
+            val out = android.graphics.BitmapFactory.decodeFile(outFile.absolutePath) ?: throw RuntimeException("the edit made no picture")
+            EaselTools.cacheResult(this, id, out)
+            val saved = EaselTools.saveToGallery(this, out, "easel_$id")
+            outFile.delete()
+            val meta = JSONObject().put("width", out.width).put("height", out.height).put("note", r.optString("note"))
+                .put("language_model", io.github.xororz.localdream.data.EaselLlm.lastBy).put("home_server_on", io.github.xororz.localdream.data.EaselHome.enabled(this))
+                .put("model", r.optString("model")).put("stages", steps).put("saved_on_phone", saved ?: JSONObject.NULL)
+            return EaselTools.pngB64(out) to meta
+        } finally { inFile.delete(); java.io.File(dir, inFile.nameWithoutExtension + "_cut.png").delete() }
     }
 
     private suspend fun postprocessJob(id: String, p: JSONObject): Pair<String?, JSONObject> {
