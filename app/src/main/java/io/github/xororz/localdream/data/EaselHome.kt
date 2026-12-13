@@ -147,14 +147,24 @@ object EaselHome {
      * Asks the vision model where the thing is that an edit instruction is about.
      * Returns x1, y1, x2, y2 as fractions of the picture (0..1), or null when there is no vision model or no answer.
      */
+    /**
+     * The picture as the vision model gets it. 1.82: 640 px on the long side (was 896). Measured on the home server: reading
+     * the picture took about 39 s at 896 and 23 s at 640, and the areas found were as good. The style check uses the very
+     * same picture bytes, so the server already has the picture and answers in a few seconds.
+     */
+    fun visionSide(c: Context) = prefs(c).getInt("vision_side", 640).coerceIn(384, 1024)
+    private fun pictureData(c: Context, bmp: android.graphics.Bitmap): String {
+        val k = visionSide(c).toFloat() / maxOf(bmp.width, bmp.height)
+        val small = if (k < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt(), (bmp.height * k).toInt(), true) else bmp
+        val bytes = java.io.ByteArrayOutputStream().also { small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it) }.toByteArray()
+        return "data:image/jpeg;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+    }
+
     /** The look of a picture, asked of the vision model: "photo", "painting", "anime" or "pixel". Null when it cannot say. */
     fun look(c: Context, bmp: android.graphics.Bitmap): String? {
         if (!enabled(c) || System.currentTimeMillis() < visionDownUntil) return null
         return try {
-            val k = 512f / maxOf(bmp.width, bmp.height)
-            val small = if (k < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt(), (bmp.height * k).toInt(), true) else bmp
-            val bytes = java.io.ByteArrayOutputStream().also { small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
-            val data = "data:image/jpeg;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+            val data = pictureData(c, bmp)
             val ask = "What is the visual style of this picture? Reply with one word only, from this list: photo, painting, anime, pixel." +
                 " photo = a real photograph or photorealistic render. painting = digital painting, illustration, concept art, 3D game art." +
                 " anime = anime, manga or cartoon drawing. pixel = pixel art."
@@ -180,10 +190,7 @@ object EaselHome {
     fun locate(c: Context, bmp: android.graphics.Bitmap, instruction: String, target: String, adding: String = ""): FloatArray? {
         if (!enabled(c) || System.currentTimeMillis() < visionDownUntil) return null
         return try {
-            val k = 896f / maxOf(bmp.width, bmp.height)
-            val small = if (k < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt(), (bmp.height * k).toInt(), true) else bmp
-            val bytes = java.io.ByteArrayOutputStream().also { small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it) }.toByteArray()
-            val data = "data:image/jpeg;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+            val data = pictureData(c, bmp)
             // 1.69: adding a thing is a different question. Asked "where is it", the model boxed the thing the new object
             // hangs on (a whole tree for "a lantern hanging from the tree"). So for an add it is asked for the spot, at object size.
             val ask = if (adding.isNotBlank())
@@ -213,7 +220,8 @@ object EaselHome {
             if (code !in 200..299) { Log.w(TAG, "vision answered $code: ${body.take(200)}"); return null }
             val text = JSONObject(body).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "")
             Log.i(TAG, "vision: ${text.take(200)}")
-            parseBox(text, small.width, small.height)
+            val kk = visionSide(c).toFloat() / maxOf(bmp.width, bmp.height)   // the size the picture was sent at
+            parseBox(text, if (kk < 1f) (bmp.width * kk).toInt() else bmp.width, if (kk < 1f) (bmp.height * kk).toInt() else bmp.height)
         } catch (e: java.net.ConnectException) { visionDownUntil = System.currentTimeMillis() + 60_000; Log.i(TAG, "no vision model: ${e.message}"); null
         } catch (e: java.net.SocketTimeoutException) { visionDownUntil = System.currentTimeMillis() + 60_000; Log.i(TAG, "vision timeout: ${e.message}"); null
         } catch (e: Exception) { Log.w(TAG, "vision failed: ${e.message}"); null }

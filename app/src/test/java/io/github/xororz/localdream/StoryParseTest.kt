@@ -220,4 +220,21 @@ END: WIN
         val g = io.github.xororz.localdream.service.EaselEdit.fixClothing(P("add", "her", "glittering zentai", "whole", false), "give her a glittering zentai")
         assertEquals("edit", g.op); assertEquals(true, g.outfitChange())
     }
+
+    @Test fun plannerAnswersFromTheHomeServer() {
+        // the real answers of the language model on violin3 (2026-12-13), and what Easel makes of them
+        val E = io.github.xororz.localdream.service.EaselEdit
+        val G = io.github.xororz.localdream.data.EaselWords.Garment.FULL
+        fun P(op: String, t: String, paint: String, wear: String, swap: Boolean) = io.github.xororz.localdream.service.EaselEdit.Plan(op, t, paint, true, wear, swap)
+        val gown = E.fixClothing(E.barePhrase(P("add", "her", "flowing rainbow evening gown, layered fabric, shimmering colors", "whole", true), "give her a flowing rainbow evening gown"), "give her a flowing rainbow evening gown")
+        assertEquals("edit", gown.op); assertEquals(true, gown.outfitChange()); assertEquals(G, gown.garment())
+        val bikini = P("edit", "her clothes", "chainmail bikini, metallic links, fitted top and bottom, chainmail over bare skin", "bottom", true)
+        assertEquals(G, bikini.garment()); assertEquals(true, bikini.outfitChange())
+        val bare = E.barePhrase(P("edit", "rainbow flowing sundress", "rainbow colors, flowing fabric, layered ruffles", "whole", false), "rainbow flowing sundress")
+        assertEquals("the clothes", bare.target); assertEquals(true, bare.outfitChange()); assertTrue(bare.paint.contains("sundress"))
+        val red = E.barePhrase(P("edit", "her dress", "red dress", "whole", false), "make her dress red")
+        assertEquals(false, red.outfitChange()); assertEquals("her dress", red.target)
+        val wall = E.barePhrase(P("edit", "the wall", "blue wall, smooth surface", "none", false), "blue wall")
+        assertEquals("the wall", wall.target)
+    }
 }

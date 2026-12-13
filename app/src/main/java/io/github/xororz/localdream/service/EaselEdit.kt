@@ -26,7 +26,11 @@ object EaselEdit {
     data class Plan(val op: String, val target: String, val paint: String, val byModel: Boolean, val wear: String = "", val swap: Boolean = false) {
         /** The body area of the new clothing, or null when the edit is not about clothing. */
         fun garment(): EaselWords.Garment? = when (wear) {
-            "top" -> EaselWords.Garment.UPPER; "bottom" -> EaselWords.Garment.LOWER; "whole" -> EaselWords.Garment.FULL
+            // the model said "bottom" for a bikini (test on the home server): when the word list knows the piece covers the
+            // whole body, the larger area wins
+            "top" -> if (EaselWords.garmentOf(paint) == EaselWords.Garment.FULL) EaselWords.Garment.FULL else EaselWords.Garment.UPPER
+            "bottom" -> if (EaselWords.garmentOf(paint) == EaselWords.Garment.FULL) EaselWords.Garment.FULL else EaselWords.Garment.LOWER
+            "whole" -> EaselWords.Garment.FULL
             "none" -> null
             else -> EaselWords.garmentOf(paint)
         }
@@ -94,9 +98,19 @@ If almost everything is different (new people, new view), or nothing visible cha
             }
             val wear = o.optString("wear").trim().lowercase().let { w -> when { w.startsWith("top") || w.startsWith("up") -> "top"; w.startsWith("bot") || w.startsWith("low") -> "bottom"
                 w.startsWith("whole") || w.startsWith("full") -> "whole"; w.startsWith("none") || w == "no" -> "none"; else -> "" } }
-            if (op.isNotEmpty()) return fixClothing(Plan(op, o.optString("target").trim().take(80), o.optString("paint").trim().take(200), true, wear, o.optBoolean("swap", false)), text)
+            if (op.isNotEmpty()) return fixClothing(barePhrase(Plan(op, o.optString("target").trim().take(80), o.optString("paint").trim().take(200), true, wear, o.optBoolean("swap", false)), text), text)
         }
         return fixClothing(rules(text), text)
+    }
+
+    private val VERB_RX = Regex("^\\s*(please\\s+)?(make|change|turn|give|put|add|remove|delete|erase|take|get|replace|swap|dress|clothe|color|colour|paint|recolor|set|have|let|can|could|i want|i'd like|draw|fix|keep|convert|switch|lose|no more)\\b", RegexOption.IGNORE_CASE)
+    /**
+     * Only a piece of clothing is named, with no verb ("rainbow flowing sundress"): the user wants the person to wear it.
+     * The model then gave the new piece as the thing to find, which is not in the picture (test on the home server).
+     */
+    fun barePhrase(p: Plan, instruction: String): Plan {
+        if (p.wear.isEmpty() || p.wear == "none" || VERB_RX.containsMatchIn(instruction)) return p
+        return Plan("edit", "the clothes", p.paint.ifBlank { instruction }.let { if (EaselWords.garmentNoun(it) == null) instruction.trim() + ", " + it else it }, p.byModel, p.wear, true)
     }
 
     private val WEAR_RX = Regex("\\b(give|put|dress|clothe)\\s+(her|him|them|the \\w+)\\b|\\bwear(s|ing)?\\b|\\bchange (her|his|their) (clothes|outfit)\\b", RegexOption.IGNORE_CASE)

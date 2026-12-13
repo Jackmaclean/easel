@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.81"
+private const val WHATS_NEW_VERSION = "1.82"
 private val WHATS_NEW = listOf(
+    "New in 1.82" to "From a test on the home server: the picture sent to the vision model is now smaller (640, was 896), which saves about 16 seconds per edit with areas just as good. Two planner fixes: a bikini takes the whole body area, and a bare phrase like \"rainbow sundress\" is read as new clothes.",
     "New in 1.81" to "With the home server on, the language model now decides if an edit is about clothing and which part of the body the new clothing covers. So any clothing word works. The fixed word list is only used when the home server is off.",
     "New in 1.80" to "Edit knows more clothing words (sundress, ballgown, miniskirt, raincoat and others), so the whole garment area is taken. Claude can now run a speed test on the phone: one picture step with different processor and graphics chip settings, to find a faster setup.",
     "New in 1.79" to "A change to another kind of clothing (trousers to a gown) now repaints the whole outfit below the face, strongly, with the pose held. Before, the old shapes were only recolored. The edit note now says what the engine did with the pose.",
