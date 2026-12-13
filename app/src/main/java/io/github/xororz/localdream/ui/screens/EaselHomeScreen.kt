@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.65"
+private const val WHATS_NEW_VERSION = "1.66"
 private val WHATS_NEW = listOf(
+    "New in 1.66" to "Color changes now work: the area is tinted to the new color before the repaint, so a green tunic asked to be red comes out red.",
     "New in 1.65" to "Claude can now run the real edit pipeline through the link (edit_with_words), to test edits end to end before a build reaches you.",
     "New in 1.64" to "Easel\u2019s editor now always uses the home server when it is on: it plans the edit and finds the thing by sight, even when the phone has no language model of its own. The Done line says who planned and who found it.",
     "New in 1.63" to "Edit fixes. A change of clothes (remove her pants, give her shorts) is now one edit of that body area, not an erase plus a repaint of the whole body. Clothing edits keep the body scale. Easel never repaints with an empty prompt; it asks what should be there. On SDXL models the Edit and Create screens now work at 1024, so edits are sharper.",

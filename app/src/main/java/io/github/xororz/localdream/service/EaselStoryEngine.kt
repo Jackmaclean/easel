@@ -669,6 +669,9 @@ object EaselStoryEngine {
                             found != null -> {
                                 val strength = req.optDouble("edit_strength", if (ep.op == "add") 0.9 else 0.8).coerceIn(0.3, 1.0)
                                 val b = found.box
+                                // a color change starts from the area already tinted to the new color (see EaselEdit.prepColor)
+                                val tinted = if (ep.op == "edit") EaselEdit.prepColor(fitted, found.mask, ep.paint) else fitted
+                                if (tinted !== fitted) editNote += " (area tinted first)"
                                 val side0 = maxOf(b.x2 - b.x1, b.y2 - b.y1)
                                 if (side0 < minOf(width, height) * 0.6f) {
                                     // 1.61: a small thing is repainted zoomed in (a square around it, painted at full size, pasted back),
@@ -677,7 +680,7 @@ object EaselStoryEngine {
                                     val x0 = (b.cx - side / 2f).toInt().coerceIn(0, width - side); val y0 = (b.cy - side / 2f).toInt().coerceIn(0, height - side)
                                     val r = android.graphics.Rect(x0, y0, x0 + side, y0 + side)
                                     val P = if (isSdxl) 1024 else 512
-                                    val crop0 = EaselTools.crop(fitted, r)
+                                    val crop0 = EaselTools.crop(tinted, r)
                                     val up = if (side >= P * 0.6f) null else withContext(Dispatchers.IO) { runCatching { EaselTools.upscale(c, backend, crop0) }.getOrNull() }
                                     val crop = Bitmap.createScaledBitmap(up ?: crop0, P, P, true)
                                     val m = EaselTools.softMask(Bitmap.createScaledBitmap(EaselTools.crop(found.mask, r), P, P, true))
@@ -695,6 +698,7 @@ object EaselStoryEngine {
                                     val (ep2, _) = safety((ep.paint.ifBlank { editText }) + ", " + prompt, set)
                                     first.put("prompt", ep2).put("mask", EaselTools.pngB64(EaselTools.softMask(found.mask))).put("soft_inpaint", true)
                                         .put("denoise_strength", strength)
+                                    if (tinted !== fitted) first.put("image", EaselTools.pngB64(tinted))
                                     editNote += " (found by the ${found.by})"
                                 }
                             }

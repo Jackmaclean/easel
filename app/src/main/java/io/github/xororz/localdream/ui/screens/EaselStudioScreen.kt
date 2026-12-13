@@ -751,9 +751,11 @@ fun EaselStudioScreen(
     // ---- Fix a spot: repaint the marked area at full resolution and blend it back.
     // Runs on the repair model (an inpainting model when one is installed). [protect]: white areas
     // (faces) are put back exactly afterwards. [done]: message when finished.
-    fun doFix(base: Bitmap, mask: Bitmap, text: String, str: Float, protect: Bitmap? = null, tight: Boolean = false, done: String? = null) {
+    fun doFix(base0: Bitmap, mask: Bitmap, text: String, str: Float, protect: Bitmap? = null, tight: Boolean = false, done: String? = null) {
         if (running) return
         val T = io.github.xororz.localdream.service.EaselTools
+        // a color change starts from the area tinted to the new color, or the old color survives the repaint
+        val base = io.github.xororz.localdream.service.EaselEdit.prepColor(base0, mask, text)
         running = true; error = null; fixMsg = null; progress = 0f; preview = null
         scope.launch {
             prepareEngine(repair = true)

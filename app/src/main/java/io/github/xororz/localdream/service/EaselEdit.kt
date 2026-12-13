@@ -88,6 +88,40 @@ If almost everything is different (new people, new view), or nothing visible cha
         }
     }
 
+    private val COLORS = mapOf(
+        "red" to 0xC62828, "crimson" to 0xB71C1C, "scarlet" to 0xD32F2F, "blue" to 0x1E56B8, "navy" to 0x1A237E, "green" to 0x2E8B3A, "yellow" to 0xE8C51C,
+        "orange" to 0xE87A1C, "purple" to 0x7B2FA8, "violet" to 0x7B2FA8, "pink" to 0xE86FA5, "brown" to 0x6B4423, "black" to 0x1A1A1A, "white" to 0xF2F2F2,
+        "grey" to 0x8A8A8A, "gray" to 0x8A8A8A, "silver" to 0xB8BCC2, "gold" to 0xD4A72C, "golden" to 0xD4A72C, "teal" to 0x1E8C8C, "cyan" to 0x28B8C8,
+        "turquoise" to 0x28B8A8, "magenta" to 0xC22F9A, "beige" to 0xD8C7A0, "tan" to 0xC8A878, "maroon" to 0x7A1F2B, "blonde" to 0xE0C878, "ginger" to 0xC2581F,
+    )
+    /** The first color word in the text as RGB, or null. */
+    fun colorOf(text: String): Int? = text.lowercase().split(Regex("[^a-z]+")).firstNotNullOfOrNull { COLORS[it] }
+
+    /**
+     * 1.66: a repaint that starts from the old picture keeps the old color (a green tunic stayed green when asked for red).
+     * So, when the wanted look names a color, the area is first tinted to that color, keeping its light and shade;
+     * the repaint then has the right color to start from. No color word = the picture is returned unchanged.
+     */
+    fun prepColor(img: Bitmap, mask: Bitmap, paint: String, amount: Float = 0.85f): Bitmap {
+        val col = colorOf(paint) ?: return img
+        val w = img.width; val h = img.height
+        val m = if (mask.width == w && mask.height == h) mask else Bitmap.createScaledBitmap(mask, w, h, true)
+        val px = IntArray(w * h); val mk = IntArray(w * h)
+        img.getPixels(px, 0, w, 0, 0, w, h); m.getPixels(mk, 0, w, 0, 0, w, h)
+        val cr = (col shr 16) and 255; val cg = (col shr 8) and 255; val cb = col and 255
+        for (i in px.indices) {
+            val a = ((mk[i] shr 16) and 255) / 255f * amount
+            if (a < 0.02f) continue
+            val p = px[i]; val r = (p shr 16) and 255; val g = (p shr 8) and 255; val b = p and 255
+            val lum = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
+            val k = 0.25f + 1.1f * lum                      // keep folds, shadows and highlights
+            val tr = (cr * k).coerceAtMost(255f); val tg = (cg * k).coerceAtMost(255f); val tb = (cb * k).coerceAtMost(255f)
+            val nr = (r + (tr - r) * a).toInt(); val ng = (g + (tg - g) * a).toInt(); val nb = (b + (tb - b) * a).toInt()
+            px[i] = (p and 0xFF000000.toInt()) or (nr shl 16) or (ng shl 8) or nb
+        }
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { setPixels(px, 0, w, 0, 0, w, h) }
+    }
+
     private fun ovalMask(w: Int, h: Int, b: EaselWords.Box): Bitmap {
         val m = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         Canvas(m).apply { drawColor(Color.BLACK); drawOval(RectF(b.x1, b.y1, b.x2, b.y2), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }) }
