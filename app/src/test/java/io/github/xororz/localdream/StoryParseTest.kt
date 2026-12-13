@@ -144,4 +144,19 @@ END: WIN
         assertEquals("", E.prepKind("denim shorts, hips and legs".replace("denim ", "")))
         assertEquals(0xC62828, E.colorOf("a red hat"))
     }
+
+    @Test fun addBoxAndGrades() {
+        val E = io.github.xororz.localdream.service.EaselEdit
+        val B = { a: Float, b: Float, c: Float, d: Float -> io.github.xororz.localdream.data.EaselWords.Box(a, b, c, d, 1f, -1) }
+        // the failing case: the finder boxed the whole tree (a tall strip). It becomes a modest square inside the picture.
+        val t = E.addBox(B(0f, 0f, 102f, 1022f), 1024, 1024)
+        val side = t.x2 - t.x1
+        assertEquals(side, t.y2 - t.y1, 0.5f); assertTrue(side >= 1024 * 0.14f && side <= 1024 * 0.32f); assertTrue(t.x1 >= 0f && t.y2 <= 1024f)
+        // a sensible small box is left alone
+        val ok = B(400f, 300f, 560f, 480f); assertEquals(ok, E.addBox(ok, 1024, 1024))
+        org.junit.Assert.assertNotNull(E.gradeFor("night, full moon, dark sky")); org.junit.Assert.assertNotNull(E.gradeFor("heavy rain, storm"))
+        org.junit.Assert.assertNotNull(E.gradeFor("make it winter")); org.junit.Assert.assertNull(E.gradeFor("watercolor painting"))
+        org.junit.Assert.assertNull(E.gradeFor("a knight in armor"))   // "night" inside another word does not count
+        assertTrue(E.gradeFor("night")!![0] < 0.6f)
+    }
 }

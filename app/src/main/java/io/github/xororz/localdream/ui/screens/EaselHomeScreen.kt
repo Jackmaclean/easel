@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.68"
+private const val WHATS_NEW_VERSION = "1.69"
 private val WHATS_NEW = listOf(
+    "New in 1.69" to "Edit fixes from tests: adding a thing now asks for a spot at the size of the new object; night, sunset, winter, fog and storm shift the colors first and repaint gently, so faces stay the same; removing a thing clears a slightly bigger area, so thin parts go too.",
     "New in 1.68" to "Claude tab: see the job Claude is running now (what, which model, how long), cancel it, see how many jobs wait in line and cancel them, and see the jobs finished since Easel was opened.",
     "New in 1.67" to "Edits with several colors, a pattern or a new material (red and teal, rainbow, leather, chainmail, lace) first take the old color out of the area, so it does not leak into the new look.",
     "New in 1.66" to "Color changes now work: the area is tinted to the new color before the repaint, so a green tunic asked to be red comes out red.",

@@ -705,7 +705,11 @@ object EaselStoryEngine {
                             else -> {
                                 // a change of the whole look, or the thing was not found: repaint the whole picture, gently
                                 val (ep2, _) = safety((ep.paint.ifBlank { editText }) + ", " + prompt, set)
-                                first.put("prompt", ep2).put("denoise_strength", if (ep.op == "style") 0.6 else 0.5)
+                                // a change of light (night, sunset, winter, fog, storm): shift the colors first, then repaint gently,
+                                // so the people and things stay the same (a plain 0.6 repaint changed the face)
+                                val graded = if (ep.op == "style") EaselEdit.grade(fitted, ep.paint + " " + editText) else null
+                                first.put("prompt", ep2).put("denoise_strength", req.optDouble("edit_strength", if (graded != null) 0.42 else if (ep.op == "style") 0.6 else 0.5).coerceIn(0.2, 1.0))
+                                if (graded != null) { first.put("image", EaselTools.pngB64(graded)); editNote += " (colors shifted first, gentle repaint)" }
                                 if (ep.op != "style") editNote += " (could not find it: the whole picture was repainted instead)"
                             }
                         }

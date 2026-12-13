@@ -147,16 +147,24 @@ object EaselHome {
      * Asks the vision model where the thing is that an edit instruction is about.
      * Returns x1, y1, x2, y2 as fractions of the picture (0..1), or null when there is no vision model or no answer.
      */
-    fun locate(c: Context, bmp: android.graphics.Bitmap, instruction: String, target: String): FloatArray? {
+    fun locate(c: Context, bmp: android.graphics.Bitmap, instruction: String, target: String, adding: String = ""): FloatArray? {
         if (!enabled(c) || System.currentTimeMillis() < visionDownUntil) return null
         return try {
             val k = 896f / maxOf(bmp.width, bmp.height)
             val small = if (k < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt(), (bmp.height * k).toInt(), true) else bmp
             val bytes = java.io.ByteArrayOutputStream().also { small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it) }.toByteArray()
             val data = "data:image/jpeg;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-            val ask = "A user wants to edit this picture. Instruction: \"" + instruction.take(300) + "\"." +
+            // 1.69: adding a thing is a different question. Asked "where is it", the model boxed the thing the new object
+            // hangs on (a whole tree for "a lantern hanging from the tree"). So for an add it is asked for the spot, at object size.
+            val ask = if (adding.isNotBlank())
+                "A user wants to ADD something new to this picture: " + adding.take(200) + ". Instruction: \"" + instruction.take(300) + "\"." +
+                " Choose the place where the new object should be painted. Give a box about the size the new object should have in this picture" +
+                " (usually small), in a sensible free spot that fits the instruction. Do NOT box an object that is already in the picture." +
+                " Reply with JSON only: {\"bbox_2d\":[x1,y1,x2,y2],\"label\":\"place\"}." +
+                " Coordinates are whole numbers from 0 to 1000, relative to the picture width and height."
+            else "A user wants to edit this picture. Instruction: \"" + instruction.take(300) + "\"." +
                 (if (target.isNotBlank()) " The thing to find: " + target + "." else "") +
-                " Find the one object or area that must be changed. If something new is added, give the place where it should go." +
+                " Find the one object or area that must be changed." +
                 " Reply with JSON only: {\"bbox_2d\":[x1,y1,x2,y2],\"label\":\"name\"}." +
                 " Coordinates are whole numbers from 0 to 1000, relative to the picture width and height. If it is not in the picture, reply {\"bbox_2d\":null}."
             val content = JSONArray()

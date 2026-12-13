@@ -160,9 +160,10 @@ If almost everything is different (new people, new view), or nothing visible cha
         var box: EaselWords.Box? = null
         if (EaselHome.enabled(c)) {
             progress("Home server is looking for ${plan.target.ifBlank { "the place" }}")
-            EaselHome.locate(c, img, instruction, plan.target)?.let {
+            EaselHome.locate(c, img, instruction, plan.target, if (plan.op == "add") plan.paint.ifBlank { instruction } else "")?.let {
                 box = EaselWords.Box(it[0] * img.width, it[1] * img.height, it[2] * img.width, it[3] * img.height, 1f, -1)
             }
+            if (plan.op == "add") box = box?.let { addBox(it, img.width, img.height) }
         }
         if (box == null) {
             by = "phone"
@@ -175,8 +176,77 @@ If almost everything is different (new people, new view), or nothing visible cha
             }
         }
         val b = box ?: return null
-        val mask = if (plan.op == "add") ovalMask(img.width, img.height, b)
+        var mask = if (plan.op == "add") ovalMask(img.width, img.height, b)
         else runCatching { EaselTools.segmentBox(c, backend, img, b) }.getOrNull()?.takeIf { EaselTools.maskBounds(it) != null } ?: ovalMask(img.width, img.height, b)
+        if (plan.op == "remove") mask = removeMask(mask, b)
         return Found(b, mask, by)
+    }
+
+    /** A place for a new object: never a huge or very long box (the model sometimes boxes what the object goes on). */
+    fun addBox(b: EaselWords.Box, w: Int, h: Int): EaselWords.Box {
+        val m = minOf(w, h).toFloat()
+        val bw = b.x2 - b.x1; val bh = b.y2 - b.y1
+        val ok = bw <= m * 0.45f && bh <= m * 0.45f && bw / bh in 0.4f..2.5f
+        if (ok) return b
+        val side = kotlin.math.sqrt(bw * bh).coerceIn(m * 0.14f, m * 0.32f)
+        val cx = b.cx.coerceIn(side / 2, w - side / 2); val cy = b.cy.coerceIn(side / 2, h - side / 2)
+        return EaselWords.Box(cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2, b.score, b.cls)
+    }
+
+    /**
+     * The area to erase: the found shape made a little bigger (thin parts and soft edges get missed), and, when the shape
+     * covers little of its box (the finder saw more than the outline caught, e.g. arrows above a quiver), most of the box too.
+     */
+    fun removeMask(mask: Bitmap, b: EaselWords.Box): Bitmap {
+        val w = mask.width; val h = mask.height
+        val px = IntArray(w * h); mask.getPixels(px, 0, w, 0, 0, w, h)
+        val s = 4; val sw = (w + s - 1) / s; val sh = (h + s - 1) / s
+        val small = BooleanArray(sw * sh)
+        for (y in 0 until h) for (x in 0 until w) if (((px[y * w + x] shr 16) and 255) > 100) small[(y / s) * sw + x / s] = true
+        val bx1 = (b.x1 / s).toInt().coerceIn(0, sw - 1); val bx2 = (b.x2 / s).toInt().coerceIn(0, sw - 1)
+        val by1 = (b.y1 / s).toInt().coerceIn(0, sh - 1); val by2 = (b.y2 / s).toInt().coerceIn(0, sh - 1)
+        var inBox = 0
+        for (y in by1..by2) for (x in bx1..bx2) if (small[y * sw + x]) inBox++
+        val cover = inBox.toFloat() / ((bx2 - bx1 + 1) * (by2 - by1 + 1)).coerceAtLeast(1)
+        if (cover < 0.55f) {
+            val cx = (bx1 + bx2) / 2f; val cy = (by1 + by2) / 2f; val rx = (bx2 - bx1) / 2f * 0.92f; val ry = (by2 - by1) / 2f * 0.92f
+            for (y in by1..by2) for (x in bx1..bx2) { val dx = (x - cx) / rx.coerceAtLeast(1f); val dy = (y - cy) / ry.coerceAtLeast(1f); if (dx * dx + dy * dy <= 1f) small[y * sw + x] = true }
+        }
+        val r = (minOf(w, h) * 0.02f / s).toInt().coerceAtLeast(1)
+        val tmp = BooleanArray(sw * sh); val out = BooleanArray(sw * sh)
+        for (y in 0 until sh) for (x in 0 until sw) { var v = false; var k = maxOf(0, x - r); while (!v && k <= minOf(sw - 1, x + r)) { v = small[y * sw + k]; k++ }; tmp[y * sw + x] = v }
+        for (y in 0 until sh) for (x in 0 until sw) { var v = false; var k = maxOf(0, y - r); while (!v && k <= minOf(sh - 1, y + r)) { v = tmp[k * sw + x]; k++ }; out[y * sw + x] = v }
+        for (y in 0 until h) for (x in 0 until w) px[y * w + x] = if (out[(y / s) * sw + x / s]) Color.WHITE else Color.BLACK
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { setPixels(px, 0, w, 0, 0, w, h) }
+    }
+
+    /**
+     * A change of light for the whole picture (night, sunset, winter, fog, storm): the colors are shifted first with plain
+     * image math, so a gentle repaint is enough and the people and things stay the same. Returns null for other looks.
+     * Values: brightness, saturation, then red / green / blue gains, and a lift of the darks (fog).
+     */
+    fun gradeFor(text: String): FloatArray? {
+        val t = text.lowercase()
+        fun has(vararg k: String) = k.any { Regex("\\b" + it + "\\b").containsMatchIn(t) }
+        return when {
+            has("night", "midnight", "moonlight", "moonlit", "moon") -> floatArrayOf(0.50f, 0.75f, 0.78f, 0.90f, 1.22f, 0f)
+            has("sunset", "sunrise", "dusk", "dawn", "golden hour", "evening") -> floatArrayOf(0.85f, 1.10f, 1.18f, 0.97f, 0.78f, 0f)
+            has("winter", "snow", "snowy", "snowing", "frost", "frozen") -> floatArrayOf(1.08f, 0.55f, 0.96f, 1.00f, 1.10f, 0.10f)
+            has("fog", "foggy", "mist", "misty", "haze") -> floatArrayOf(1.00f, 0.60f, 1.00f, 1.00f, 1.02f, 0.22f)
+            has("storm", "stormy", "rain", "raining", "rainy", "overcast", "thunderstorm") -> floatArrayOf(0.68f, 0.60f, 0.90f, 0.96f, 1.08f, 0.04f)
+            else -> null
+        }
+    }
+    fun grade(img: Bitmap, text: String): Bitmap? {
+        val g = gradeFor(text) ?: return null
+        val w = img.width; val h = img.height; val px = IntArray(w * h); img.getPixels(px, 0, w, 0, 0, w, h)
+        for (i in px.indices) {
+            val p = px[i]; var r = ((p shr 16) and 255) / 255f; var gg = ((p shr 8) and 255) / 255f; var b = (p and 255) / 255f
+            val lum = 0.299f * r + 0.587f * gg + 0.114f * b
+            r = lum + (r - lum) * g[1]; gg = lum + (gg - lum) * g[1]; b = lum + (b - lum) * g[1]
+            r = (r * g[0] * g[2]) * (1 - g[5]) + g[5]; gg = (gg * g[0] * g[3]) * (1 - g[5]) + g[5]; b = (b * g[0] * g[4]) * (1 - g[5]) + g[5]
+            px[i] = (p and 0xFF000000.toInt()) or ((r.coerceIn(0f, 1f) * 255).toInt() shl 16) or ((gg.coerceIn(0f, 1f) * 255).toInt() shl 8) or (b.coerceIn(0f, 1f) * 255).toInt()
+        }
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { setPixels(px, 0, w, 0, 0, w, h) }
     }
 }
