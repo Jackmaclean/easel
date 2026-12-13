@@ -885,6 +885,7 @@ async function runTurn({ opening = false, action = '', note = '', regenTurnId = 
       summary: g.summary, history: history.slice(-4), action, note, opening, llm: state.prefs.llm,
       story_settings: state.prefs.story || {},
     });
+    if (r.by && r.by.indexOf('not detected') >= 0) toast('Home server not detected. The story AI on the phone wrote this turn.');
     const st = clone(before);
     const changes = [];
     for (const [k, v] of Object.entries(r.new_cast || {})) if (!st.cast[k]) { st.cast[k] = v; changes.push('New: ' + k); }

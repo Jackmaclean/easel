@@ -40,6 +40,7 @@ class StoriesActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        io.github.xororz.localdream.data.EaselHome.warm(this)   // wake the home server while the page loads
         web = WebView(this)
         // Android 15+ draws apps under the status and navigation bars: keep the page between them,
         // and above the keyboard.

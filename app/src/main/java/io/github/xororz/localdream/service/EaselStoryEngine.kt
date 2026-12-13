@@ -243,9 +243,13 @@ object EaselStoryEngine {
         val sampling = JSONObject().put("temperature", 0.8).put("top_k", 40).put("penalty", 1.12)
         val tier = req.optString("llm", "best")
         val raw = EaselLlm.chat(c, sys, user, maxTokens = 560, timeoutSec = limit(c, tier, 360), greedy = false, sampling = sampling, tier = tier)
-            ?: throw IllegalStateException("The story AI did not answer. Try again.")
+            ?: throw IllegalStateException(when {
+                EaselLlm.lastBy.contains("there but gave no answer") -> "The home server is there but gave no answer. Try again."
+                EaselLlm.lastBy.contains("not detected") -> "Home server not detected, and there is no story AI on the phone."
+                else -> "The story AI did not answer. Try again." })
         val out = parse(raw)
         if (out.optString("narrative").isBlank()) throw IllegalStateException("The story AI gave an empty turn. Try again.")
+        out.put("by", EaselLlm.lastBy)      // who wrote the turn: the page says so when the home server was not detected
         if (out.optString("picture").isBlank()) pictureTags(c, out.optString("narrative"))?.let { out.put("picture", it) }
         if ((out.optJSONArray("choices")?.length() ?: 0) == 0) {
             out.put("choices", JSONArray(listOf("Look around carefully", "Talk to someone nearby", "Try something bold")))

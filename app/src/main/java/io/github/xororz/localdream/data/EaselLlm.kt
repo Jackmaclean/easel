@@ -161,12 +161,17 @@ object EaselLlm {
              sampling: JSONObject? = null, tier: String? = null): String? {
         if (user.isBlank()) return null
         // 1.56: the home server (the user's computer) first; the phone's own model is the fallback
+        // 1.83: the home server is the default. The phone's own model is used only when the home server is not detected.
+        // A server that is there but fails to answer is an error to show, not a reason to change models silently.
         if (EaselHome.enabled(c)) {
-            EaselHome.chat(c, system, user, maxTokens, timeoutSec, greedy, sampling)?.let { lastBy = "home server"; return it }
-            if (!installed(c)) { lastBy = "nobody (the home server did not answer and the phone has no language model)"; return null }
+            if (EaselHome.detect(c)) {
+                EaselHome.chat(c, system, user, maxTokens, timeoutSec, greedy, sampling)?.let { lastBy = "home server"; return it }
+                lastBy = "nobody (the home server is there but gave no answer)"; return null
+            }
+            if (!installed(c)) { lastBy = "nobody (home server not detected, and the phone has no language model)"; return null }
         }
         if (!installed(c)) return null
-        lastBy = if (EaselHome.enabled(c)) "phone (the home server did not answer)" else "phone"
+        lastBy = if (EaselHome.enabled(c)) "phone (home server not detected)" else "phone"
         val exe = File(c.applicationInfo.nativeLibraryDir, "libeasel_llm.so")
         if (!exe.exists()) return null
         // the Easel helpers (prompt help, Ask Easel) keep using the fast/smart one; Stories asks for a tier

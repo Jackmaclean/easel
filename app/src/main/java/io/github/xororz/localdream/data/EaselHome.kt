@@ -52,7 +52,63 @@ object EaselHome {
     }
     fun key(c: Context) = prefs(c).getString("key", "")!!.trim()
     fun model(c: Context) = prefs(c).getString("model", "")!!.trim()
-    fun enabled(c: Context) = prefs(c).getBoolean("on", false) && urls(c).isNotEmpty()
+    // 1.83: with an address saved, the home server is the default (it was off until switched on)
+    fun enabled(c: Context) = prefs(c).getBoolean("on", true) && urls(c).isNotEmpty()
+
+    @Volatile private var detectedOk = false
+    @Volatile private var detectedAt = 0L
+    /**
+     * Is the home server there right now? Asks each saved address for /health (answers at once, also when the server
+     * is busy). A yes is kept for 20 seconds, a no for 5.
+     */
+    fun detect(c: Context): Boolean {
+        if (!enabled(c)) return false
+        val age = System.currentTimeMillis() - detectedAt
+        if (age < (if (detectedOk) 20_000 else 5_000)) return detectedOk
+        val all = urls(c); val last = prefs(c).getString("last_ok", "")
+        var ok = false
+        for (u in all.sortedBy { if (it == last) 0 else 1 }) {
+            try {
+                val conn = URL("$u/health").openConnection() as HttpURLConnection
+                conn.connectTimeout = 2500; conn.readTimeout = 4000
+                conn.responseCode; conn.disconnect()
+                picked = u; pickedAt = System.currentTimeMillis()
+                if (u != last) prefs(c).edit().putString("last_ok", u).apply()
+                ok = true; break
+            } catch (e: Exception) { Log.i(TAG, "home server not at $u: ${e.message}") }
+        }
+        detectedOk = ok; detectedAt = System.currentTimeMillis()
+        return ok
+    }
+
+    @Volatile private var warmedAt = 0L
+    /**
+     * Wakes the home server: one tiny question to the language model and one to the vision model, in the background.
+     * The keeper on the home computer then holds the models in memory for its warm time. At most once in 4 minutes.
+     */
+    fun warm(c: Context) {
+        if (!enabled(c) || System.currentTimeMillis() - warmedAt < 240_000) return
+        warmedAt = System.currentTimeMillis()
+        val app = c.applicationContext
+        Thread {
+            try {
+                if (!detect(app)) return@Thread
+                for ((base, model) in listOf(url(app) to model(app).ifEmpty { "local" }, visionUrl(app) to "vision")) {
+                    try {
+                        val conn = URL("$base/v1/chat/completions").openConnection() as HttpURLConnection
+                        conn.connectTimeout = 4000; conn.readTimeout = 180_000
+                        conn.requestMethod = "POST"; conn.doOutput = true
+                        conn.setRequestProperty("Content-Type", "application/json")
+                        if (key(app).isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer " + key(app))
+                        val req = JSONObject().put("model", model).put("max_tokens", 1).put("stream", false).put("temperature", 0.0)
+                            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "hi")))
+                        conn.outputStream.use { it.write(req.toString().toByteArray()) }
+                        conn.responseCode; conn.disconnect()
+                    } catch (e: Exception) { Log.i(TAG, "warm call to $base failed: ${e.message}") }
+                }
+            } catch (_: Exception) {}
+        }.apply { isDaemon = true }.start()
+    }
 
     fun save(c: Context, url: String, key: String, model: String, on: Boolean) {
         prefs(c).edit().putString("url", url.trim()).putString("key", key.trim()).putString("model", model.trim()).putBoolean("on", on).apply()
@@ -61,7 +117,7 @@ object EaselHome {
 
     /** Settings for the page (the key is never sent back, only whether one is set). */
     fun info(c: Context): JSONObject = JSONObject()
-        .put("on", prefs(c).getBoolean("on", false)).put("url", prefs(c).getString("url", "") ?: "")
+        .put("on", prefs(c).getBoolean("on", true)).put("url", prefs(c).getString("url", "") ?: "")
         .put("model", model(c)).put("has_key", key(c).isNotEmpty()).put("enabled", enabled(c))
         .put("vision_port", prefs(c).getInt("vision_port", 8081))
 
@@ -162,7 +218,7 @@ object EaselHome {
 
     /** The look of a picture, asked of the vision model: "photo", "painting", "anime" or "pixel". Null when it cannot say. */
     fun look(c: Context, bmp: android.graphics.Bitmap): String? {
-        if (!enabled(c) || System.currentTimeMillis() < visionDownUntil) return null
+        if (!enabled(c) || System.currentTimeMillis() < visionDownUntil || !detect(c)) return null
         return try {
             val data = pictureData(c, bmp)
             val ask = "What is the visual style of this picture? Reply with one word only, from this list: photo, painting, anime, pixel." +
@@ -188,7 +244,7 @@ object EaselHome {
     fun parseLook(text: String): String? = listOf("photo", "painting", "anime", "pixel").map { it to text.lowercase().indexOf(it) }.filter { it.second >= 0 }.minByOrNull { it.second }?.first
 
     fun locate(c: Context, bmp: android.graphics.Bitmap, instruction: String, target: String, adding: String = ""): FloatArray? {
-        if (!enabled(c) || System.currentTimeMillis() < visionDownUntil) return null
+        if (!enabled(c) || System.currentTimeMillis() < visionDownUntil || !detect(c)) return null
         return try {
             val data = pictureData(c, bmp)
             // 1.69: adding a thing is a different question. Asked "where is it", the model boxed the thing the new object
