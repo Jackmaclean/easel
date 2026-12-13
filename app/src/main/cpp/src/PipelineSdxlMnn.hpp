@@ -80,6 +80,7 @@ class PipelineSdxlMnn : public PipelineSdxl {
     auto context = net.getSessionInput(sessions_[0], "encoder_hidden_states");
     net.resizeTensor(context, {1, tokens, 2048});
     net.resizeSession(sessions_[0]);
+    if (t2i && net.getSessionInput(sessions_[0], "adapter_0") == nullptr) throw std::runtime_error("the pose graph has no adapter inputs");
     if (gpu) net.updateCacheFile(sessions_[0]);
     net.releaseModel();
     mnn_unet_tokens_ = tokens;
@@ -213,7 +214,11 @@ class PipelineSdxlMnn : public PipelineSdxl {
       for (size_t i = 0; i < nets_.size(); ++i)
         if (i != stage) nets_[i].reset();
     }
-    nets_[stage].reset(createMnnInterpreterMmap(path.c_str(), stage == 0 ? unet_weight_ : std::string()));
+    // The pose graph (unet_t2i.mnn) shares the weights of unet.mnn. Without a name MNN would look for
+    // "unet_t2i.mnn.weight", which does not exist (1.77 failed with run error 3 for this reason).
+    std::string weight = stage == 0 ? unet_weight_ : std::string();
+    if (stage == 0 && weight.empty() && path != unet_path_) weight = unet_path_ + ".weight";
+    nets_[stage].reset(createMnnInterpreterMmap(path.c_str(), weight));
     if (!nets_[stage]) throw std::runtime_error(path);
     auto &net = *nets_[stage];
     MNN::ScheduleConfig config;
