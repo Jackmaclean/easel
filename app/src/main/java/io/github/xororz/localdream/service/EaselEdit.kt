@@ -177,9 +177,31 @@ If almost everything is different (new people, new view), or nothing visible cha
         }
         val b = box ?: return null
         var mask = if (plan.op == "add") ovalMask(img.width, img.height, b)
-        else runCatching { EaselTools.segmentBox(c, backend, img, b) }.getOrNull()?.takeIf { EaselTools.maskBounds(it) != null } ?: ovalMask(img.width, img.height, b)
+        else runCatching {
+            // 1.70: the box alone often outlined only small parts (straps and a sash, not the tunic). Three points down the
+            // middle of the box tell the outline tool which thing is meant.
+            val bh = b.y2 - b.y1
+            EaselTools.segment(c, backend, img, listOf(Triple(b.x1, b.y1, 2), Triple(b.x2, b.y2, 3),
+                Triple(b.cx, b.cy, 1), Triple(b.cx, b.y1 + bh * 0.3f, 1), Triple(b.cx, b.y1 + bh * 0.7f, 1)))
+        }.getOrNull()?.takeIf { EaselTools.maskBounds(it) != null } ?: ovalMask(img.width, img.height, b)
         if (plan.op == "remove") mask = removeMask(mask, b)
+        else if (plan.op != "add" && coverage(mask, b) < 0.45f) {
+            // still mostly outside the outline: the finder's box is the better guide, so most of the box is changed too
+            mask = mask.copy(Bitmap.Config.ARGB_8888, true).also { m ->
+                val gx = (b.x2 - b.x1) * 0.04f; val gy = (b.y2 - b.y1) * 0.04f
+                Canvas(m).drawOval(RectF(b.x1 + gx, b.y1 + gy, b.x2 - gx, b.y2 - gy), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+            }
+            by += ", box used because the outline was thin"
+        }
         return Found(b, mask, by)
+    }
+
+    /** How much of the box the white part of the mask fills (0..1). */
+    fun coverage(mask: Bitmap, b: EaselWords.Box): Float {
+        val x1 = b.x1.toInt().coerceIn(0, mask.width - 1); val x2 = b.x2.toInt().coerceIn(x1 + 1, mask.width)
+        val y1 = b.y1.toInt().coerceIn(0, mask.height - 1); val y2 = b.y2.toInt().coerceIn(y1 + 1, mask.height)
+        val w = x2 - x1; val h = y2 - y1; val px = IntArray(w * h); mask.getPixels(px, 0, w, x1, y1, w, h)
+        return px.count { ((it shr 16) and 255) > 100 }.toFloat() / (w * h)
     }
 
     /** A place for a new object: never a huge or very long box (the model sometimes boxes what the object goes on). */

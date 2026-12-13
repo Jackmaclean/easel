@@ -663,8 +663,29 @@ object EaselStoryEngine {
                         when {
                             found != null && ep.op == "remove" -> {
                                 progress("Removing ${ep.target.ifBlank { "it" }}")
-                                preEdited = withContext(Dispatchers.IO) { eraseRegion(c, fitted, found.mask, found.box) }
+                                val erased = withContext(Dispatchers.IO) { eraseRegion(c, fitted, found.mask, found.box) }
+                                preEdited = erased
                                 editNote += " (found by the ${found.by})"
+                                // 1.70: the eraser left a soft blur where the thing was. A gentle close-up repaint of that spot
+                                // puts the picture's own texture back. Switch: "clean_remove" (default on).
+                                if (isSdxl && req.optBoolean("clean_remove", set.optBoolean("clean_remove", true))) runCatching {
+                                    val b = found.box
+                                    val side = (maxOf(b.x2 - b.x1, b.y2 - b.y1) * 1.7f).toInt().coerceIn(96, minOf(width, height))
+                                    val x0 = (b.cx - side / 2f).toInt().coerceIn(0, width - side); val y0 = (b.cy - side / 2f).toInt().coerceIn(0, height - side)
+                                    val r = android.graphics.Rect(x0, y0, x0 + side, y0 + side)
+                                    val crop = Bitmap.createScaledBitmap(EaselTools.crop(erased, r), 1024, 1024, true)
+                                    val m = EaselTools.softMask(Bitmap.createScaledBitmap(EaselTools.crop(found.mask, r), 1024, 1024, true))
+                                    val key = w.optString("style")
+                                    val ov = set.optJSONObject("styles")?.optJSONObject(key) ?: w.optJSONObject("style_overrides")?.optJSONObject(key)
+                                    val styleWords = ov?.optString("words")?.takeIf { ov.has("words") } ?: STYLES[key] ?: ""
+                                    val (zp, _) = safety(listOf("empty background, scenery behind, nothing there", styleWords).filter { it.isNotBlank() }.joinToString(", "), set)
+                                    progress("Cleaning the spot")
+                                    val patch = EaselTools.decodeB64(gen(request(zp, seed).put("width", 1024).put("height", 1024)
+                                        .put("image", EaselTools.pngB64(crop)).put("mask", EaselTools.pngB64(m)).put("soft_inpaint", true)
+                                        .put("denoise_strength", req.optDouble("clean_strength", 0.5).coerceIn(0.2, 0.8)), "Clean").getString("image"))
+                                    preEdited = EaselTools.pasteSoft(erased, Bitmap.createScaledBitmap(patch, side, side, true), r)
+                                    editNote += " (spot cleaned with a gentle repaint)"
+                                }
                             }
                             found != null -> {
                                 val strength = req.optDouble("edit_strength", if (ep.op == "add") 0.9 else 0.8).coerceIn(0.3, 1.0)
