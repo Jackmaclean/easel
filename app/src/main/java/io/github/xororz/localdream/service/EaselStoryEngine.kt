@@ -174,7 +174,7 @@ object EaselStoryEngine {
      * action, note, opening.
      */
     fun turn(c: Context, req: JSONObject): JSONObject {
-        if (!EaselLlm.installed(c)) throw IllegalStateException("The story AI is not installed yet.")
+        if (!EaselLlm.ready(c)) throw IllegalStateException("No story AI: none is installed on the phone and the home server is off.")
         val w = req.getJSONObject("world")
         val st = req.optJSONObject("state") ?: JSONObject()
         val opening = req.optBoolean("opening")

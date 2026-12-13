@@ -323,7 +323,8 @@ fun EaselStudioScreen(
     var dirPlanning by remember { mutableStateOf(false) }
     var dirRunning by remember { mutableStateOf(false) }
     var dirStatus by remember { mutableStateOf<String?>(null) }
-    var llmInstalled by remember { mutableStateOf(io.github.xororz.localdream.data.EaselLlm.installed(context)) }
+    var dirFoundBy by remember { mutableStateOf("") }
+    var llmInstalled by remember { mutableStateOf(io.github.xororz.localdream.data.EaselLlm.ready(context)) }
     var llmProgress by remember { mutableStateOf<Int?>(null) }
 
     fun persist() {
@@ -1110,17 +1111,22 @@ fun EaselStudioScreen(
         var e = e1
         wordsBusy = true; note = "Looking for the ${e.label}…"
         var b: io.github.xororz.localdream.data.EaselWords.Box? = null
-        if (e.classes.isNotEmpty()) {
+        var foundBy = "phone"
+        // 1.64: with a home server its vision model looks first; the phone's own finder is the fallback
+        if (io.github.xororz.localdream.data.EaselHome.enabled(context)) {
+            note = "The home server is looking for the ${e.label}…"
+            b = visionBox(img, st.clause.ifBlank { st.text })
+            // clothing is never erased (that wipes the body under it): it is repainted, and Easel asks with what if it was not said
+            val erase = st.tool == io.github.xororz.localdream.data.EaselDirector.Tool.REMOVE && e.garment == null && e.part == WPart.WHOLE
+            if (b != null) { foundBy = "home server"; e = e.copy(part = WPart.WHOLE, action = if (erase) WAction.REMOVE else WAction.REPAINT) }
+        }
+        if (b == null && e.classes.isNotEmpty()) {
             val dets = withContext(Dispatchers.IO) { runCatching { T.detect(context, backendUrl, img) }.getOrElse { emptyList() } }
             val (box, cands) = W.pick(e, dets)
             b = box ?: cands.maxByOrNull { it.area }
         }
-        if (b == null && io.github.xororz.localdream.data.EaselHome.enabled(context)) {
-            note = "Asking the home server to find it…"
-            b = visionBox(img, st.clause)
-            if (b != null) e = e.copy(part = WPart.WHOLE, action = if (st.tool == io.github.xororz.localdream.data.EaselDirector.Tool.REMOVE) WAction.REMOVE else WAction.REPAINT)
-        }
         if (b == null) { wordsBusy = false; return false }
+        dirFoundBy = foundBy
         note = "Selecting the ${e.label}…"
         val mask = selectFor(img, e, b)
         wordsBusy = false
@@ -1196,7 +1202,8 @@ fun EaselStudioScreen(
                 }
             }
             if (error != null) { dirStatus = "Stopped at step ${i + 1}: $error"; break }
-            if (i == list.lastIndex) dirStatus = "Done: ${list.size} step${if (list.size == 1) "" else "s"}. Tap Undo to step back."
+            if (i == list.lastIndex) dirStatus = "Done: ${list.size} step${if (list.size == 1) "" else "s"}. Tap Undo to step back." +
+                (dirPlan?.note?.takeIf { it.isNotBlank() }?.let { " $it" } ?: "") + (if (dirFoundBy.isNotBlank()) " Found by the $dirFoundBy." else "")
         }
         dirRunning = false
     }
@@ -1812,7 +1819,7 @@ fun EaselStudioScreen(
             models = repo.models.filter { it.isDownloaded && it.runOnCpu && !EaselModels.isInpaint(context, it.id) && it.id !in EaselModels.hidden(context) }.map { it.id to it.name },
             allLoras = LoraLibrary.names(context).filter { !it.contains("lcm", true) }.sorted(),
             embeddings = embs,
-            helperReady = io.github.xororz.localdream.data.EaselLlm.installed(context),
+            helperReady = io.github.xororz.localdream.data.EaselLlm.ready(context),
             onPaint = { changed, useEmb, newPrompt ->
                 autoPlan = null
                 // learn from the changes: the chosen model and LoRAs go up for this kind of prompt, dropped ones go down

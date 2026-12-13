@@ -82,13 +82,15 @@ Example: has picture. User: remove the man on the left then make it winter
     /** Builds a plan. Runs the language model when installed (call off the main thread). */
     fun plan(c: Context, request: String, hasPicture: Boolean, useModel: Boolean = true): Plan {
         val req = request.trim()
-        if (useModel && EaselLlm.installed(c)) {
+        // 1.64: the home server counts as a language model (before, a phone without its own model never asked it)
+        if (useModel && EaselLlm.ready(c)) {
             val raw = EaselLlm.chat(c, SYSTEM + EaselLearn.examplesText(c), (if (hasPicture) "Has picture. " else "No picture. ") + "User: " + req, maxTokens = 260)
             val p = raw?.let { parseModel(it, req, hasPicture) }
-            if (p != null) return p
-            return rules(req, hasPicture).copy(note = "The language model's answer did not make sense, so Easel used its rule reader.")
+            if (p != null) return p.copy(note = "Planned by the ${EaselLlm.lastBy}.")
+            return rules(req, hasPicture).copy(note = if (raw == null) "No language model answered (${EaselLlm.lastBy.ifBlank { "none" }}), so Easel used its rule reader."
+                else "The answer from the ${EaselLlm.lastBy} did not make sense, so Easel used its rule reader.")
         }
-        return rules(req, hasPicture).copy(note = if (EaselLlm.installed(c)) "" else "Rule reader (the language model is not installed).")
+        return rules(req, hasPicture).copy(note = if (EaselLlm.ready(c)) "" else "Rule reader (no language model: none on the phone and the home server is off).")
     }
 
     /** Reads the model's JSON. Returns null when it is not a usable plan. */

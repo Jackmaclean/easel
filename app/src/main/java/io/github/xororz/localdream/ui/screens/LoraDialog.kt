@@ -98,7 +98,7 @@ fun LoraDialog(onDismiss: () -> Unit) {
                 }
                 if (enhance) {
                     var aiOn by remember { mutableStateOf(io.github.xororz.localdream.data.EaselLlm.enabled(context)) }
-                    var aiInstalled by remember { mutableStateOf(io.github.xororz.localdream.data.EaselLlm.installed(context)) }
+                    var aiInstalled by remember { mutableStateOf(io.github.xororz.localdream.data.EaselLlm.ready(context)) }
                     var aiProgress by remember { mutableStateOf(-1) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {

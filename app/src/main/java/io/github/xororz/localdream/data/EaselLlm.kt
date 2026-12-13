@@ -94,6 +94,11 @@ object EaselLlm {
             progress(((i + 1) * 100) / FILES3.size)
         }
     }
+    /** Who answered the last chat request: "home server", "phone", … (shown to the user so nothing is hidden). */
+    @Volatile var lastBy: String = ""
+    /** A language model can be used: the phone has one, or the home server is switched on. */
+    fun ready(c: Context) = installed(c) || EaselHome.enabled(c)
+
     fun deleteSmart(c: Context) = dir3(c).deleteRecursively()
 
     // ---- Big story AI: Qwen2.5 7B Instruct (MNN, 2024 export = same format as the 3B). Best writing, ~5.1 GB, slow.
@@ -157,10 +162,11 @@ object EaselLlm {
         if (user.isBlank()) return null
         // 1.56: the home server (the user's computer) first; the phone's own model is the fallback
         if (EaselHome.enabled(c)) {
-            EaselHome.chat(c, system, user, maxTokens, timeoutSec, greedy, sampling)?.let { return it }
-            if (!installed(c)) return null
+            EaselHome.chat(c, system, user, maxTokens, timeoutSec, greedy, sampling)?.let { lastBy = "home server"; return it }
+            if (!installed(c)) { lastBy = "nobody (the home server did not answer and the phone has no language model)"; return null }
         }
         if (!installed(c)) return null
+        lastBy = if (EaselHome.enabled(c)) "phone (the home server did not answer)" else "phone"
         val exe = File(c.applicationInfo.nativeLibraryDir, "libeasel_llm.so")
         if (!exe.exists()) return null
         // the Easel helpers (prompt help, Ask Easel) keep using the fast/smart one; Stories asks for a tier
