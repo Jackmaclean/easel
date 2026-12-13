@@ -737,13 +737,14 @@ object EaselStoryEngine {
                                 }
                             }
                             found != null -> {
-                                val strength = req.optDouble("edit_strength", if (ep.op == "add") 0.9 else 0.8).coerceIn(0.3, 1.0)
+                                val strength = req.optDouble("edit_strength", if (found.outfit) 0.95 else if (ep.op == "add") 0.9 else 0.8).coerceIn(0.3, 1.0)
                                 val b = found.box
-                                // a color change starts from the area already tinted to the new color (see EaselEdit.prepColor)
-                                val tinted = if (ep.op == "edit") EaselEdit.prepColor(fitted, found.mask, ep.paint) else fitted
+                                // a color change starts from the area already tinted to the new color (see EaselEdit.prepColor).
+                                // A whole new outfit starts from the picture as it is: the old folds must not shape the new clothes.
+                                val tinted = if (ep.op == "edit" && !found.outfit) EaselEdit.prepColor(fitted, found.mask, ep.paint) else fitted
                                 if (tinted !== fitted) editNote += if (EaselEdit.prepKind(ep.paint) == "tint") " (area tinted first)" else " (old color removed first)"
                                 val side0 = maxOf(b.x2 - b.x1, b.y2 - b.y1)
-                                if (side0 < minOf(width, height) * 0.6f) {
+                                if (side0 < minOf(width, height) * 0.6f && !found.outfit) {
                                     // 1.61: a small thing is repainted zoomed in (a square around it, painted at full size, pasted back),
                                     // the same way Easel's Edit screen does it. The result is much sharper than a repaint at picture scale.
                                     val side = (side0 * 1.6f).toInt().coerceIn(96, minOf(width, height))
@@ -772,14 +773,14 @@ object EaselStoryEngine {
                                     preEdited = EaselTools.pasteSoft(fitted, Bitmap.createScaledBitmap(patch, side, side, true), r)
                                     editNote += " (found by the ${found.by}, repainted close up)"
                                 } else {
-                                    val (ep2, _) = safety((ep.paint.ifBlank { editText }) + ", " + prompt, set)
+                                    val (ep2, _) = safety(if (found.outfit) "wearing " + ep.paint.ifBlank { editText } + ", full body, " + prompt else (ep.paint.ifBlank { editText }) + ", " + prompt, set)
                                     first.put("prompt", ep2).put("mask", EaselTools.pngB64(EaselTools.softMask(found.mask))).put("soft_inpaint", true)
                                         .put("denoise_strength", strength)
                                     if (isSdxl && ep.op == "edit" && req.optBoolean("pose", true)) {
                                         withContext(Dispatchers.IO) { io.github.xororz.localdream.data.EaselPose.control(c, backend, plan.modelId, fitted) }?.let {
                                             first.put("control_image", io.github.xororz.localdream.data.EaselPose.b64(it.image)).put("control_dir", it.dir)
                                                 .put("control_scale", req.optDouble("pose_scale", it.scale.toDouble())).put("control_end", req.optDouble("pose_end", 1.0)) }
-                                        editNote += " (${io.github.xororz.localdream.data.EaselPose.why})"
+                                        if (!first.has("control_image")) editNote += " (pose: ${io.github.xororz.localdream.data.EaselPose.why})"
                                     }
                                     if (tinted !== fitted) first.put("image", EaselTools.pngB64(tinted))
                                     editNote += " (found by the ${found.by})"
@@ -799,7 +800,9 @@ object EaselStoryEngine {
                     }
                 }
             }
-            var img = preEdited ?: EaselTools.decodeB64(gen(first, "Painting").getString("image"))
+            val firstRes = if (preEdited == null) gen(first, "Painting") else null
+            firstRes?.optString("pose")?.takeIf { it.isNotBlank() }?.let { editNote += " (pose: $it)" }
+            var img = preEdited ?: EaselTools.decodeB64(firstRes!!.getString("image"))
             // Face fix, same as Easel's Create screen: find faces (or, when a face is too broken to be found,
             // the heads of people), sharpen the crop with the upscaler, and repaint only an oval over the face
             // with a face-only prompt. SDXL draws faces well at 1024 and a second SDXL pass costs minutes: skipped there.

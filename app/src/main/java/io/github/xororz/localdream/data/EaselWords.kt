@@ -60,6 +60,28 @@ object EaselWords {
     private val FULL = setOf("dress", "outfit", "clothes", "clothing", "robe", "suit", "uniform", "costume", "gown", "bikini", "swimsuit", "jumpsuit", "kimono",
         "lingerie", "pajamas", "pyjamas", "overalls", "nightgown", "toga", "sari", "wetsuit", "spacesuit", "bodysuit", "leotard")
 
+    private val GENERIC = setOf("clothes", "clothing", "outfit")
+    /** The clothing word in the text ("gown", "tunic"), or null. A plain word like "clothes" is returned only when no other is there. */
+    fun garmentNoun(text: String): String? {
+        var generic: String? = null
+        for (w in text.lowercase().split(Regex("[^a-z-]+"))) {
+            val k = w.removeSuffix("s").let { if (it in UPPER || it in LOWER || it in FULL) it else w }
+            if (k in GENERIC) { generic = generic ?: k; continue }
+            if (k in UPPER || k in LOWER || k in FULL) return k
+        }
+        return generic
+    }
+    /**
+     * True when the edit swaps one kind of clothing for another kind (trousers and tunic -> a gown), not a new color or
+     * material for the same piece. [target] is what is changed, [paint] is what it becomes.
+     */
+    fun isOutfitChange(target: String, paint: String): Boolean {
+        val to = garmentNoun(paint) ?: return false
+        if (to in GENERIC) return false
+        val from = garmentNoun(target) ?: return false
+        return from != to
+    }
+
     /** Which body area a piece of clothing named in the text covers (the first clothing word wins), or null. */
     fun garmentOf(text: String): Garment? {
         for (w in text.lowercase().split(Regex("[^a-z-]+"))) {

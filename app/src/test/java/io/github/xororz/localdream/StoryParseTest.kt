@@ -188,4 +188,14 @@ END: WIN
         val c = E.fixClothing(io.github.xororz.localdream.service.EaselEdit.Plan("add", "tree", "glowing lantern", true), "add a glowing lantern hanging from the tree")
         assertEquals("add", c.op)
     }
+
+    @Test fun outfitChange() {
+        val W = io.github.xororz.localdream.data.EaselWords
+        assertEquals(true, W.isOutfitChange("her clothes", "flowing rainbow evening gown, sequins"))
+        assertEquals(false, W.isOutfitChange("her green tunic", "red tunic, smooth cotton fabric"))
+        assertEquals(true, W.isOutfitChange("her tunic", "blue dress"))
+        assertEquals(false, W.isOutfitChange("her dress", "red dress"))
+        assertEquals(false, W.isOutfitChange("her clothes", "red clothes"))
+        assertEquals(false, W.isOutfitChange("the wall", "blue wall"))
+    }
 }

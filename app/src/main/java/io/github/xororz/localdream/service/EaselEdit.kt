@@ -22,7 +22,7 @@ object EaselEdit {
     @Volatile var loraOverride: Map<String, Float>? = null
 
     data class Plan(val op: String, val target: String, val paint: String, val byModel: Boolean)
-    data class Found(val box: EaselWords.Box, val mask: Bitmap, val by: String)
+    data class Found(val box: EaselWords.Box, val mask: Bitmap, val by: String, val outfit: Boolean = false)
 
     private const val SYS = """You read one instruction for editing a picture and reply with JSON only:
 {"op":"...","target":"...","paint":"..."}
@@ -194,6 +194,16 @@ If almost everything is different (new people, new view), or nothing visible cha
             }
         }
         val b = box ?: return null
+        // 1.79: a change to another kind of clothing (trousers to a gown) takes the whole body below the face, so the new
+        // piece is free to have its own shape. Pose control holds the body during that strong repaint.
+        if (plan.op == "edit" && EaselWords.isOutfitChange(plan.target, plan.paint)) runCatching {
+            val people = io.github.xororz.localdream.data.EaselPose.find(c, backend, img)
+            val p = people.filter { it.box[0] <= b.cx && b.cx <= it.box[2] && it.box[1] <= b.cy && b.cy <= it.box[3] }.maxByOrNull { it.score }
+            val pb = p?.let { EaselWords.Box(it.box[0].coerceAtLeast(0f), it.box[1].coerceAtLeast(0f), it.box[2].coerceAtMost(img.width.toFloat()), it.box[3].coerceAtMost(img.height.toFloat()), it.score, 0) } ?: b
+            val person = EaselTools.segmentBox(c, backend, img, pb)
+            val m = EaselTools.garmentMask(c, backend, img, person, pb, EaselWords.Garment.FULL)
+            if (EaselTools.maskBounds(m) != null) return Found(pb, m, "$by, whole outfit", true)
+        }
         var mask = if (plan.op == "add") ovalMask(img.width, img.height, b)
         else runCatching {
             // 1.70: the box alone often outlined only small parts (straps and a sash, not the tunic). Three points down the
