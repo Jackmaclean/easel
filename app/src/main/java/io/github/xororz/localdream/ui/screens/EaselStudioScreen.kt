@@ -186,6 +186,13 @@ private val SIZES = listOf(
     StudioSize("Landscape", 768, 512),
     StudioSize("Small", 384, 384),
 )
+// SDXL models: the same four shapes at SDXL sizes
+private val XL_SIZES = listOf(
+    StudioSize("Square", 1024, 1024),
+    StudioSize("Portrait", 768, 1024),
+    StudioSize("Landscape", 1024, 768),
+    StudioSize("Small", 768, 768),
+)
 private val SCHEDULERS = listOf("dpm_karras", "dpm", "euler_a", "euler", "dpm_sde_karras", "lcm")
 
 /** Easel studio: one model, big canvas, big prompt editor. */
@@ -217,7 +224,9 @@ fun EaselStudioScreen(
     var scheduler by remember { mutableStateOf(prefs.getString("scheduler", "dpm_karras") ?: "dpm_karras") }
     var seedText by remember { mutableStateOf("") }
     var sizeIdx by remember { mutableIntStateOf(prefs.getInt("size", 0)) }
-    val size = SIZES[sizeIdx.coerceIn(0, SIZES.lastIndex)]
+    val isXl = remember(modelId) { runCatching { io.github.xororz.localdream.data.EaselModels.isSdxl(context, modelId) }.getOrDefault(false) }
+    fun sizeAt(i: Int) = SIZES[i.coerceIn(0, SIZES.lastIndex)].let { if (isXl) XL_SIZES[i.coerceIn(0, XL_SIZES.lastIndex)] else it }
+    val size = sizeAt(sizeIdx)
     var enhance by remember { mutableStateOf(EaselStyles.enhance(context)) }
     var activeStyle by remember { mutableStateOf(EaselStyles.active(context)) }
     var loraCount by remember { mutableIntStateOf(LoraLibrary.selection(context).size) }
@@ -373,7 +382,7 @@ fun EaselStudioScreen(
 
     // ---- one engine pass; returns the picture and seed (nothing is recorded)
     suspend fun runPassLocked(src0: Bitmap?, mask0: Bitmap?, str0: Float, text: String, seed: Long?, soft: Boolean, neg: String?, ctrl: Pair<String, Bitmap>?, connRetry: Boolean = true): Pair<Bitmap, Long?>? {
-        val cs = SIZES[sizeIdx.coerceIn(0, SIZES.lastIndex)]
+        val cs = sizeAt(sizeIdx)
         // Inpainting model with words only: paint the whole of a blank grey canvas (the proven Fix path)
         val blankInpaint = isInpaintModel && src0 == null
         val src = if (blankInpaint) Bitmap.createBitmap(cs.w, cs.h, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.rgb(128, 128, 128)) } else src0
@@ -822,7 +831,7 @@ fun EaselStudioScreen(
     }
 
     // ---- helpers for multi-pass tools
-    fun curSize() = SIZES[sizeIdx.coerceIn(0, SIZES.lastIndex)]
+    fun curSize() = sizeAt(sizeIdx)
     suspend fun ensureSize(idx: Int) {
         if (sizeIdx == idx) return
         sizeIdx = idx; persist()
@@ -1116,8 +1125,22 @@ fun EaselStudioScreen(
         val mask = selectFor(img, e, b)
         wordsBusy = false
         if (mask == null) return false
+        // what to paint: for clothing, add the body area so the model keeps the scale ("shorts" alone can come out giant)
+        val paintText = e.newText.ifBlank { st.text }.let { t ->
+            if (t.isBlank()) t else when (e.garment) {
+                io.github.xororz.localdream.data.EaselWords.Garment.LOWER -> "$t, hips and legs, same pose"
+                io.github.xororz.localdream.data.EaselWords.Garment.UPPER -> "$t, upper body, same pose"
+                io.github.xororz.localdream.data.EaselWords.Garment.FULL -> "$t, full body, same pose"
+                else -> t
+            }
+        }
+        if (!(e.action == WAction.REMOVE && e.part == WPart.WHOLE) && paintText.isBlank()) {
+            // nothing to paint in its place: do not repaint with an empty prompt; ask
+            wordsBusy = false; fixPrefill = ""; fixMsg = "What should be there instead of the ${e.label}? Type it, then Repaint."; note = fixMsg; fixing = true
+            return false
+        }
         if (e.action == WAction.REMOVE && e.part == WPart.WHOLE) doErase(img, mask)
-        else doFix(img, mask, e.newText.ifBlank { st.text }, if (editStrength > 0f) editStrength else if (e.part == WPart.WHOLE) 0.85f else 0.75f,
+        else doFix(img, mask, paintText, if (editStrength > 0f) editStrength else if (e.part == WPart.WHOLE) 0.85f else 0.75f,
             protect = if (e.part == WPart.FACE) null else T.faceLock(img), tight = true)
         return true
     }

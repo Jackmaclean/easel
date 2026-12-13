@@ -112,4 +112,24 @@ END: WIN
         assertEquals("style", E.rules("make it night and raining").op)
         assertEquals("add", E.rules("add a lantern on the table").op)
     }
+
+    @Test fun clothesChangeIsOneEdit() {
+        val D = io.github.xororz.localdream.data.EaselDirector
+        val REMOVE = io.github.xororz.localdream.data.EaselDirector.Tool.REMOVE
+        val EDIT = io.github.xororz.localdream.data.EaselDirector.Tool.EDIT
+        val S = { t: io.github.xororz.localdream.data.EaselDirector.Tool, x: String, c: String -> io.github.xororz.localdream.data.EaselDirector.Step(t, x, c) }
+        // the failing case from the phone: two steps become one edit, found by "pants", painted as "panties"
+        val m = D.mergeClothing(listOf(S(REMOVE, "", "Remove her pants"), S(EDIT, "panties", "give her panties")))
+        assertEquals(1, m.size); assertEquals(EDIT, m[0].tool); assertEquals("panties", m[0].text); assertEquals("Remove her pants", m[0].clause)
+        // different body areas stay two steps; removing a person stays a remove
+        assertEquals(2, D.mergeClothing(listOf(S(REMOVE, "", "remove her jacket"), S(EDIT, "red skirt", "give her a red skirt"))).size)
+        assertEquals(REMOVE, D.mergeClothing(listOf(S(REMOVE, "", "remove the man"), S(EDIT, "red hat", "give her a red hat")))[0].tool)
+        val W = io.github.xororz.localdream.data.EaselWords
+        assertEquals("LOWER", W.garmentOf("give her panties")?.name); assertEquals("LOWER", W.garmentOf("blue jeans")?.name)
+        assertEquals("UPPER", W.garmentOf("a leather jacket")?.name); assertEquals("FULL", W.garmentOf("a red dress")?.name)
+        org.junit.Assert.assertNull(W.garmentOf("a red hat on the table"))
+        // the rule planner (no AI) gives one edit too
+        val r = D.rules("Remove her pants, give her panties", true).steps
+        assertEquals(1, r.size); assertEquals(EDIT, r[0].tool)
+    }
 }

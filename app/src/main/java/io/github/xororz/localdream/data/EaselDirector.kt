@@ -46,6 +46,9 @@ Example: no picture. User: a cozy cabin in the snow at night, painted
 {"steps":[{"tool":"create","text":"cozy wooden cabin, snow, night, warm window light, painting, detailed","clause":""}]}
 Example: has picture. User: make her shirt a bikini and put her on a beach at sunset
 {"steps":[{"tool":"edit","text":"bikini","clause":"make her shirt a bikini"},{"tool":"background","text":"beach, sunset, ocean, golden light","clause":"put her on a beach at sunset"}]}
+Example: has picture. User: remove her pants, give her shorts
+{"steps":[{"tool":"edit","text":"denim shorts, bare legs","clause":"her pants"}]}
+(Changing clothes is always ONE edit step: clause names the clothing in the picture, text is what she wears after. Use remove only for whole people, animals and objects.)
 Example: has picture. User: remove the man on the left then make it winter
 {"steps":[{"tool":"remove","text":"","clause":"remove the man on the left"},{"tool":"style","text":"winter, snow, cold light","clause":"make it winter"}]}"""
 
@@ -124,9 +127,29 @@ Example: has picture. User: remove the man on the left then make it winter
             out.add(Step(t, text, clause))
         }
         if (out.isEmpty()) return null
+        mergeClothing(out).let { m -> out.clear(); out.addAll(m) }
         if (!hasPicture && out.first().tool != Tool.CREATE) out.add(0, Step(Tool.CREATE, req, ""))
         if (hasPicture && out.all { it.tool == Tool.CREATE } && !Regex("\\bnew (picture|image|one|photo)\\b", RegexOption.IGNORE_CASE).containsMatchIn(req)) return null  // asked to edit, planned a new picture: distrust
         return Plan(out, true, "")
+    }
+
+    /**
+     * 1.63: "remove her pants, give her shorts" is ONE change of clothes, not an erase followed by a new item.
+     * (Run as two steps, the erase wiped the legs and the second step repainted the whole body.)
+     * A "remove <clothing>" step followed by a step that names clothing for the same body area becomes one EDIT:
+     * found by the first step's words, painted with the second step's text.
+     */
+    fun mergeClothing(steps: List<Step>): List<Step> {
+        val out = ArrayList<Step>(); var i = 0
+        while (i < steps.size) {
+            val s = steps[i]; val next = steps.getOrNull(i + 1)
+            val g1 = if (s.tool == Tool.REMOVE) EaselWords.garmentOf(s.clause) else null
+            val g2 = if (g1 != null && next != null && next.tool == Tool.EDIT) EaselWords.garmentOf(next.text + " " + next.clause) else null
+            if (g1 != null && g2 != null && (g1 == g2 || g1 == EaselWords.Garment.FULL || g2 == EaselWords.Garment.FULL)) {
+                out.add(Step(Tool.EDIT, next!!.text.ifBlank { EaselWords.parse(next.clause).newText }, s.clause)); i += 2
+            } else { out.add(s); i += 1 }
+        }
+        return out
     }
 
     private val SPLIT = Regex("\\s*(?:,\\s*)?(?:\\band then\\b|\\bthen\\b|\\balso\\b|;|\\band\\b(?=\\s+(?:make|turn|change|remove|delete|erase|put|give|add|fix|upscale|restyle|set)\\b))\\s*")
@@ -159,6 +182,6 @@ Example: has picture. User: remove the man on the left then make it winter
             }
         }
         if (out.isEmpty()) out.add(Step(Tool.EDIT, EaselWords.parse(req).newText, req))
-        return Plan(out, false, "")
+        return Plan(mergeClothing(out), false, "")
     }
 }

@@ -54,9 +54,22 @@ object EaselWords {
         "computer" to "laptop", "doughnut" to "donut", "pony" to "horse", "lamb" to "sheep", "calf" to "cow",
     )
     private val UPPER = setOf("shirt", "jacket", "coat", "top", "sweater", "hoodie", "blouse", "tshirt", "t-shirt", "vest", "cardigan",
-        "blazer", "sweatshirt", "tanktop", "bra", "corset", "armor", "armour", "cape", "cloak")
-    private val LOWER = setOf("pants", "jeans", "skirt", "shorts", "trousers", "leggings")
-    private val FULL = setOf("dress", "outfit", "clothes", "clothing", "robe", "suit", "uniform", "costume", "gown", "bikini", "swimsuit", "jumpsuit", "kimono")
+        "blazer", "sweatshirt", "tanktop", "bra", "corset", "armor", "armour", "cape", "cloak", "tunic", "jersey", "polo", "breastplate", "poncho", "camisole")
+    private val LOWER = setOf("pants", "jeans", "skirt", "shorts", "trousers", "leggings", "slacks", "sweatpants", "joggers", "tights", "stockings",
+        "kilt", "underwear", "panties", "briefs", "boxers", "thong", "trunks", "greaves", "breeches", "chaps")
+    private val FULL = setOf("dress", "outfit", "clothes", "clothing", "robe", "suit", "uniform", "costume", "gown", "bikini", "swimsuit", "jumpsuit", "kimono",
+        "lingerie", "pajamas", "pyjamas", "overalls", "nightgown", "toga", "sari", "wetsuit", "spacesuit", "bodysuit", "leotard")
+
+    /** Which body area a piece of clothing named in the text covers (the first clothing word wins), or null. */
+    fun garmentOf(text: String): Garment? {
+        for (w in text.lowercase().split(Regex("[^a-z-]+"))) {
+            val k = w.removeSuffix("s").let { if (it in UPPER || it in LOWER || it in FULL) it else w }
+            if (k in UPPER) return Garment.UPPER
+            if (k in LOWER) return Garment.LOWER
+            if (k in FULL) return Garment.FULL
+        }
+        return null
+    }
     private val CLOTHES = UPPER + LOWER + FULL
     /** Outer layers: when taken off, something is usually under them. */
     private val OUTER = setOf("jacket", "coat", "hoodie", "cardigan", "blazer", "vest", "sweater", "sweatshirt", "cape", "cloak", "armor", "armour")

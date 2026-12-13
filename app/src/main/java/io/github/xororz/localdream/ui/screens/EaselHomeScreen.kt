@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.62"
+private const val WHATS_NEW_VERSION = "1.63"
 private val WHATS_NEW = listOf(
+    "New in 1.63" to "Edit fixes. A change of clothes (remove her pants, give her shorts) is now one edit of that body area, not an erase plus a repaint of the whole body. Clothing edits keep the body scale. Easel never repaints with an empty prompt; it asks what should be there. On SDXL models the Edit and Create screens now work at 1024, so edits are sharper.",
     "New in 1.62" to "The image editor is back: the Fix tab is now Edit, and Open a photo loads any picture from your phone. Edit with words now sends your instruction to the home server first (make the dress red, change it to pants); it reads it and finds the thing by sight. Stories: the story edits its own pictures. When the story stays in one place, only what changed is repainted, and the Edit with words button is gone from the viewer. Fast finish: a small fast decoder for the last step of each picture (on in Stories, a chip in Easel).",
     "New in 1.61" to "Faster LoRAs: a LoRA set is computed on several CPU cores, and the last 2 sets are saved so they apply in seconds the next time. Edit with words in Stories now repaints small things close up, so they come out sharp. Civitai API key: add it in Stories Settings to download files that need a login. Character pictures you added now change with the story: when a character gets new clothes or a wound, their picture is edited to match, for that story only.",
     "New in 1.60" to "SDXL only. Stories paints with SDXL models and SDXL LoRAs (trigger words included), and Fix faces now works on SDXL: small or far-away faces are repainted. The SD 1.5 settings are gone from Stories. Storage has one button that removes everything made for SD 1.5: models, LoRAs, ControlNets and embeddings.",
