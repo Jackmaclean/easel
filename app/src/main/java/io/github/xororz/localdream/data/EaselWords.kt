@@ -88,6 +88,18 @@ object EaselWords {
         return from != to
     }
 
+    /** The widest body area of the clothing words in the text: whole when any word is a whole-body piece, or when a top and a bottom are both named. */
+    fun widestGarment(text: String): Garment? {
+        var up = false; var low = false
+        for (w in text.lowercase().split(Regex("[^a-z-]+"))) {
+            val k = clothingWord(w) ?: continue
+            if (k in FULL && k !in GENERIC) return Garment.FULL
+            if (k in UPPER) up = true
+            if (k in LOWER) low = true
+        }
+        return if (up && low) Garment.FULL else if (up) Garment.UPPER else if (low) Garment.LOWER else null
+    }
+
     /** Which body area a piece of clothing named in the text covers (the first clothing word wins), or null. */
     fun garmentOf(text: String): Garment? {
         for (w in text.lowercase().split(Regex("[^a-z-]+"))) {

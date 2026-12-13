@@ -28,8 +28,8 @@ object EaselEdit {
         fun garment(): EaselWords.Garment? = when (wear) {
             // the model said "bottom" for a bikini (test on the home server): when the word list knows the piece covers the
             // whole body, the larger area wins
-            "top" -> if (EaselWords.garmentOf(paint) == EaselWords.Garment.FULL) EaselWords.Garment.FULL else EaselWords.Garment.UPPER
-            "bottom" -> if (EaselWords.garmentOf(paint) == EaselWords.Garment.FULL) EaselWords.Garment.FULL else EaselWords.Garment.LOWER
+            "top" -> if (EaselWords.widestGarment(paint) == EaselWords.Garment.FULL) EaselWords.Garment.FULL else EaselWords.Garment.UPPER
+            "bottom" -> if (EaselWords.widestGarment(paint) == EaselWords.Garment.FULL) EaselWords.Garment.FULL else EaselWords.Garment.LOWER
             "whole" -> EaselWords.Garment.FULL
             "none" -> null
             else -> EaselWords.garmentOf(paint)
