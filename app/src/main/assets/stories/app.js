@@ -827,7 +827,7 @@ function worldForNative(st) {
     title: w.title, premise: w.premise, background: w.background, objective: w.objective,
     hero: w.hero, hero_look: st.heroLook || w.look || '', skills: parseKV(w.skills),
     writing: w.writing, rules: w.rules, victory: w.victory, defeat: w.defeat, events: parseEvents(w.events).filter(e => !fired.includes(e.n)),
-    cast: st.cast || {}, style: w.style, extra_style: w.extra, negative: w.negative || '', shape: w.shape, fast: w.fast !== false,
+    cast: st.cast || {}, characters: w.characters || '', style: w.style, extra_style: w.extra, negative: w.negative || '', shape: w.shape, fast: w.fast !== false,
     face: w.face !== false, seed: w.seed || 4242, model: w.model || '', image_model: w.imageModel || '',
   };
 }

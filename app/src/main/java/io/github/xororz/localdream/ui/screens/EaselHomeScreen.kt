@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.72"
+private const val WHATS_NEW_VERSION = "1.73"
 private val WHATS_NEW = listOf(
+    "New in 1.73" to "Stories with the home server: the writer now gets the whole world text (long worlds were cut short before) and the role of each world character (it was never sent). The story AI also makes a short list of facts that must hold, such as a character who cannot speak, and gets it on every turn.",
     "New in 1.72" to "Edit now picks its own model and LoRA. The home server looks at the picture (photo, painting, anime, pixel) and Easel uses the model with that look, plus a LoRA when your words name its subject. The Done line says what was used. To change this: Edit, Repair model.",
     "New in 1.71" to "Edit: pinch with two fingers to zoom in on the picture when you paint or tap an area (also + and − buttons); the brush gets finer as you zoom. Selections are filled in, with no dots or holes. A clothing edit now takes the whole garment, not only straps or a belt.",
     "New in 1.70" to "Edit fixes from tests on 1.69: clothing edits now change the whole garment (before, only straps and small parts changed); after a thing is removed, the spot gets a gentle repaint so no blur is left.",
