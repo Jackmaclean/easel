@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.67"
+private const val WHATS_NEW_VERSION = "1.68"
 private val WHATS_NEW = listOf(
+    "New in 1.68" to "Claude tab: see the job Claude is running now (what, which model, how long), cancel it, see how many jobs wait in line and cancel them, and see the jobs finished since Easel was opened.",
     "New in 1.67" to "Edits with several colors, a pattern or a new material (red and teal, rainbow, leather, chainmail, lace) first take the old color out of the area, so it does not leak into the new look.",
     "New in 1.66" to "Color changes now work: the area is tinted to the new color before the repaint, so a green tunic asked to be red comes out red.",
     "New in 1.65" to "Claude can now run the real edit pipeline through the link (edit_with_words), to test edits end to end before a build reaches you.",
@@ -715,6 +716,52 @@ private fun ClaudeTab(navController: NavController) {
             "Easel ${io.github.xororz.localdream.BuildConfig.VERSION_NAME} (build ${io.github.xororz.localdream.BuildConfig.VERSION_CODE})",
             fontSize = 13.sp, color = InkSoft, modifier = Modifier.padding(horizontal = 20.dp),
         )
+        // ---- 1.68: jobs Claude is running on this phone (from any chat), with Cancel
+        run {
+            val cur by RelayBridgeService.current.collectAsState()
+            val recent by RelayBridgeService.recent.collectAsState()
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            var waiting by remember { mutableIntStateOf(-2) }
+            var msg by remember { mutableStateOf("") }
+            var tick by remember { mutableIntStateOf(0) }
+            androidx.compose.runtime.LaunchedEffect(cur?.id) { waiting = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { RelayBridgeService.waitingCount(context) } }
+            androidx.compose.runtime.LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1000); tick++ } }
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp).fillMaxWidth().background(Color(0xFFFFFFFF), androidx.compose.foundation.shape.RoundedCornerShape(14.dp)).padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Jobs from Claude", fontWeight = FontWeight.Bold, color = Ink, fontSize = 16.sp)
+                val c = cur
+                if (c == null) Text("Nothing is running now.", color = InkSoft, fontSize = 13.sp)
+                else {
+                    val secs = ((System.currentTimeMillis() - c.started) / 1000).toInt().also { tick }
+                    Text("Running now: ${c.kind} · ${secs / 60} min ${secs % 60} s", fontWeight = FontWeight.SemiBold, color = Ink, fontSize = 14.sp)
+                    if (c.model.isNotBlank() || c.size.isNotBlank()) Text(listOf(c.model, c.size).filter { it.isNotBlank() }.joinToString(" · "), color = InkSoft, fontSize = 12.sp)
+                    if (c.what.isNotBlank()) Text(c.what, color = Ink, fontSize = 13.sp)
+                    androidx.compose.material3.OutlinedButton(onClick = { RelayBridgeService.cancelCurrent(); msg = "Cancelling the running job…" }) { Text("Cancel this job", color = Color(0xFFB3261E)) }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(when { waiting == -2 -> "Waiting in line: checking…"; waiting < 0 -> "Waiting in line: could not ask the relay"; else -> "Waiting in line: $waiting job${if (waiting == 1) "" else "s"}" },
+                        color = Ink, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    androidx.compose.material3.TextButton(onClick = { scope.launch { waiting = -2; waiting = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { RelayBridgeService.waitingCount(context) } } }) { Text("Refresh") }
+                }
+                if (waiting > 0) androidx.compose.material3.OutlinedButton(onClick = {
+                    scope.launch {
+                        val n = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { RelayBridgeService.cancelWaiting(context) }
+                        msg = if (n >= 0) "Removed $n waiting job${if (n == 1) "" else "s"}." else "Could not reach the relay."
+                        waiting = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { RelayBridgeService.waitingCount(context) }
+                    }
+                }) { Text("Cancel all waiting jobs", color = Color(0xFFB3261E)) }
+                if (waiting > 0) Text("What each waiting job is shows when it starts. The relay does not list them to the phone yet.", color = InkSoft, fontSize = 11.sp)
+                if (msg.isNotBlank()) Text(msg, color = InkSoft, fontSize = 12.sp)
+                if (recent.isNotEmpty()) {
+                    Text("Finished since Easel was opened", fontWeight = FontWeight.SemiBold, color = Ink, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                    recent.forEach { j ->
+                        val t = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(j.finished))
+                        Text("$t · ${j.kind} · ${j.outcome}" + (if (j.model.isNotBlank()) " · ${j.model}" else ""), color = InkSoft, fontSize = 12.sp)
+                        if (j.what.isNotBlank()) Text(j.what.take(160), color = Ink, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
         run {
             val hp = remember { context.getSharedPreferences("easel_home", android.content.Context.MODE_PRIVATE) }
             var autoInstall by remember { mutableStateOf(hp.getBoolean("claude_install_auto", true)) }

@@ -266,7 +266,11 @@ class RelayBridgeService : Service() {
         val started = System.currentTimeMillis()
         EaselDiag.markJob(this, id)
         EaselDiag.saveEngineLog(this)
+        val view = describe(id, kind, p)
+        current.value = view
+        var outcome = "done"
         try {
+            if (cancelId == id) throw RuntimeException("cancelled")
             val (image, meta) = when (kind) {
                 "install_lora", "install_model", "install_embedding" -> installJob(relay, id, kind, p)
                 "install_controlnet" -> installControlJob(relay, id, p)
@@ -292,10 +296,16 @@ class RelayBridgeService : Service() {
             post("$relay/result/$id", result)
             setState("Job $id: done")
         } catch (e: Exception) {
+            val cancelledHere = cancelId == id
             Log.e(TAG, "job $id failed", e)
-            runCatching { post("$relay/result/$id", JSONObject().put("error", e.message ?: e.toString())) }
-            setState("Job $id failed: ${e.message}")
+            outcome = if (cancelledHere) "cancelled by you" else "failed: " + (e.message ?: e.toString()).take(120)
+            runCatching { post("$relay/result/$id", JSONObject().put("error", if (cancelledHere) "Cancelled on the phone by Geoffrey (Claude tab). Do not retry unless he asks." else e.message ?: e.toString())) }
+            setState(if (cancelledHere) "Job $id: cancelled by you" else "Job $id failed: ${e.message}")
         } finally {
+            if (cancelId == id) cancelId = null
+            activeCall = null
+            current.value = null
+            recent.value = (listOf(view.copy(finished = System.currentTimeMillis(), outcome = outcome)) + recent.value).take(12)
             EaselDiag.markJob(this, null)
         }
     }
@@ -870,6 +880,7 @@ class RelayBridgeService : Service() {
         var result: JSONObject? = null
         var error: String? = null
         val call = localClient.newCall(req)
+        activeCall = call
         // Watchdog: if the engine stops while we wait, end the job with its log instead of hanging.
         val gone = java.util.concurrent.atomic.AtomicReference<String?>(null)
         val dog = Thread {
@@ -1032,6 +1043,56 @@ class RelayBridgeService : Service() {
 
         private val _state = MutableStateFlow("Off")
         val state: StateFlow<String> = _state
+
+        // ---- 1.68: what Claude (any chat) is doing on this phone, for the Claude tab
+        data class JobView(val id: String, val kind: String, val what: String, val model: String, val size: String, val started: Long,
+                           val finished: Long = 0L, val outcome: String = "")
+        val current = MutableStateFlow<JobView?>(null)
+        val recent = MutableStateFlow<List<JobView>>(emptyList())
+        @Volatile private var cancelId: String? = null
+        @Volatile private var activeCall: okhttp3.Call? = null
+
+        fun describe(id: String, kind: String, p: JSONObject): JobView {
+            val what = when (kind) {
+                "edit_with_words" -> "Edit: " + p.optString("instruction")
+                "install_lora", "install_model", "install_embedding", "install_controlnet" -> "Install " + p.optString("name").ifBlank { p.optString("url").substringAfterLast('/') }
+                "postprocess" -> "Post-process a picture"
+                "make_sheet" -> "Make a sheet"
+                "get_cards", "set_card", "save_style" -> kind.replace('_', ' ')
+                else -> p.optString("prompt")
+            }
+            val loras = p.optJSONArray("loras")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optString("name") }.joinToString(", ") }.orEmpty()
+            val size = if (p.has("width")) "${p.optInt("width")}×${p.optInt("height")}" else ""
+            return JobView(id, if (kind == "txt2img") "New picture" else if (kind == "img2img") "Picture from a picture" else kind.replace('_', ' '),
+                what.take(400), (p.optString("model") + if (loras.isNotEmpty()) " + $loras" else "").trim(), size, System.currentTimeMillis())
+        }
+
+        /** Stops the job that is running now. The chat that asked for it is told it was cancelled on the phone. */
+        fun cancelCurrent() {
+            val c = current.value ?: return
+            cancelId = c.id
+            runCatching { activeCall?.cancel() }
+            runCatching { EaselStoryEngine.cancel() }
+        }
+
+        private fun rpc(context: Context, tool: String): JSONObject? {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val base = prefs.getString(KEY_URL, "")!!.trimEnd('/'); val token = prefs.getString(KEY_TOKEN, "")!!.trim()
+            if (base.isEmpty() || token.isEmpty()) return null
+            val conn = java.net.URL("$base/mcp/$token").openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 8000; conn.readTimeout = 20000; conn.requestMethod = "POST"; conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            val body = JSONObject().put("jsonrpc", "2.0").put("id", 1).put("method", "tools/call")
+                .put("params", JSONObject().put("name", tool).put("arguments", JSONObject()))
+            conn.outputStream.use { it.write(body.toString().toByteArray()) }
+            if (conn.responseCode !in 200..299) return null
+            val text = JSONObject(conn.inputStream.bufferedReader().readText()).optJSONObject("result")?.optJSONArray("content")?.optJSONObject(0)?.optString("text") ?: return null
+            return runCatching { JSONObject(text) }.getOrNull()
+        }
+        /** How many jobs are waiting in line at the relay (-1 = could not ask). Call off the main thread. */
+        fun waitingCount(context: Context): Int = runCatching { rpc(context, "phone_status")?.optInt("queued", -1) ?: -1 }.getOrDefault(-1)
+        /** Removes every job that is waiting in line (not the running one). Returns how many, or -1. */
+        fun cancelWaiting(context: Context): Int = runCatching { rpc(context, "cancel_jobs")?.optInt("cancelled", -1) ?: -1 }.getOrDefault(-1)
 
         fun start(context: Context) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ENABLED, true).apply()
