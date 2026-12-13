@@ -573,7 +573,13 @@ object EaselStoryEngine {
                 sch = set.optString("sdxl_scheduler", "lcm").ifBlank { "lcm" }
             }
         }
-        val (width, height) = when (w.optString("shape")) {
+        // keep_shape (a character picture being edited): the picture keeps its own shape, not the world's
+        val keepShape = if (!req.optBoolean("keep_shape")) null else req.optString("init_file").takeIf { it.isNotBlank() }?.let { f ->
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(File(picsDir(c), File(f).name).absolutePath, o)
+            if (o.outWidth <= 0 || o.outHeight <= 0) null else (o.outWidth.toFloat() / o.outHeight).let { ar -> if (ar > 1.2f) "wide" else if (ar < 0.84f) "tall" else "square" }
+        }
+        val (width, height) = when (keepShape ?: w.optString("shape")) {
             "square" -> if (isSdxl) 1024 to 1024 else 512 to 512
             "tall" -> if (isSdxl) 768 to 1024 else 512 to 768
             else -> if (isSdxl) 1024 to 768 else 768 to 512
@@ -652,10 +658,36 @@ object EaselStoryEngine {
                                 editNote += " (found by the ${found.by})"
                             }
                             found != null -> {
-                                val (ep2, _) = safety((ep.paint.ifBlank { editText }) + ", " + prompt, set)
-                                first.put("prompt", ep2).put("mask", EaselTools.pngB64(EaselTools.softMask(found.mask))).put("soft_inpaint", true)
-                                    .put("denoise_strength", req.optDouble("edit_strength", if (ep.op == "add") 0.9 else 0.8).coerceIn(0.3, 1.0))
-                                editNote += " (found by the ${found.by})"
+                                val strength = req.optDouble("edit_strength", if (ep.op == "add") 0.9 else 0.8).coerceIn(0.3, 1.0)
+                                val b = found.box
+                                val side0 = maxOf(b.x2 - b.x1, b.y2 - b.y1)
+                                if (side0 < minOf(width, height) * 0.6f) {
+                                    // 1.61: a small thing is repainted zoomed in (a square around it, painted at full size, pasted back),
+                                    // the same way Easel's Edit screen does it. The result is much sharper than a repaint at picture scale.
+                                    val side = (side0 * 1.6f).toInt().coerceIn(96, minOf(width, height))
+                                    val x0 = (b.cx - side / 2f).toInt().coerceIn(0, width - side); val y0 = (b.cy - side / 2f).toInt().coerceIn(0, height - side)
+                                    val r = android.graphics.Rect(x0, y0, x0 + side, y0 + side)
+                                    val P = if (isSdxl) 1024 else 512
+                                    val crop0 = EaselTools.crop(fitted, r)
+                                    val up = if (side >= P * 0.6f) null else withContext(Dispatchers.IO) { runCatching { EaselTools.upscale(c, backend, crop0) }.getOrNull() }
+                                    val crop = Bitmap.createScaledBitmap(up ?: crop0, P, P, true)
+                                    val m = EaselTools.softMask(Bitmap.createScaledBitmap(EaselTools.crop(found.mask, r), P, P, true))
+                                    val key = w.optString("style")
+                                    val ov = set.optJSONObject("styles")?.optJSONObject(key) ?: w.optJSONObject("style_overrides")?.optJSONObject(key)
+                                    val styleWords = ov?.optString("words")?.takeIf { ov.has("words") } ?: STYLES[key] ?: ""
+                                    val (zp, _) = safety(listOf(ep.paint.ifBlank { editText }, styleWords).filter { it.isNotBlank() }.joinToString(", "), set)
+                                    progress("Repainting ${ep.target.ifBlank { "the area" }} close up")
+                                    val patch = EaselTools.decodeB64(gen(request(zp, seed).put("width", P).put("height", P)
+                                        .put("image", EaselTools.pngB64(crop)).put("mask", EaselTools.pngB64(m)).put("soft_inpaint", true)
+                                        .put("denoise_strength", strength), "Edit").getString("image"))
+                                    preEdited = EaselTools.pasteSoft(fitted, Bitmap.createScaledBitmap(patch, side, side, true), r)
+                                    editNote += " (found by the ${found.by}, repainted close up)"
+                                } else {
+                                    val (ep2, _) = safety((ep.paint.ifBlank { editText }) + ", " + prompt, set)
+                                    first.put("prompt", ep2).put("mask", EaselTools.pngB64(EaselTools.softMask(found.mask))).put("soft_inpaint", true)
+                                        .put("denoise_strength", strength)
+                                    editNote += " (found by the ${found.by})"
+                                }
                             }
                             else -> {
                                 // a change of the whole look, or the thing was not found: repaint the whole picture, gently

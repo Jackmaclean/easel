@@ -139,7 +139,12 @@ object EaselImport {
 
     /** Downloads a URL to a file (no size limit). Calls progress with MB done. */
     fun download(url: String, target: File, progress: (Long) -> Unit = {}) {
-        http.newCall(Request.Builder().url(url).header("User-Agent", "Easel/0.4").get().build()).execute().use { r ->
+        val rb = Request.Builder().url(url).header("User-Agent", "Easel/0.4")
+        // Civitai: some files need a login. The user's own API key (Stories Settings) is sent to civitai.com only.
+        val civitai = runCatching { java.net.URI(url).host.orEmpty().let { it == "civitai.com" || it.endsWith(".civitai.com") } }.getOrDefault(false)
+        if (civitai && io.github.xororz.localdream.data.EaselKeys.civitai.isNotEmpty()) rb.header("Authorization", "Bearer " + io.github.xororz.localdream.data.EaselKeys.civitai)
+        http.newCall(rb.get().build()).execute().use { r ->
+            if (r.code == 401 && civitai) throw IllegalStateException(if (io.github.xororz.localdream.data.EaselKeys.civitai.isEmpty()) "download failed: HTTP 401 (this Civitai file needs a login: add your Civitai API key in Easel Stories > Settings)" else "download failed: HTTP 401 (Civitai refused the saved API key)")
             if (!r.isSuccessful) throw IllegalStateException("download failed: HTTP ${r.code}")
             val body = r.body ?: throw IllegalStateException("empty download")
             val ct = r.header("Content-Type") ?: ""

@@ -154,6 +154,28 @@ function castPicFor(w, focus) {
   const k = Object.keys(cps).find(n => n !== '__hero' && (n.toLowerCase() === f || f.includes(n.toLowerCase()) || n.toLowerCase().includes(f)));
   return k ? cps[k] : null;
 }
+const evolving = {};
+async function evolveCast(g, w, key, name, was, now, nativeWorld) {
+  const all = Object.assign({}, w.castPics || {}, g.castPics || {});
+  const k = key === '__hero' ? '__hero' : Object.keys(all).find(n => n !== '__hero' && n.toLowerCase() === String(key).toLowerCase());
+  const cp = k && all[k];
+  if (!cp || !cp.file || !now || String(was || '').trim() === String(now).trim()) return;
+  const lock = g.id + '|' + k;
+  if (evolving[lock]) return;
+  evolving[lock] = true;
+  toast(`${name} changed. Updating the character picture (a few minutes).`);
+  try {
+    const r = await paintJob({ world: nativeWorld, tags: now, focus: name, turn: 0, redo: true, file: `castv_${g.id}_${uid()}`,
+      init_file: cp.file, init_strength: 0.6, keep_shape: true, edit_strength: 0.7,
+      edit: `The character changed. Before: ${was || 'not described'}. Now: ${now}. Change only what is different and keep the same person.` },
+      () => {}, `${name}: new look`);
+    const live = state.game && state.game.id === g.id ? state.game : g;
+    live.castPics = Object.assign({}, live.castPics || {}, { [k]: { file: r.file, creature: !!cp.creature, from: cp.from || cp.file } });
+    saveGame(live);
+    toast(`${name}'s picture now shows the new look.`);
+  } catch (e) { toast(`Could not update ${name}'s picture: ${e.message}`); }
+  finally { delete evolving[lock]; }
+}
 async function pickCastPicFor(w, name, creature, after) {
   try {
     const r = await nativeCall('pickCastPic', {});
@@ -262,7 +284,7 @@ function mock(kind, id, p) {
         result: n % 3 === 2 ? 'FAILURE' : 'SUCCESS', place: n ? 'The café kitchen, evening' : 'The café, a rainy morning',
         secret: 'Dylan has the storeroom key in his pocket.', focus: n % 2 ? 'Dylan' : 'scene',
         picture: 'cozy seaside cafe interior, Dylan behind the counter, rain on windows, warm lamp light',
-        new_cast: n === 0 ? { Dylan: 'young man, messy blond hair, overalls' } : {}, changed: {},
+        new_cast: n === 0 ? { Dylan: 'young man, messy blond hair, overalls' } : {}, changed: n === 1 ? { Dylan: 'young man, messy blond hair, steel plate armor' } : {},
         track: n ? { Money: String(120 - n * 5) } : {}, events: n === 3 ? [1] : [],
       });
     } else if (kind === 'paint') {
@@ -270,8 +292,10 @@ function mock(kind, id, p) {
       steps.forEach((m, i) => setTimeout(() => easelProgress(id, m), 150 * i));
       setTimeout(() => done({ file: 'mock.jpg', model_name: 'Mock', seed: 1, seconds: 2, prompt: 'mock' }), 150 * steps.length + 100);
       if (p.edit) window.__lastEdit = p.edit;
+      if (p.keep_shape) window.__evolve = p;
     } else if (kind === 'summarize') done({ summary: 'You took over the café and met Dylan.' });
     else if (kind === 'worldGen') done({ premise: p.idea + ' (expanded)', background: 'Long ago...', hero: 'Mara', look: 'old woman, grey braid', objective: 'Find the truth', skills: 'Wits = 6\nStrength = 3', track: 'Health = 10\nOil = 5', characters: 'Edda = young woman, red hair; assistant', events: 'When the lamp goes out -> a ship crashes', writing: 'Moody', style: 'dark' });
+    else if (kind === 'keysSave') done({ civitai: !!p.civitai });
     else if (kind === 'homePermission') done({ granted: true });
     else if (kind === 'homeTest') done({ ok: true, model: 'mock-30b', reply: 'Hello! I like slow-burn mystery.', ping_ms: 40, chat_ms: 3000 });
     else if (kind === 'tags') done({ tags: 'a lighthouse on a rocky island, storm, night' });
@@ -863,10 +887,13 @@ async function runTurn({ opening = false, action = '', note = '', regenTurnId = 
     const st = clone(before);
     const changes = [];
     for (const [k, v] of Object.entries(r.new_cast || {})) if (!st.cast[k]) { st.cast[k] = v; changes.push('New: ' + k); }
+    const evolve = [];
     for (const [k, v] of Object.entries(r.changed || {})) {
-      if (/^hero$/i.test(k) || k.toLowerCase() === String(state.world.hero).toLowerCase()) { if (st.heroLook) changes.push('Your look changed'); st.heroLook = v; }
-      else { st.cast[k] = v; changes.push(k + ' looks different'); }
+      if (/^hero$/i.test(k) || k.toLowerCase() === String(state.world.hero).toLowerCase()) { if (st.heroLook) changes.push('Your look changed'); evolve.push(['__hero', state.world.hero || 'You', st.heroLook, v]); st.heroLook = v; }
+      else { evolve.push([k, k, st.cast[k], v]); st.cast[k] = v; changes.push(k + ' looks different'); }
     }
+    // 1.61: a character with their own picture keeps up with the story (this story only; the world's picture stays as it is)
+    if (picSettings().cast_evolve !== false) evolve.forEach(([key, name, was, now]) => evolveCast(g, state.world, key, name, was, now, worldForNative(st)));
     for (const [k, v] of Object.entries(r.track || {})) {
       const key = Object.keys(st.track).find(x => x.toLowerCase() === k.toLowerCase()) || k;
       if (st.track[key] !== v) { changes.push(`${key}: ${st.track[key] != null ? st.track[key] + ' → ' : ''}${v}`); st.track[key] = v; }
@@ -1043,7 +1070,7 @@ function queueTurnPic(turnId, redo = false, init = null) {
     const place = s => String((s && s.place) || '').trim().toLowerCase();
     if (prev && place(ver.state) && place(prev.state) === place(ver.state)) { payload.init_file = prev.pic.file; payload.init_strength = ps.same_place_strength || 0.7; }
   }
-  const cp = castPicFor(w, ver.focus);
+  const cp = castPicFor(Object.assign({}, w, { castPics: Object.assign({}, w.castPics || {}, g.castPics || {}) }), ver.focus);
   if (cp && !(init && init.edit)) { payload.cast_pic = cp.file; payload.cast_creature = !!cp.creature; }
   state.world = prevWorld;
   paintJob(payload, (msg, pct) => { if (t.versions[vIndex] === ver) { ver.pic = { status: 'painting', msg, pct, file: oldFile }; renderPic(t); } },
@@ -1119,6 +1146,7 @@ function gcPics() {
   allWorlds().forEach(w => { w.cover && used.add(w.cover); Object.values(w.castPics || {}).forEach(c => c && c.file && used.add(c.file)); });
   allGames().forEach(g => {
     Object.values(g.portraits || {}).forEach(f => used.add(f));
+    Object.values(g.castPics || {}).forEach(c => c && c.file && used.add(c.file));
     g.turns.forEach(t => (t.versions || []).forEach(v => v.pic && v.pic.file && used.add(v.pic.file)));
   });
   try { JSON.parse(NATIVE.listPics()).forEach(f => { if (!used.has(f)) NATIVE.deletePic(f); }); } catch (e) {}
@@ -1391,13 +1419,14 @@ function openSettings() {
   $('s-living').checked = state.prefs.living !== false;
   $('s-living-k').value = String(state.prefs.livingStrength || 1);
   $('s-cast-insert').checked = p.cast_insert !== false;
+  $('s-cast-evolve').checked = p.cast_evolve !== false;
   $('s-sdxl-face').checked = !!p.sdxl_face;
   $('s-face-all').checked = !!p.face_all;
   $('s-same-place').checked = p.same_place !== false;
   $('s-same-place-k').value = p.same_place_strength ?? 0.7;
   $('s-cast-blend').value = p.cast_blend ?? 0.3;
   $('s-cast-mode').value = p.cast_blend_mode || 'edges';
-  renderHome();
+  renderHome(); renderKeys();
   $('s-safety-mode').value = p.safety_mode || 'explicit';
   $('s-safety-neg').value = p.safety_negative ?? (st.safety_negative || '');
   $('s-safety-trig').value = p.safety_triggers || '';
@@ -1445,6 +1474,15 @@ function readStyleEditors() {
     if (Object.keys(o).length) out[k] = o;
   });
   return Object.keys(out).length ? out : null;
+}
+function renderKeys() {
+  let has = false; try { has = NATIVE ? JSON.parse(NATIVE.keysGet()).civitai : false; } catch (e) {}
+  $('s-civitai-key').value = '';
+  $('s-civitai-result').textContent = has ? 'A Civitai key is saved. Paste a new one to replace it, or save an empty box to remove it.' : 'No key saved.';
+  $('s-civitai-save').onclick = async () => {
+    try { const r = await nativeCall('keysSave', { civitai: $('s-civitai-key').value.trim() }); $('s-civitai-key').value = ''; $('s-civitai-result').textContent = r.civitai ? 'Key saved.' : 'No key saved.'; }
+    catch (e) { $('s-civitai-result').textContent = 'Could not save: ' + e.message; }
+  };
 }
 function renderHome() {
   const h = (engineStatus().home) || {};
@@ -1525,7 +1563,7 @@ function saveSettings() {
     skip_loras: $('s-skip').value.split('\n').map(x => x.trim()).filter(Boolean).join(', '),
     skip_lora_words: $('s-skip-words').value.trim() === (st.default_skip_lora_words || '') ? null : $('s-skip-words').value.trim(),
     auto_engine: $('s-auto-engine').value,
-    face_all: $('s-face-all').checked,
+    face_all: $('s-face-all').checked, cast_evolve: $('s-cast-evolve').checked,
     sdxl_face: $('s-sdxl-face').checked, same_place: $('s-same-place').checked, same_place_strength: Math.max(0.3, Math.min(0.95, parseFloat($('s-same-place-k').value) || 0.7)), cast_insert: $('s-cast-insert').checked, cast_blend: Math.max(0, Math.min(0.8, parseFloat($('s-cast-blend').value) || 0)), cast_blend_mode: $('s-cast-mode').value,
     safety_mode: $('s-safety-mode').value,
     safety_negative: $('s-safety-neg').value.trim() === (st.safety_negative || '') ? null : $('s-safety-neg').value.trim(),

@@ -6,6 +6,9 @@
 // tensor goes there and how it is packed. Packing matches MNN's weight quantization byte for byte
 // (asymmetric min/max, full linear value set so every slot keeps its size).
 #pragma once
+#include <thread>
+#include <mutex>
+#include <atomic>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -427,54 +430,129 @@ inline std::string loraPatch(const std::string &model_dir, const std::vector<lor
     wf.clear(); wf.seekp(off); wf.write(b.data(), b.size());
   }
   { std::ofstream f(state, std::ios::trunc); f << base << "\n" << "dirty" << "\n"; }
-  // open the LoRA files
-  std::vector<std::unique_ptr<SafeTensorReader>> rd;
-  for (auto &sp : specs) rd.emplace_back(new SafeTensorReader(sp.path));
+
+  // 1.61: a cache of finished LoRA sets. A set that was applied before is written straight from its cache file
+  // (seconds) and is not computed again (minutes). The newest sets are kept; older ones are deleted.
+  const std::string cacheKey = std::to_string(std::hash<std::string>{}(base + "\n" + sig + "\n" + std::to_string(fs::file_size(base))));
+  const std::string cacheFile = (dir / ("set_" + cacheKey + ".cache")).string();
+  const char MAGIC[8] = {'E', 'S', 'L', 'C', 'A', 'C', 'H', '1'};
   std::vector<long long> now;
-  size_t done = 0;
-  for (auto &s : slots) {
-    if (++done % 60 == 0) status("applying LoRAs " + std::to_string(done * 100 / slots.size()) + "%");
-    std::vector<float> w; bool changed = false;
-    for (size_t li = 0; li < specs.size(); ++li) {
-      auto &r = *rd[li];
-      for (auto &nm : s.names) {
-        std::string dk = nm + ".lora_down.weight", uk = nm + ".lora_up.weight";
-        if (!r.has_tensor(dk)) { dk = nm + ".lora_A.weight"; uk = nm + ".lora_B.weight"; }
-        if (!r.has_tensor(dk) || !r.has_tensor(uk)) continue;
-        if (w.empty()) {
-          auto b = readAt(bf, s.off, s.wb + s.ab);
-          std::vector<float> alpha(s.ab / 4);
-          std::memcpy(alpha.data(), b.data() + s.wb, s.ab);
-          w = dequantize(b.substr(0, s.wb), alpha, s.bits, s.ch, s.sym);
-        }
-        r.read(dk); std::vector<float> down = r.data;
-        r.read(uk); std::vector<float> up = r.data;
-        if (down.empty() || up.empty()) break;
-        double ratio = (double)w.size() / (double)up.size();
-        int rank = (int)std::lround(std::sqrt((double)down.size() / ratio));
-        if (rank <= 0) break;
-        int out = (int)(up.size() / rank), in = (int)(down.size() / rank);
-        if ((size_t)out * in != w.size()) break;   // not an SDXL LoRA for this layer
-        float a = (float)rank;
-        if (r.has_tensor(nm + ".alpha")) { r.read(nm + ".alpha"); if (!r.data.empty()) a = r.data[0]; }
-        lora_rt::addLowRank(w, up, down, out, rank, in, specs[li].weight * a / rank);
-        changed = true;
-        break;
-      }
+  if (fs::exists(cacheFile)) {
+    status("applying saved LoRA set");
+    std::ifstream cf(cacheFile, std::ios::binary);
+    char m[8] = {0}; uint64_t count = 0; cf.read(m, 8); cf.read((char *)&count, 8);
+    bool ok = cf.good() && std::memcmp(m, MAGIC, 8) == 0;
+    for (uint64_t i = 0; ok && i < count; ++i) {
+      long long off = 0; uint64_t len = 0; cf.read((char *)&off, 8); cf.read((char *)&len, 8);
+      auto it = byOff.find(off);
+      if (!cf.good() || it == byOff.end() || len != it->second->wb + it->second->ab) { ok = false; break; }
+      std::string b(len, '\0'); cf.read(&b[0], len);
+      if (!cf.good()) { ok = false; break; }
+      wf.clear(); wf.seekp(off); wf.write(b.data(), b.size());
+      now.push_back(off);
     }
-    if (!changed) continue;
-    std::string buf; std::vector<float> alpha;
-    quantize(w, s.bits, s.ch, buf, alpha, s.sym);
-    if (buf.size() != s.wb || alpha.size() * 4 != s.ab) throw std::runtime_error("LoRA repack size mismatch");
-    wf.clear(); wf.seekp(s.off);
-    wf.write(buf.data(), buf.size());
-    wf.write((const char *)alpha.data(), s.ab);
-    now.push_back(s.off);
+    if (ok && !now.empty()) {
+      wf.close();
+      std::error_code ec; fs::last_write_time(cacheFile, fs::file_time_type::clock::now(), ec);
+      { std::ofstream f(state, std::ios::trunc); f << base << "\n" << sig << "\n"; for (auto o : now) f << o << "\n"; }
+      patched = (int)now.size();
+      std::cout << "LoRA (SDXL): " << patched << " slots from the saved set" << std::endl;
+      return work;
+    }
+    // a broken cache: put the touched slots back and compute the set again
+    for (long long off : now) { auto it = byOff.find(off); auto b = readAt(bf, off, it->second->wb + it->second->ab); wf.clear(); wf.seekp(off); wf.write(b.data(), b.size()); }
+    now.clear(); cf.close(); fs::remove(cacheFile);
   }
+
+  // compute the set: several slots at a time (each worker has its own file readers)
+  const std::string cacheTmp = cacheFile + ".tmp";
+  std::ofstream cw(cacheTmp, std::ios::binary | std::ios::trunc);
+  { uint64_t zero = 0; cw.write(MAGIC, 8); cw.write((const char *)&zero, 8); }
+  std::atomic<size_t> next{0}, done{0};
+  std::mutex mu; std::string failure;
+  unsigned nThreads = std::thread::hardware_concurrency(); if (nThreads == 0) nThreads = 4;
+  nThreads = std::min<unsigned>(std::max<unsigned>(nThreads - 2, 2), 6);
+  auto worker = [&]() {
+    try {
+      std::vector<std::unique_ptr<SafeTensorReader>> rd;
+      for (auto &sp : specs) rd.emplace_back(new SafeTensorReader(sp.path));
+      std::ifstream myBase(base, std::ios::binary);
+      for (;;) {
+        size_t i = next.fetch_add(1);
+        if (i >= slots.size()) break;
+        { std::lock_guard<std::mutex> lk(mu); if (!failure.empty()) break; }
+        const LoraSlot &s = slots[i];
+        size_t d = done.fetch_add(1) + 1;
+        if (d % 60 == 0) { std::lock_guard<std::mutex> lk(mu); status("applying LoRAs " + std::to_string(d * 100 / slots.size()) + "%"); }
+        std::vector<float> w; bool changed = false;
+        for (size_t li = 0; li < specs.size(); ++li) {
+          auto &r = *rd[li];
+          for (auto &nm : s.names) {
+            std::string dk = nm + ".lora_down.weight", uk = nm + ".lora_up.weight";
+            if (!r.has_tensor(dk)) { dk = nm + ".lora_A.weight"; uk = nm + ".lora_B.weight"; }
+            if (!r.has_tensor(dk) || !r.has_tensor(uk)) continue;
+            if (w.empty()) {
+              auto b = readAt(myBase, s.off, s.wb + s.ab);
+              std::vector<float> alpha(s.ab / 4);
+              std::memcpy(alpha.data(), b.data() + s.wb, s.ab);
+              w = dequantize(b.substr(0, s.wb), alpha, s.bits, s.ch, s.sym);
+            }
+            r.read(dk); std::vector<float> down = r.data;
+            r.read(uk); std::vector<float> up = r.data;
+            if (down.empty() || up.empty()) break;
+            double ratio = (double)w.size() / (double)up.size();
+            int rank = (int)std::lround(std::sqrt((double)down.size() / ratio));
+            if (rank <= 0) break;
+            int out = (int)(up.size() / rank), in = (int)(down.size() / rank);
+            if ((size_t)out * in != w.size()) break;   // not an SDXL LoRA for this layer
+            float a = (float)rank;
+            if (r.has_tensor(nm + ".alpha")) { r.read(nm + ".alpha"); if (!r.data.empty()) a = r.data[0]; }
+            lora_rt::addLowRank(w, up, down, out, rank, in, specs[li].weight * a / rank);
+            changed = true;
+            break;
+          }
+        }
+        if (!changed) continue;
+        std::string buf; std::vector<float> alpha;
+        quantize(w, s.bits, s.ch, buf, alpha, s.sym);
+        if (buf.size() != s.wb || alpha.size() * 4 != s.ab) throw std::runtime_error("LoRA repack size mismatch");
+        std::lock_guard<std::mutex> lk(mu);
+        wf.clear(); wf.seekp(s.off);
+        wf.write(buf.data(), buf.size());
+        wf.write((const char *)alpha.data(), s.ab);
+        long long off = s.off; uint64_t len = s.wb + s.ab;
+        cw.write((const char *)&off, 8); cw.write((const char *)&len, 8);
+        cw.write(buf.data(), buf.size()); cw.write((const char *)alpha.data(), s.ab);
+        now.push_back(s.off);
+      }
+    } catch (const std::exception &e) { std::lock_guard<std::mutex> lk(mu); if (failure.empty()) failure = e.what(); }
+  };
+  std::vector<std::thread> pool;
+  for (unsigned t = 0; t < nThreads; ++t) pool.emplace_back(worker);
+  for (auto &t : pool) t.join();
   wf.close();
+  if (!failure.empty()) { cw.close(); fs::remove(cacheTmp); throw std::runtime_error(failure); }
+  std::sort(now.begin(), now.end());
+  { uint64_t count = now.size(); cw.seekp(8); cw.write((const char *)&count, 8); }
+  bool cacheOk = cw.good(); cw.close();
   { std::ofstream f(state, std::ios::trunc); f << base << "\n" << sig << "\n"; for (auto o : now) f << o << "\n"; }
   patched = (int)now.size();
+  std::error_code ec;
+  if (patched > 0 && cacheOk) fs::rename(cacheTmp, cacheFile, ec); else fs::remove(cacheTmp, ec);
+  // keep the newest saved sets only (default 2; a number in lora_work/keep_sets.txt changes it, 0 = keep none)
+  {
+    int keep = 2; { std::ifstream k((dir / "keep_sets.txt").string()); int v; if (k >> v) keep = std::max(0, std::min(v, 8)); }
+    std::vector<std::pair<fs::file_time_type, fs::path>> sets;
+    for (auto &e : fs::directory_iterator(dir, ec)) {
+      auto n = e.path().filename().string();
+      if (n.rfind("set_", 0) == 0 && n.size() > 6 && n.compare(n.size() - 6, 6, ".cache") == 0) sets.emplace_back(fs::last_write_time(e.path(), ec), e.path());
+      else if (n.size() > 10 && n.compare(n.size() - 10, 10, ".cache.tmp") == 0 && e.path().string() != cacheTmp) fs::remove(e.path(), ec);
+    }
+    std::sort(sets.begin(), sets.end(), [](auto &x, auto &y) { return x.first > y.first; });
+    for (size_t i = (size_t)keep; i < sets.size(); ++i) fs::remove(sets[i].second, ec);
+  }
   if (patched == 0) { status("none of these LoRAs fit SDXL (SD 1.5 LoRAs?): painting without them"); std::cout << "LoRA (SDXL): no slots matched" << std::endl; return ""; }
+  std::cout << "LoRA (SDXL): " << patched << " slots computed on " << nThreads << " threads" << std::endl;
   return work;
 }
 

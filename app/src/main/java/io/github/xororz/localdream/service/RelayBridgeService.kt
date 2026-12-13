@@ -68,6 +68,7 @@ class RelayBridgeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
+        io.github.xororz.localdream.data.EaselKeys.load(this)
         super.onCreate()
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(

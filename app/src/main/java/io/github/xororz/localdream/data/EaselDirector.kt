@@ -30,7 +30,7 @@ object EaselDirector {
 
     data class Plan(val steps: List<Step>, val byModel: Boolean, val note: String)
 
-    private const val SYSTEM = """You plan picture jobs for an offline image app that uses Stable Diffusion 1.5.
+    private const val SYSTEM = """You plan picture jobs for an offline image app that uses Stable Diffusion XL.
 Reply with JSON only, in this form:
 {"steps":[{"tool":"...","text":"...","clause":"..."}]}
 Tools:

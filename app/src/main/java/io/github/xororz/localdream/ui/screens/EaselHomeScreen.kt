@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.60"
+private const val WHATS_NEW_VERSION = "1.61"
 private val WHATS_NEW = listOf(
+    "New in 1.61" to "Faster LoRAs: a LoRA set is computed on several CPU cores, and the last 2 sets are saved so they apply in seconds the next time. Edit with words in Stories now repaints small things close up, so they come out sharp. Civitai API key: add it in Stories Settings to download files that need a login. Character pictures you added now change with the story: when a character gets new clothes or a wound, their picture is edited to match, for that story only.",
     "New in 1.60" to "SDXL only. Stories paints with SDXL models and SDXL LoRAs (trigger words included), and Fix faces now works on SDXL: small or far-away faces are repainted. The SD 1.5 settings are gone from Stories. Storage has one button that removes everything made for SD 1.5: models, LoRAs, ControlNets and embeddings.",
     "New in 1.59" to "Edit with words. In Stories, open a picture and tap Edit with words: say what to change (make her coat red, remove the car, add a lantern, make it night). The home server reads the instruction and, with its vision model, finds the thing; the phone erases or repaints only that part. In Easel, Edit with words now asks the home server when it cannot find the thing itself.",
     "New in 1.58" to "Home server now works on home Wi-Fi: Easel asks Android for local network access (Android 17 blocked it). Clearer error text, and the Story AI list is no longer squeezed.",

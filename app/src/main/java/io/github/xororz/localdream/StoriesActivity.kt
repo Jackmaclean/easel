@@ -268,6 +268,13 @@ class StoriesActivity : ComponentActivity() {
             runOnUiThread { lanPerm.launch("android.permission.ACCESS_LOCAL_NETWORK") }
         }
 
+        @JavascriptInterface fun keysGet(): String = JSONObject().put("civitai", io.github.xororz.localdream.data.EaselKeys.hasCivitai(this@StoriesActivity)).toString()
+
+        @JavascriptInterface fun keysSave(id: String, json: String) = work(id) {
+            io.github.xororz.localdream.data.EaselKeys.saveCivitai(this@StoriesActivity, JSONObject(json).optString("civitai"))
+            JSONObject().put("civitai", io.github.xororz.localdream.data.EaselKeys.hasCivitai(this@StoriesActivity))
+        }
+
         @JavascriptInterface fun homeGet(): String = EaselHome.info(this@StoriesActivity).toString()
 
         @JavascriptInterface fun homeSave(id: String, json: String) = work(id) {

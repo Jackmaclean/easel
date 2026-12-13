@@ -2048,7 +2048,7 @@ fun EaselStudioScreen(
                             EaselTool("Fix face", "Repaint faces sharper, same person", ok) { result?.let { fixFaceTool(it) } },
                             EaselTool("Fix hands", "Brush over a bad hand, Easel redraws it", ok) {
                                 fixPrefill = "natural hand, five fingers, detailed fingers"
-                                fixMsg = "Rub over each bad hand (or tap it), then Repaint. Tip: tick a hands LoRA in LoRA for better hands. SD 1.5 hands are hit and miss; try again for another version."
+                                fixMsg = "Rub over each bad hand (or tap it), then Repaint. Tip: tick a hands LoRA in LoRA for better hands. Hands are hit and miss; try again for another version."
                                 fixing = true
                             },
                             EaselTool(if (upscaling) "Upscaling…" else "Upscale ×4", if (big) "Already upscaled" else "Bigger and sharper", ok && !big) { doUpscale() },

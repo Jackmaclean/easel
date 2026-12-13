@@ -45,7 +45,7 @@ object EaselStorage {
         ).filter { it.bytes > 0 }
         val root = ModelStorage.root(c)
         val leftovers = listOf(
-            Item("LoRA working copy", size(File(root, "lora_work")), listOf(File(root, "lora_work")), "Made again when needed"),
+            Item("LoRA working copy and saved LoRA sets", size(File(root, "lora_work")), listOf(File(root, "lora_work")), "Made again when needed; the last 2 LoRA sets are kept so they apply in seconds"),
             Item("Unfinished downloads", size(ModelStorage.tempDownloadsDir(c)), listOf(ModelStorage.tempDownloadsDir(c))),
             Item("Claude results cache", size(EaselTools.cacheDir(c)), listOf(EaselTools.cacheDir(c)), "Last results Claude can still edit"),
             Item("Temporary files", size(c.cacheDir) - size(EaselTools.cacheDir(c)), c.cacheDir.listFiles().orEmpty().filter { it.name != "easel_results" }),
