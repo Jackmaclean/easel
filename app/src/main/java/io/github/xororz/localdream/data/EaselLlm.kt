@@ -180,7 +180,8 @@ object EaselLlm {
         val exe = File(c.applicationInfo.nativeLibraryDir, "libeasel_llm.so")
         if (!exe.exists()) return null
         // the Easel helpers (prompt help, Ask Easel) keep using the fast/smart one; Stories asks for a tier
-        val d = tierDir(c, tier ?: "helper") ?: return null
+        val d = tierDir(c, tier ?: "helper") ?: run {
+            lastBy = "nobody (" + (why.ifEmpty { "home server off" }) + ", and the big story AI is not on the phone)"; return null }
         return try {
             val p = ProcessBuilder(exe.absolutePath, File(d, "config.json").absolutePath)
                 .directory(d)

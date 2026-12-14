@@ -242,7 +242,7 @@ object EaselStoryEngine {
             }
         }
         val sampling = JSONObject().put("temperature", 0.8).put("top_k", 40).put("penalty", 1.12)
-        val tier = req.optString("llm", "best")
+        val tier = "big"   // 1.94: the phone writes stories only with the big story AI (the user: never the small ones)
         val raw = EaselLlm.chat(c, sys, user, maxTokens = 560, timeoutSec = limit(c, tier, 360), greedy = false, sampling = sampling, tier = tier, slot = 0)
             ?: throw IllegalStateException(when {
                 EaselLlm.lastBy.contains("there but gave no answer") -> "The home server is there but gave no answer. Try again."
@@ -280,7 +280,7 @@ object EaselStoryEngine {
         val sys = "You read the notes of an interactive story world. List the hard facts a storyteller must never break: what each named " +
             "character can and cannot do (for example: cannot speak, cannot leave, must obey), fixed relationships, and fixed rules of the world. " +
             "One short line per fact, starting with \"- \". Use the names. At most 12 lines. Only facts stated in the notes. No other text."
-        val raw = EaselLlm.chat(c, sys, text, maxTokens = 320, timeoutSec = 600, greedy = true) ?: return ""
+        val raw = EaselLlm.chat(c, sys, text, maxTokens = 320, timeoutSec = 600, greedy = true, tier = "big") ?: return ""
         val out = raw.lineSequence().map { it.trim() }.filter { it.startsWith("-") && it.length > 6 }.take(12).joinToString("\n")
         if (out.isNotBlank()) prefs.edit().putString(key, out).apply()
         return out
@@ -298,7 +298,7 @@ object EaselStoryEngine {
             "Then write the whole story text again so that it keeps every fact. Keep the same events, the same length, " +
             "the same style, and the player as \"you\". Only the story text, no notes."
         val user = "FACTS:\n$facts\n\nTURN:\n$narrative"
-        val raw = EaselLlm.chat(c, sys, user, maxTokens = 700, timeoutSec = 300, greedy = true) ?: return null
+        val raw = EaselLlm.chat(c, sys, user, maxTokens = 700, timeoutSec = 300, greedy = true, tier = "big") ?: return null
         return parseFactCheck(raw, narrative)
     }
 
@@ -326,7 +326,7 @@ object EaselStoryEngine {
                 append(o.optString("narrative").take(900)).append("\n\n")
             }
         }
-        val tier = req.optString("llm", "best")
+        val tier = "big"   // 1.94: the phone writes stories only with the big story AI (the user: never the small ones)
         val s = EaselLlm.chat(c, sys, user.take(6000), maxTokens = 260, timeoutSec = limit(c, tier, 240), tier = tier)
             ?: throw IllegalStateException("The summary did not finish.")
         return JSONObject().put("summary", s.trim())
@@ -348,7 +348,7 @@ object EaselStoryEngine {
             "STYLE: <one line about the writing style>\n" +
             "ART: painted or realistic or anime or comic or storybook or dark"
         val user = "TITLE: ${req.optString("title")}\nIDEA: ${req.optString("idea").take(1200)}"
-        val tier = req.optString("llm", "best")
+        val tier = "big"   // 1.94: the phone writes stories only with the big story AI (the user: never the small ones)
         val raw = EaselLlm.chat(c, sys, user, maxTokens = 520, timeoutSec = limit(c, tier, 300), greedy = false,
             sampling = JSONObject().put("temperature", 0.7).put("top_k", 30).put("penalty", 1.1), tier = tier)
             ?: throw IllegalStateException("The story AI did not answer.")
@@ -387,7 +387,7 @@ object EaselStoryEngine {
         val sys = "Turn the text into one line of comma-separated visual tags for a picture: the place, the " +
             "people in view, what they do, main objects, time of day, light. Write \"the hero\" for \"you\". " +
             "Under 30 words. Output only the tags."
-        return EaselLlm.chat(c, sys, narrative.take(1500), maxTokens = 70, timeoutSec = 120)
+        return EaselLlm.chat(c, sys, narrative.take(1500), maxTokens = 70, timeoutSec = 360, tier = "big")
             ?.lineSequence()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() }
             ?.removePrefix("PICTURE:")?.trim()?.trim('"')
     }

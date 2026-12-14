@@ -891,7 +891,7 @@ async function runTurn({ opening = false, action = '', note = '', regenTurnId = 
     const changes = [];
     if (r.fact_fix) changes.push('Rewritten to keep a fact: ' + r.fact_fix);
     // 1.93: a turn not written by the home server says so on the turn itself (a toast is easy to miss)
-    if (r.by && r.by !== 'home server') changes.push('Written by ' + r.by.replace(/^phone/, 'the phone story AI'));
+    if (r.by && r.by !== 'home server') changes.push('⚠ Home server not reached: written by ' + r.by.replace(/^phone/, 'the big phone story AI'));
     for (const [k, v] of Object.entries(r.new_cast || {})) if (!st.cast[k]) { st.cast[k] = v; changes.push('New: ' + k); }
     const evolve = [];
     for (const [k, v] of Object.entries(r.changed || {})) {
