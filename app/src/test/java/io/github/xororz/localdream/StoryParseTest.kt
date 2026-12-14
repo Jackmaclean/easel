@@ -257,4 +257,13 @@ END: WIN
         val e = EaselStoryEngine.buildPrompt(org.json.JSONObject(w.toString()).put("hero_pics", "never"), "empty hallway, you holding a brass lamp", "Rachel")
         assertTrue(!e.contains("jet-black"))
     }
+
+    @Test fun peopleOrderFollowsTheTags() {
+        val w = org.json.JSONObject().put("style", "painted").put("hero", "Rachel").put("hero_look", "a woman, black hair")
+            .put("cast", org.json.JSONObject().put("Amelia", "young woman, brown curls").put("Coffey", "tall woman, silver braid"))
+        val tags = "hallway, Coffey on the left with arms crossed, Amelia beside her, brass lamp"
+        val (who, _) = EaselStoryEngine.pickPeople(w, tags, "scene")
+        assertEquals(2, who.size)
+        assertEquals(listOf("Coffey", "Amelia"), EaselStoryEngine.personOrder(w, tags, who.keys.toList()))
+    }
 }

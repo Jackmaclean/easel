@@ -441,10 +441,11 @@ object EaselStoryEngine {
         return sum.filter { it.value >= 1000 }.entries.joinToString(" · ") { "${it.key} ${it.value / 1000} s" }
     }
 
-    fun buildPrompt(w: JSONObject, tags0: String, focus0: String = ""): String {
-        val key = w.optString("style")
-        val custom = w.optJSONObject("style_overrides")?.optJSONObject(key)
-        val style = custom?.optString("words")?.takeIf { custom.has("words") } ?: STYLES[key] ?: STYLES.getValue("painted")   // "custom" is empty: extra words carry it
+    /**
+     * Who is painted in a story picture, in the order they go into the picture words (name to looks; the player's own
+     * character has the name "hero"), and the picture tags with the names taken out.
+     */
+    fun pickPeople(w: JSONObject, tags0: String, focus0: String = ""): Pair<LinkedHashMap<String, String>, String> {
         var tags = tags0.replace(Regex("\\s+"), " ").trim().trimEnd('.')
         val looks = LinkedHashMap<String, String>()
         val heroLook = w.optString("hero_look")
@@ -479,6 +480,23 @@ object EaselStoryEngine {
             tags = tags.replace(Regex("\\b(the hero|you|your" + (heroName?.let { "|" + Regex.escape(it) } ?: "") + ")\\b('s)?\\s*", RegexOption.IGNORE_CASE), "")
                 .replace(Regex("\\s+,"), ",").replace(Regex(",\\s*,"), ",").trim().trim(',').trim()
         }
+        return looks to tags
+    }
+
+    /** The names in the order the picture tags mention them (the player's character, "hero", by the words for the player). */
+    fun personOrder(w: JSONObject, tags: String, names: List<String>): List<String> {
+        val heroName = w.optString("hero").takeIf { it.length > 2 && it.lowercase() !in setOf("you", "the player") }
+        val heroRx = Regex("\\b(the hero|you|your" + (heroName?.let { "|" + Regex.escape(it) } ?: "") + ")\\b", RegexOption.IGNORE_CASE)
+        fun at(n: String): Int = (if (n == "hero") heroRx.find(tags)?.range?.first else Regex("\\b${Regex.escape(n)}\\b", RegexOption.IGNORE_CASE).find(tags)?.range?.first) ?: Int.MAX_VALUE
+        return names.withIndex().sortedWith(compareBy({ at(it.value) }, { it.index })).map { it.value }
+    }
+
+    fun buildPrompt(w: JSONObject, tags0: String, focus0: String = ""): String {
+        val key = w.optString("style")
+        val custom = w.optJSONObject("style_overrides")?.optJSONObject(key)
+        val style = custom?.optString("words")?.takeIf { custom.has("words") } ?: STYLES[key] ?: STYLES.getValue("painted")   // "custom" is empty: extra words carry it
+        val focus = focus0.trim()
+        val (looks, tags) = pickPeople(w, tags0, focus0)
         val solo = looks.size == 1 && focus.isNotEmpty() && !focus.equals("scene", true)
         // 1.74: the text reader of the picture model takes about 75 word pieces and drops the rest. With two people the
         // scene came last and was dropped (no lamp, no smoke). So: fewer words per person, and with two people the scene goes first.
@@ -818,6 +836,48 @@ object EaselStoryEngine {
             val firstRes = if (preEdited == null) gen(first, "Painting") else null
             firstRes?.optString("pose")?.takeIf { it.isNotBlank() }?.let { editNote += " (pose: $it)" }
             var img = preEdited ?: EaselTools.decodeB64(firstRes!!.getString("image"))
+            // 1.86: one pass per person. With two characters in one prompt the picture model blends their looks into one
+            // person or swaps hair and clothes. So after the scene is painted, each person in it is found (pose finder),
+            // and repainted close up with one character's own looks, with the pose held. People are matched left to right
+            // in the order the story named them. Setting: per_person (on by default), per_person_strength (0.6).
+            if (isSdxl && preEdited == null && !cancelled && set.optBoolean("per_person", true)) runCatching {
+                val (who, _) = pickPeople(w, tags, req.optString("focus"))
+                if (who.size >= 2) {
+                    val P = io.github.xororz.localdream.data.EaselPose
+                    val found = withContext(Dispatchers.IO) { P.find(c, backend, img) }
+                        .filter { (it.box[3] - it.box[1]) > img.height * 0.25f }.sortedBy { (it.box[0] + it.box[2]) / 2 }
+                    if (found.size >= 2) {
+                        val order = personOrder(w, tags, who.keys.toList())
+                        val n = minOf(found.size, order.size)
+                        val skey = w.optString("style")
+                        val sov = set.optJSONObject("styles")?.optJSONObject(skey) ?: w.optJSONObject("style_overrides")?.optJSONObject(skey)
+                        val sWords = sov?.optString("words")?.takeIf { sov.has("words") } ?: STYLES[skey] ?: ""
+                        for (i in 0 until n) {
+                            if (cancelled) break
+                            val pr = found[i]; val name = order[i]
+                            val look = who[name].orEmpty().replace(Regex("^\\s*looks?\\s*[:=]\\s*", RegexOption.IGNORE_CASE), "").split(' ').take(24).joinToString(" ").trimEnd(',', '.')
+                            val bw = pr.box[2] - pr.box[0]; val bh = pr.box[3] - pr.box[1]
+                            val side = (maxOf(bw, bh) * 1.12f).toInt().coerceIn(96, minOf(img.width, img.height))
+                            val x0 = ((pr.box[0] + pr.box[2]) / 2 - side / 2f).toInt().coerceIn(0, img.width - side)
+                            val y0 = ((pr.box[1] + pr.box[3]) / 2 - side / 2f).toInt().coerceIn(0, img.height - side)
+                            val r = android.graphics.Rect(x0, y0, x0 + side, y0 + side)
+                            progress("Painting " + (if (name == "hero") "your character" else name) + " (person ${i + 1} of $n)")
+                            val crop = Bitmap.createScaledBitmap(EaselTools.crop(img, r), 1024, 1024, true)
+                            val pbox = io.github.xororz.localdream.data.EaselWords.Box(pr.box[0].coerceAtLeast(0f), pr.box[1].coerceAtLeast(0f),
+                                pr.box[2].coerceAtMost(img.width.toFloat()), pr.box[3].coerceAtMost(img.height.toFloat()), pr.score, 0)
+                            val pm = withContext(Dispatchers.IO) { EaselTools.segmentBox(c, backend, img, pbox) }
+                            val m = EaselTools.softMask(Bitmap.createScaledBitmap(EaselTools.crop(pm, r), 1024, 1024, true))
+                            val pose = withContext(Dispatchers.IO) { P.control(c, backend, plan.modelId, crop) }
+                            val (pp, _) = safety(listOf(sWords, "one person, full body", look, w.optString("quality", QUALITY)).filter { it.isNotBlank() }.joinToString(", "), set)
+                            val res = gen(request(pp, seed + 1 + i).put("width", 1024).put("height", 1024)
+                                .put("image", EaselTools.pngB64(crop)).put("mask", EaselTools.pngB64(m)).put("soft_inpaint", true)
+                                .apply { pose?.let { put("control_image", P.b64(it.image)).put("control_dir", it.dir).put("control_scale", it.scale.toDouble()) } }
+                                .put("denoise_strength", set.optDouble("per_person_strength", 0.6).coerceIn(0.3, 0.9)), "Person")
+                            img = EaselTools.pasteSoft(img, Bitmap.createScaledBitmap(EaselTools.decodeB64(res.getString("image")), side, side, true), r)
+                        }
+                    }
+                }
+            }.onFailure { android.util.Log.w("EaselStory", "per-person pass failed: ${it.message}") }
             // Face fix, same as Easel's Create screen: find faces (or, when a face is too broken to be found,
             // the heads of people), sharpen the crop with the upscaler, and repaint only an oval over the face
             // with a face-only prompt. SDXL draws faces well at 1024 and a second SDXL pass costs minutes: skipped there.
