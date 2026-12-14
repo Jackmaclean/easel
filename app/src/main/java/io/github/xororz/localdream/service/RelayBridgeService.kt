@@ -864,6 +864,7 @@ class RelayBridgeService : Service() {
                         reader.join(3000)
                         r.put("exit", if (done) proc.exitValue() else -1)
                         r.put("probe", org.json.JSONArray(lines.filter { it.startsWith("PROBE") }))
+                        r.put("first_errors", org.json.JSONArray(lines.filter { !it.startsWith("PROBE") && it.contains("err", true) }.take(25).map { it.take(200) }))
                         r.put("other_output", lines.filterNot { it.startsWith("PROBE") }.takeLast(12).joinToString(" | ").takeLast(1500))
                     } catch (e: Exception) { r.put("error", e.message) }
                     finally {

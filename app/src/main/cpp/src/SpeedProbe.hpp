@@ -66,6 +66,8 @@ inline void runOne(const std::string &dir, const std::string &mode) {
   double t1 = now();
   say(P + "stage=resize" + mem());
   net->resizeTensor(net->getSessionInput(session, "encoder_hidden_states"), {1, 77, 2048});
+  // 1.90: "_small" = a 512 picture (a quarter of the work and memory), to see if the graphics chip works at all
+  if (mode.find("small") != std::string::npos) net->resizeTensor(net->getSessionInput(session, "sample"), {1, 4, 64, 64});
   net->resizeSession(session);
   double t2 = now();
   int used[2] = {-1, -1};
@@ -104,7 +106,7 @@ inline void runOne(const std::string &dir, const std::string &mode) {
     say(R + "code=" + std::to_string((int)code) + " step_s=" + std::to_string(b - a) + " out_mean_abs=" + std::to_string(mean) +
         " bad_values=" + std::to_string(bad) + " of " + std::to_string(n));
     // processor runs store their answer; graphics chip runs compare with it (same input numbers)
-    const std::string ref = dir + "/probe_ref" + std::to_string(run + 1) + ".bin";
+    const std::string ref = dir + "/probe_ref" + (mode.find("small") != std::string::npos ? std::string("s") : std::string("")) + std::to_string(run + 1) + ".bin";
     if (!vals.empty() && !gpu && mode.find("normalmem") == std::string::npos) {
       std::ofstream f(ref, std::ios::binary); f.write((const char *)vals.data(), vals.size() * sizeof(float));
     } else if (!vals.empty() && gpu) {
