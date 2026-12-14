@@ -645,9 +645,25 @@ fun EaselStudioScreen(
         if (faces.isEmpty()) return headFixPass(img)
         var out = img
         var fixed = 0
+        // 1.100: on SDXL a near face is painted well already, and Android's face finder can measure a large or tilted
+        // face far too small (seen 2026-12-14: a 204 px box on a face about 450 px wide), so the repainted oval cut
+        // across the face and left a seam. SDXL: only faces smaller than 30% of the width, and only when the pose
+        // finder agrees that the head is that small.
+        val heads: List<Float>? = if (!isXl) null else withContext(Dispatchers.IO) {
+            runCatching {
+                io.github.xororz.localdream.data.EaselPose.find(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, img).map { p ->
+                    val pts = (0..4).map { p.kp[it] }.filter { it[2] > 0.3f }
+                    if (pts.size < 2) (p.box[2] - p.box[0]) * 0.45f else (pts.maxOf { it[0] } - pts.minOf { it[0] }) * 1.8f
+                }
+            }.getOrNull()
+        }
         for (f in faces.take(2)) {
             val box = io.github.xororz.localdream.service.EaselTools.faceBoxAspect(f, img.width, img.height)
             if (box.width() > img.width * 0.7f) continue
+            if (isXl) {
+                if (box.width() > img.width * 0.3f) continue
+                if (heads == null || heads.any { it > box.width() * 1.3f }) continue
+            }
             val crop = sharpCrop(Bitmap.createBitmap(out, box.left, box.top, box.width(), box.height()))
             val oval = io.github.xororz.localdream.service.EaselTools.ovalMask(size.w, size.h, 0.55f, 0.97f)
             val (ft, fn) = facePrompt()
