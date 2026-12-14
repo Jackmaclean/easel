@@ -154,10 +154,11 @@ object EaselStoryEngine {
         "<the story paragraphs>\n" +
         "CHOICES:\n1. <short action the player could take>\n2. <short action>\n3. <short action>\n" +
         "SECRET: <one sentence the player does not know: a hidden motive or something happening elsewhere>\n" +
-        "FOCUS: <name of the one character the picture should show; write the word scene when two or more characters, or a place or object, share the moment>\n" +
-        "PICTURE: <comma-separated visual tags for the picture: the place, the people in view (use their names, or " +
-        "\"you\" for the player), what they do and their expression, main objects, time of day, light. Under 30 words. " +
-        "No story words, no dialogue.>\n" +
+        "FOCUS: <the picture shows what the player SEES, so not the player. Write the name of the one other character it should show; " +
+        "write the word scene when two or more characters, or a place or object, share the moment; write the player's name only when the player is alone>\n" +
+        "PICTURE: <comma-separated visual tags for what the player sees right now: the place, the other people in view by name, what " +
+        "they do and their expression, main objects, time of day, light. Leave the player out unless the player is alone (then \"you\"). " +
+        "Under 30 words. No story words, no dialogue.>\n" +
         "Add these lines only when they apply:\n" +
         "NEW: <Name> = <looks: age, gender, hair, clothes, one feature>   (for each new named character)\n" +
         "CHANGED: <Name or PLAYER> = <new full looks and clothes>   (when someone's looks or clothes change)\n" +
@@ -450,24 +451,33 @@ object EaselStoryEngine {
         val heroName = w.optString("hero").takeIf { it.length > 2 && it.lowercase() !in setOf("you", "the player") }
         val cast = w.optJSONObject("cast") ?: JSONObject()
         val focus = focus0.trim()
+        // 1.85: the picture is what the player sees. Before, the word "you" in the picture tags put the player's own
+        // character first in every picture. Now the other characters come first, and the player's character is shown
+        // only when nobody else is in view ("auto"), always when named ("always"), or never ("never"). Setting: hero_pics.
+        val heroMode = w.optString("hero_pics", "auto")
+        val focusIsHero = focus.equals("hero", true) || focus.equals(heroName ?: "\u0000", true)
         // the picture's main subject goes first, so SD gives it the most weight
-        if (focus.isNotEmpty() && !focus.equals("scene", true)) {
-            when {
-                focus.equals("hero", true) || focus.equals(heroName ?: "\u0000", true) -> if (heroLook.isNotBlank()) looks["hero"] = heroLook
-                else -> cast.keys().asSequence().firstOrNull { it.equals(focus, true) }?.let { looks[it] = cast.optString(it) }
-            }
-        }
-        val heroRx = Regex("\\b(the hero|you|your" + (heroName?.let { "|" + Regex.escape(it) } ?: "") + ")\\b", RegexOption.IGNORE_CASE)
-        if (heroRx.containsMatchIn(tags)) {
-            tags = tags.replace(heroRx, "a person")
-            if (heroLook.isNotBlank() && looks.size < 2) looks.putIfAbsent("hero", heroLook)
-        }
+        if (focus.isNotEmpty() && !focus.equals("scene", true) && !focusIsHero)
+            cast.keys().asSequence().firstOrNull { it.equals(focus, true) }?.let { looks[it] = cast.optString(it) }
         for (name in cast.keys()) {
             val rx = Regex("\\b${Regex.escape(name)}\\b", RegexOption.IGNORE_CASE)
             if (rx.containsMatchIn(tags)) {
                 tags = tags.replace(rx, "a person")
                 if (looks.size < 2) looks.putIfAbsent(name, cast.optString(name))
             }
+        }
+        val heroRx = Regex("\\b(the hero|you|your" + (heroName?.let { "|" + Regex.escape(it) } ?: "") + ")\\b", RegexOption.IGNORE_CASE)
+        val heroNamed = focusIsHero || heroRx.containsMatchIn(tags)
+        val showHero = heroLook.isNotBlank() && heroNamed && looks.size < 2 && when (heroMode) { "always" -> true; "never" -> false; else -> looks.isEmpty() }
+        if (showHero) {
+            tags = tags.replace(heroRx, "a person")
+            // "always": the player's character keeps the first place, as before
+            if (heroMode == "always" && looks.isNotEmpty()) { val rest = LinkedHashMap(looks); looks.clear(); looks["hero"] = heroLook; looks.putAll(rest) }
+            else looks["hero"] = heroLook
+        } else if (heroNamed) {
+            // the player is not painted: take the words for them out, so no extra person appears
+            tags = tags.replace(Regex("\\b(the hero|you|your" + (heroName?.let { "|" + Regex.escape(it) } ?: "") + ")\\b('s)?\\s*", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s+,"), ",").replace(Regex(",\\s*,"), ",").trim().trim(',').trim()
         }
         val solo = looks.size == 1 && focus.isNotEmpty() && !focus.equals("scene", true)
         // 1.74: the text reader of the picture model takes about 75 word pieces and drops the rest. With two people the
@@ -564,6 +574,7 @@ object EaselStoryEngine {
         if (set.has("quality")) w.put("quality", set.optString("quality"))
         set.optJSONObject("styles")?.let { w.put("style_overrides", it) }
         set.optJSONObject("framing")?.let { w.put("framing", it) }
+        if (!w.has("hero_pics")) w.put("hero_pics", set.optString("hero_pics", "auto"))
         val prompt0 = buildPrompt(w, tags, req.optString("focus"))
         progress("Starting the picture engine")
         RemoteHostService.start(c)

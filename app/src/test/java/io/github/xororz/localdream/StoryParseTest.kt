@@ -237,4 +237,24 @@ END: WIN
         val wall = E.barePhrase(P("edit", "the wall", "blue wall, smooth surface", "none", false), "blue wall")
         assertEquals("the wall", wall.target)
     }
+
+    @Test fun pictureShowsWhatThePlayerSees() {
+        val w = org.json.JSONObject().put("style", "painted").put("hero", "Rachel").put("hero_look", "a 19 year old woman, jet-black hair")
+            .put("cast", org.json.JSONObject().put("Amelia", "young woman, brown curls").put("Coffey", "tall woman, silver braid"))
+        // the player and one other: the other is shown, the player is not
+        val a = EaselStoryEngine.buildPrompt(w, "hallway, you facing Amelia, brass lamp", "Rachel")
+        assertTrue(a.contains("brown curls")); assertTrue(!a.contains("jet-black"))
+        // two others: both shown, the player is not
+        val b = EaselStoryEngine.buildPrompt(w, "hallway, Amelia and Coffey beside you, smoke", "scene")
+        assertTrue(b.contains("brown curls")); assertTrue(b.contains("silver braid")); assertTrue(!b.contains("jet-black"))
+        // alone: the player is shown
+        val c = EaselStoryEngine.buildPrompt(w, "empty hallway, you holding a brass lamp", "Rachel")
+        assertTrue(c.contains("jet-black"))
+        // setting "always": the player first, as before
+        val d = EaselStoryEngine.buildPrompt(org.json.JSONObject(w.toString()).put("hero_pics", "always"), "hallway, you facing Amelia", "scene")
+        assertTrue(d.contains("jet-black")); assertTrue(d.indexOf("jet-black") < d.indexOf("brown curls"))
+        // setting "never"
+        val e = EaselStoryEngine.buildPrompt(org.json.JSONObject(w.toString()).put("hero_pics", "never"), "empty hallway, you holding a brass lamp", "Rachel")
+        assertTrue(!e.contains("jet-black"))
+    }
 }

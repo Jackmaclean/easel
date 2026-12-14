@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.84"
+private const val WHATS_NEW_VERSION = "1.85"
 private val WHATS_NEW = listOf(
+    "New in 1.85" to "Story pictures now show what you see: the other characters and the place. Your own character is painted only when nobody else is in view. Before, your character went first in almost every picture. To change it: Stories, Settings, \"My own character in pictures\".",
     "New in 1.84" to "Opening Easel or Stories no longer wakes the home server. The server is only used, and its models only held in memory, when a job really needs it (a story turn, an edit).",
     "New in 1.83" to "The home server is now the default for Easel and Stories. The phone's own language model is used only when the home server is not detected, and then a message says so. Opening Easel or Stories wakes the home server, and a keeper on the home computer holds the models in memory for 20 minutes after each use.",
     "New in 1.82" to "From a test on the home server: the picture sent to the vision model is now smaller (640, was 896), which saves about 16 seconds per edit with areas just as good. Two planner fixes: a bikini takes the whole body area, and a bare phrase like \"rainbow sundress\" is read as new clothes.",
