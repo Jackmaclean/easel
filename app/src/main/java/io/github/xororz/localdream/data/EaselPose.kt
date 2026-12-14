@@ -143,4 +143,37 @@ object EaselPose {
     }
 
     fun b64(b: Bitmap): String = ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray().let { Base64.encodeToString(it, Base64.NO_WRAP) }
+
+    // ---- 1.101: ready poses for Create (the pose guide). COCO-17 points on a 0..1 square: nose, eyes (left, right),
+    // ears (left, right), shoulders, elbows, wrists, hips, knees, ankles; "left" is the person's own left, which is on the
+    // right of the picture when they face the viewer. A point with x < 0 is hidden.
+    class Preset(val id: String, val label: String, val pts: Array<FloatArray>)
+    private fun pz(vararg v: Float): Array<FloatArray> = Array(17) { k -> floatArrayOf(v[k * 2], v[k * 2 + 1]) }
+    val presets: List<Preset> = listOf(
+        Preset("stand", "Standing", pz(.50f,.14f, .52f,.125f, .48f,.125f, .54f,.135f, .46f,.135f,
+            .59f,.24f, .41f,.24f, .62f,.38f, .38f,.38f, .63f,.51f, .37f,.51f, .55f,.52f, .45f,.52f, .55f,.71f, .45f,.71f, .55f,.90f, .45f,.90f)),
+        Preset("walk", "Walking", pz(.50f,.14f, .52f,.125f, .48f,.125f, .54f,.135f, .46f,.135f,
+            .59f,.24f, .41f,.24f, .61f,.37f, .39f,.37f, .62f,.48f, .40f,.50f, .55f,.52f, .45f,.52f, .56f,.70f, .46f,.70f, .60f,.87f, .44f,.90f)),
+        Preset("arms_up", "Arms raised", pz(.50f,.20f, .52f,.185f, .48f,.185f, .54f,.195f, .46f,.195f,
+            .59f,.30f, .41f,.30f, .64f,.20f, .36f,.20f, .62f,.08f, .38f,.08f, .55f,.56f, .45f,.56f, .55f,.74f, .45f,.74f, .55f,.92f, .45f,.92f)),
+        Preset("sit", "Sitting", pz(.50f,.20f, .52f,.185f, .48f,.185f, .54f,.195f, .46f,.195f,
+            .59f,.31f, .41f,.31f, .63f,.45f, .37f,.45f, .58f,.56f, .42f,.56f, .55f,.58f, .45f,.58f, .57f,.66f, .43f,.66f, .57f,.88f, .43f,.88f)),
+        Preset("kneel", "Kneeling", pz(.50f,.30f, .52f,.285f, .48f,.285f, .54f,.295f, .46f,.295f,
+            .58f,.41f, .42f,.41f, .61f,.53f, .39f,.53f, .60f,.63f, .40f,.63f, .55f,.64f, .45f,.64f, .56f,.86f, .44f,.86f, -1f,0f, -1f,0f)),
+        Preset("back", "Lying on the back", pz(.14f,.50f, .13f,.48f, .13f,.52f, .15f,.45f, .15f,.55f,
+            .26f,.41f, .26f,.59f, .40f,.38f, .40f,.62f, .52f,.38f, .52f,.62f, .55f,.45f, .55f,.55f, .72f,.45f, .72f,.55f, .89f,.45f, .89f,.55f)),
+        Preset("side", "Lying on the side", pz(.15f,.46f, .14f,.44f, .14f,.48f, .16f,.42f, .16f,.50f,
+            .27f,.41f, .27f,.55f, .40f,.44f, .30f,.63f, .52f,.46f, .18f,.59f, .55f,.46f, .55f,.56f, .70f,.62f, .70f,.68f, .86f,.58f, .86f,.64f)),
+        Preset("portrait", "Head and shoulders", pz(.50f,.30f, .54f,.27f, .46f,.27f, .58f,.29f, .42f,.29f,
+            .68f,.52f, .32f,.52f, .73f,.80f, .27f,.80f, -1f,0f, -1f,0f, -1f,0f, -1f,0f, -1f,0f, -1f,0f, -1f,0f, -1f,0f)),
+    )
+
+    /** The pose guide for a ready pose, or null (pose control not installed, or no such pose). */
+    fun presetControl(c: Context, id: String, size: Int = 1024): Control? {
+        if (!installed(c)) return null
+        val pr = presets.firstOrNull { it.id == id } ?: return null
+        val kp = Array(17) { k -> val q = pr.pts[k]; if (q[0] < 0f) floatArrayOf(0f, 0f, 0f) else floatArrayOf(q[0] * size, q[1] * size, 1f) }
+        val img = draw(listOf(Person(floatArrayOf(0f, 0f, size.toFloat(), size.toFloat()), 1f, kp)), size, size) ?: return null
+        return Control(img, dir(c).absolutePath, scale(c))
+    }
 }

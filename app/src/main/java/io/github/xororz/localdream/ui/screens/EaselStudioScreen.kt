@@ -45,6 +45,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -291,6 +293,9 @@ fun EaselStudioScreen(
     val inpaintModels = repo.models.filter { it.isDownloaded && EaselModels.isInpaint(context, it.id) }
     // 1.75: pose control for SDXL edits (see EaselPose)
     var poseOn by remember { mutableStateOf(io.github.xororz.localdream.data.EaselPose.on(context)) }
+    // 1.101: the pose guide in Create (a ready pose the picture must follow; SDXL, square size)
+    var posePreset by remember { mutableStateOf(prefs.getString("pose_preset", "") ?: "") }
+    var showPoses by remember { mutableStateOf(false) }
     var poseInstalled by remember { mutableStateOf(io.github.xororz.localdream.data.EaselPose.installed(context)) }
     var poseBusy by remember { mutableStateOf<String?>(null) }
     var posePass by remember { mutableStateOf<io.github.xororz.localdream.data.EaselPose.Control?>(null) }
@@ -726,7 +731,11 @@ fun EaselStudioScreen(
             note = if (notes.isEmpty()) null else "Keep: " + notes.joinToString(", ")
         }
         val mask = keepSoft?.let { T.repaintMaskFromKeep(it) }
-        val r = runPass(src, mask, strength, prompt) ?: return false
+        // 1.101: pose guide (Create only)
+        val guide = if (mode == EaselMode.CREATE && isXl && posePreset.isNotEmpty() && size.w == 1024 && size.h == 1024)
+            io.github.xororz.localdream.data.EaselPose.presetControl(context, posePreset) else null
+        if (guide != null) posePass = guide
+        val r = try { runPass(src, mask, strength, prompt) } finally { if (guide != null) posePass = null } ?: return false
         var img = r.first
         if (src != null) img = withContext(Dispatchers.Default) {
             var out = img
@@ -2337,6 +2346,29 @@ pictureForeign = true
                     FilterChip(selected = activeStyle != null, onClick = { showStyles = true }, label = { Text(activeStyle?.let { "Style: $it" } ?: "Style") })
                     if (mode == EaselMode.CREATE) FilterChip(selected = loraCount > 0, onClick = { showLora = true }, label = { Text(if (loraCount > 0) "LoRA ($loraCount)" else "LoRA") })
                     if (mode == EaselMode.CREATE) FilterChip(selected = false, onClick = { sizeIdx = (sizeIdx + 1) % SIZES.size; persist() }, label = { Text("${size.label} ${size.w}×${size.h}") })
+                    if (mode == EaselMode.CREATE && isXl) Box {
+                        val pl = io.github.xororz.localdream.data.EaselPose.presets.firstOrNull { it.id == posePreset }?.label
+                        FilterChip(selected = pl != null, enabled = poseBusy == null && !running, onClick = {
+                            if (poseInstalled) showPoses = true
+                            else {
+                                poseBusy = "Getting pose control…"
+                                scope.launch {
+                                    val r = withContext(Dispatchers.IO) { runCatching { io.github.xororz.localdream.service.EaselImport.heavy.withLock { io.github.xororz.localdream.data.EaselPose.install(context) { m -> poseBusy = m } } } }
+                                    poseInstalled = io.github.xororz.localdream.data.EaselPose.installed(context); poseBusy = null
+                                    if (poseInstalled) showPoses = true else note = "Pose control did not install: ${r.exceptionOrNull()?.message}"
+                                }
+                            }
+                        }, label = { Text(poseBusy ?: if (!poseInstalled) "Pose guide: get it (316 MB)" else if (pl != null) "Pose: $pl" else "Pose guide") })
+                        DropdownMenu(expanded = showPoses, onDismissRequest = { showPoses = false }) {
+                            DropdownMenuItem(text = { Text("No pose guide") }, onClick = { posePreset = ""; prefs.edit().putString("pose_preset", "").apply(); showPoses = false })
+                            io.github.xororz.localdream.data.EaselPose.presets.forEach { pr ->
+                                DropdownMenuItem(text = { Text(pr.label) }, onClick = {
+                                    posePreset = pr.id; prefs.edit().putString("pose_preset", pr.id).apply(); showPoses = false
+                                    if (size.w != 1024 || size.h != 1024) { sizeIdx = 0; persist(); note = "Pose guide: switched to the square size (the guide needs 1024×1024)." }
+                                })
+                            }
+                        }
+                    }
                     FilterChip(selected = showAdvanced, onClick = { showAdvanced = !showAdvanced }, label = { Text(if (showAdvanced) "Advanced ▴" else "Advanced ▾") })
                 }
                 if (showAdvanced) {

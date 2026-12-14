@@ -280,6 +280,7 @@ class RelayBridgeService : Service() {
                 "set_card" -> null to io.github.xororz.localdream.data.EaselCards.setFromJson(this, p)
                 "edit_with_words" -> editWordsJob(id, p)   // takes the engine lock itself (inside the Stories painter)
                 "speed_probe" -> speedProbeJob(relay, id, p)
+                "bake_lora" -> bakeLoraJob(relay, id, p)
                 else -> {
                     // engine jobs wait their turn if the studio is painting
                     if (EaselEngine.owner.value != null) setState("Job $id: waiting for the studio to finish")
@@ -879,6 +880,46 @@ class RelayBridgeService : Service() {
         return null to out.put("results", results)
     }
 
+    /** 1.101: merges a LoRA into a model's own weights for good (for example a DMD2 speed LoRA). {model, lora, weight} */
+    private suspend fun bakeLoraJob(relay: String, id: String, p: JSONObject): Pair<String?, JSONObject> {
+        val model = p.optString("model").ifBlank { throw IllegalArgumentException("need a model") }
+        val md = java.io.File(io.github.xororz.localdream.data.Model.getModelsDir(this), model)
+        if (!java.io.File(md, "unet.mnn.weight").exists()) throw IllegalArgumentException("no SDXL weights in $model")
+        val lora = io.github.xororz.localdream.data.LoraLibrary.resolve(this, p.optString("lora"))
+            ?: throw IllegalArgumentException("unknown LoRA ${p.optString("lora")}")
+        val weight = p.optDouble("weight", 1.0)
+        val exe = java.io.File(applicationInfo.nativeLibraryDir, "libstable_diffusion_core.so")
+        val out = JSONObject().put("model", model).put("lora", lora.name).put("weight", weight)
+        val t0 = System.currentTimeMillis()
+        EaselEngine.use(EaselEngine.CLAUDE) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                // the engine must not be painting with this model while its weights are replaced
+                runCatching { startService(android.content.Intent(this@RelayBridgeService, BackendService::class.java).setAction(BackendService.ACTION_STOP)) }
+                Thread.sleep(3000)
+                java.io.File(md, "bake_lora.txt").writeText(lora.absolutePath + "\n" + weight + "\n")
+                val pb = ProcessBuilder(listOf(exe.absolutePath, "--convert", md.absolutePath)).apply {
+                    directory(java.io.File(applicationInfo.nativeLibraryDir)); redirectErrorStream(true)
+                    environment()["LD_LIBRARY_PATH"] = listOf(applicationInfo.nativeLibraryDir, "/system/lib64", "/vendor/lib64").joinToString(":")
+                }
+                val proc = pb.start()
+                val lines = java.util.Collections.synchronizedList(ArrayList<String>())
+                val reader = Thread { runCatching { proc.inputStream.bufferedReader().forEachLine { l ->
+                    lines.add(l); if (l.startsWith("BAKE status")) { val m = l.removePrefix("BAKE status ").trim()
+                        setState("Job $id: $m"); runCatching { post("$relay/progress/$id", JSONObject().put("status", m)) } } } } }.apply { start() }
+                val done = proc.waitFor(1800, java.util.concurrent.TimeUnit.SECONDS)
+                if (!done) { proc.destroyForcibly(); out.put("timed_out", true) }
+                reader.join(3000)
+                java.io.File(md, "bake_lora.txt").delete()
+                out.put("exit", if (done) proc.exitValue() else -1)
+                out.put("result", lines.lastOrNull { it.startsWith("BAKE result") } ?: "no result line")
+                out.put("other_output", lines.filterNot { it.startsWith("BAKE") }.takeLast(8).joinToString(" | ").takeLast(1200))
+            }
+        }
+        out.put("seconds", (System.currentTimeMillis() - t0) / 1000)
+        if (!out.optString("result").contains("result=ok")) throw IllegalStateException("bake failed: " + out.toString().take(600))
+        return null to out
+    }
+
     private suspend fun installControlJob(relay: String, id: String, p: JSONObject): Pair<String?, JSONObject> {
         val wanted = (p.optJSONArray("types")?.let { a -> (0 until a.length()).map { a.getString(it) } }
             ?: listOf(p.optString("type"))).map { it.trim().lowercase() }.filter { it.isNotBlank() }
@@ -1132,6 +1173,7 @@ class RelayBridgeService : Service() {
             val what = when (kind) {
                 "edit_with_words" -> "Edit: " + p.optString("instruction")
                 "speed_probe" -> "Speed test: " + p.optString("modes")
+                "bake_lora" -> "Merging " + p.optString("lora") + " into " + p.optString("model")
                 "install_lora", "install_model", "install_embedding", "install_controlnet" -> "Install " + p.optString("name").ifBlank { p.optString("url").substringAfterLast('/') }
                 "postprocess" -> "Post-process a picture"
                 "make_sheet" -> "Make a sheet"

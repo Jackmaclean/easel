@@ -322,6 +322,36 @@ static void runConvertMode(const ServerOptions &opts) {
   }
   // Easel: a folder with probe.txt is a speed probe, not a conversion (SpeedProbe.hpp)
   if (easel_probe::maybeRun(opts.model_dir)) return;
+  // Easel 1.101: a folder with bake_lora.txt (line 1: LoRA file, line 2: weight) gets that LoRA merged into its own
+  // UNet weights for good, for example a DMD2 speed LoRA that makes a normal SDXL model a 4-8 step model.
+  {
+    namespace fs = std::filesystem;
+    const fs::path md(opts.model_dir), bf = md / "bake_lora.txt";
+    if (fs::exists(bf)) {
+      std::string lora; float w = 1.f;
+      { std::ifstream f(bf.string()); std::getline(f, lora); f >> w; }
+      fs::remove(bf);
+      try {
+        int patched = 0;
+        std::string work = easel_sdxl::loraPatch(opts.model_dir, {lora_rt::LoraSpec{lora, w}},
+            [](const std::string &m) { std::cout << "BAKE status " << m << std::endl; }, patched);
+        if (work.empty() || patched == 0) { std::cout << "BAKE result=nothing_patched" << std::endl; return; }
+        const fs::path base = md / "unet.mnn.weight", wk(work), dir = wk.parent_path();
+        // rename, not copy: an engine that has the old file open keeps reading its own copy
+        fs::rename(wk, base);
+        // the LoRA working state and saved sets were made from the old weights: drop them
+        std::error_code ec;
+        fs::remove(dir / "sdxl_unet.mnn.weight.state", ec);
+        for (auto &e : fs::directory_iterator(dir, ec)) {
+          auto n = e.path().filename().string();
+          if (n.rfind("set_", 0) == 0) fs::remove(e.path(), ec);
+        }
+        { std::ofstream f((md / "baked_loras.txt").string(), std::ios::app); f << lora << "\t" << w << "\n"; }
+        std::cout << "BAKE result=ok patched=" << patched << std::endl;
+      } catch (const std::exception &e) { std::cout << "BAKE result=error " << e.what() << std::endl; }
+      return;
+    }
+  }
   // Easel: a ControlNet folder (controlnet.safetensors) converts to controlnet.mnn.weight.
   if (std::filesystem::exists(std::filesystem::path(opts.model_dir) / "motion.safetensors")) {
     easel_motion::convert(opts.model_dir);
