@@ -87,7 +87,11 @@ Example: has picture. User: remove the man on the left then make it winter
             val raw = EaselLlm.chat(c, SYSTEM + EaselLearn.examplesText(c), (if (hasPicture) "Has picture. " else "No picture. ") + "User: " + req, maxTokens = 260)
             val p = raw?.let { parseModel(it, req, hasPicture) }
             if (p != null) return p.copy(note = "Planned by the ${EaselLlm.lastBy}.")
-            return rules(req, hasPicture).copy(note = if (raw == null) "No language model answered (${EaselLlm.lastBy.ifBlank { "none" }}), so Easel used its rule reader."
+            return rules(req, hasPicture).copy(note = if (raw == null) (when {
+                EaselLlm.lastBy.contains("there but gave no answer") -> "The home server is there but did not answer in time (it may be busy with other work), so Easel used its simple rule reader."
+                EaselLlm.lastBy.contains("too busy") -> "The home server is too busy to answer (it is skipped for the next minutes), and the phone has no language model, so Easel used its simple rule reader."
+                EaselLlm.lastBy.contains("not detected") -> "Home server not detected and no language model on the phone, so Easel used its simple rule reader."
+                else -> "No language model answered, so Easel used its simple rule reader." })
                 else "The answer from the ${EaselLlm.lastBy} did not make sense, so Easel used its rule reader.")
         }
         return rules(req, hasPicture).copy(note = if (EaselLlm.ready(c)) "" else "Rule reader (no language model: none on the phone and the home server is off).")

@@ -163,15 +163,20 @@ object EaselLlm {
         // 1.56: the home server (the user's computer) first; the phone's own model is the fallback
         // 1.83: the home server is the default. The phone's own model is used only when the home server is not detected.
         // A server that is there but fails to answer is an error to show, not a reason to change models silently.
+        // 1.87: a home server that is there but too busy to answer in time is skipped for 15 minutes; the phone's model
+        // (or, without one, the simple rule reader) does the job meanwhile, and the message says so.
+        var why = ""
         if (EaselHome.enabled(c)) {
-            if (EaselHome.detect(c)) {
+            if (EaselHome.busy()) why = "home server too busy, skipped for ${EaselHome.busyMinutesLeft()} more minutes"
+            else if (EaselHome.detect(c)) {
                 EaselHome.chat(c, system, user, maxTokens, timeoutSec, greedy, sampling)?.let { lastBy = "home server"; return it }
-                lastBy = "nobody (the home server is there but gave no answer)"; return null
-            }
-            if (!installed(c)) { lastBy = "nobody (home server not detected, and the phone has no language model)"; return null }
+                if (!EaselHome.busy()) { lastBy = "nobody (the home server is there but gave no answer)"; return null }
+                why = "home server too busy, skipped for ${EaselHome.busyMinutesLeft()} minutes"
+            } else why = "home server not detected"
+            if (!installed(c)) { lastBy = "nobody ($why, and the phone has no language model)"; return null }
         }
         if (!installed(c)) return null
-        lastBy = if (EaselHome.enabled(c)) "phone (home server not detected)" else "phone"
+        lastBy = if (why.isNotEmpty()) "phone ($why)" else "phone"
         val exe = File(c.applicationInfo.nativeLibraryDir, "libeasel_llm.so")
         if (!exe.exists()) return null
         // the Easel helpers (prompt help, Ask Easel) keep using the fast/smart one; Stories asks for a tier

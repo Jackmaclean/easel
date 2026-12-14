@@ -886,6 +886,7 @@ async function runTurn({ opening = false, action = '', note = '', regenTurnId = 
       story_settings: state.prefs.story || {},
     });
     if (r.by && r.by.indexOf('not detected') >= 0) toast('Home server not detected. The story AI on the phone wrote this turn.');
+    else if (r.by && r.by.indexOf('too busy') >= 0) toast('The home server is too busy. The story AI on the phone wrote this turn.');
     const st = clone(before);
     const changes = [];
     for (const [k, v] of Object.entries(r.new_cast || {})) if (!st.cast[k]) { st.cast[k] = v; changes.push('New: ' + k); }

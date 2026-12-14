@@ -98,8 +98,9 @@ private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
 
 /** Easel start screen: Create, Library and Claude tabs; Gallery opens history. */
-private const val WHATS_NEW_VERSION = "1.86"
+private const val WHATS_NEW_VERSION = "1.87"
 private val WHATS_NEW = listOf(
+    "New in 1.87" to "When the home server is busy with other work: Easel now waits at most 2 minutes for the language model and 90 seconds for the vision model. After one such miss it skips the home server for 15 minutes and uses the phone, with a message. Then it tries the home server again.",
     "New in 1.86" to "Stories, two people in one picture: after the scene is painted, each person is painted again on their own with their own looks, with the pose held, so the looks do not mix. This adds about 4 minutes per person. To turn it off: Stories, Settings, \"Paint each person on their own\".",
     "New in 1.85" to "Story pictures now show what you see: the other characters and the place. Your own character is painted only when nobody else is in view. Before, your character went first in almost every picture. To change it: Stories, Settings, \"My own character in pictures\".",
     "New in 1.84" to "Opening Easel or Stories no longer wakes the home server. The server is only used, and its models only held in memory, when a job really needs it (a story turn, an edit).",

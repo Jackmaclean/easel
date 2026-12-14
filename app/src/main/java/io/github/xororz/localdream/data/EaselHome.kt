@@ -55,6 +55,14 @@ object EaselHome {
     // 1.83: with an address saved, the home server is the default (it was off until switched on)
     fun enabled(c: Context) = prefs(c).getBoolean("on", true) && urls(c).isNotEmpty()
 
+    // 1.87: a home server that fails to answer in time is skipped for a while (15 minutes; pref "skip_minutes", 0 = never
+    // skip). The home computer can be busy with other work for hours; without this every job waited minutes and then failed.
+    @Volatile private var busyUntil = 0L
+    fun busy() = System.currentTimeMillis() < busyUntil
+    fun busyMinutesLeft() = ((busyUntil - System.currentTimeMillis()) / 60_000L + 1).coerceAtLeast(0)
+    fun markBusy(c: Context) { val m = prefs(c).getInt("skip_minutes", 15); if (m > 0) busyUntil = System.currentTimeMillis() + m * 60_000L }
+    fun clearBusy() { busyUntil = 0L }
+
     @Volatile private var detectedOk = false
     @Volatile private var detectedAt = 0L
     /**
@@ -113,7 +121,7 @@ object EaselHome {
 
     fun save(c: Context, url: String, key: String, model: String, on: Boolean) {
         prefs(c).edit().putString("url", url.trim()).putString("key", key.trim()).putString("model", model.trim()).putBoolean("on", on).apply()
-        forget()
+        forget(); clearBusy(); detectedAt = 0L   // saving the settings makes Easel try the home server again at once
     }
 
     /** Settings for the page (the key is never sent back, only whether one is set). */
@@ -150,7 +158,7 @@ object EaselHome {
             // 1.86: a short job (picture tags, an edit plan) waits at most 4 minutes: a cold start took about 1 minute in
             // tests, and a 9-minute wait was seen when the home computer was short of memory. A long job (a story turn)
             // keeps the 10-minute limit. Before, every job waited up to 10 minutes.
-            val conn = open(c, "/v1/chat/completions", 6000, ((if (maxTokens <= 220) maxOf(timeoutSec, 240L) else maxOf(timeoutSec, 600L)) * 1000).toInt())
+            val conn = open(c, "/v1/chat/completions", 6000, ((if (maxTokens <= 220) 120L else maxOf(timeoutSec, 600L)) * 1000).toInt())   // 1.87: 2 minutes for a short job (a cold start took 1)
             conn.requestMethod = "POST"; conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
             conn.outputStream.use { it.write(req.toString().toByteArray()) }
@@ -160,7 +168,9 @@ object EaselHome {
             val text = JSONObject(body).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "")
             text.replace(Regex("<think>.*?</think>", RegexOption.DOT_MATCHES_ALL), "").trim().ifEmpty { null }
         } catch (e: Exception) {
-            Log.w(TAG, "home server chat failed: ${e.message}"); forget(); null
+            Log.w(TAG, "home server chat failed: ${e.message}"); forget()
+            if (e is java.net.SocketTimeoutException) markBusy(c)
+            null
         }
     }
 
@@ -222,7 +232,7 @@ object EaselHome {
 
     /** The look of a picture, asked of the vision model: "photo", "painting", "anime" or "pixel". Null when it cannot say. */
     fun look(c: Context, bmp: android.graphics.Bitmap): String? {
-        if (!enabled(c) || System.currentTimeMillis() < visionDownUntil || !detect(c)) return null
+        if (!enabled(c) || System.currentTimeMillis() < visionDownUntil || busy() || !detect(c)) return null
         return try {
             val data = pictureData(c, bmp)
             val ask = "What is the visual style of this picture? Reply with one word only, from this list: photo, painting, anime, pixel." +
@@ -234,7 +244,7 @@ object EaselHome {
             val req = JSONObject().put("model", "vision").put("temperature", 0.0).put("max_tokens", 8).put("stream", false)
                 .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
             val conn = URL(visionUrl(c) + "/v1/chat/completions").openConnection() as HttpURLConnection
-            conn.connectTimeout = 4000; conn.readTimeout = 120_000
+            conn.connectTimeout = 4000; conn.readTimeout = 90_000
             conn.requestMethod = "POST"; conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
             if (key(c).isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer " + key(c))
@@ -248,7 +258,7 @@ object EaselHome {
     fun parseLook(text: String): String? = listOf("photo", "painting", "anime", "pixel").map { it to text.lowercase().indexOf(it) }.filter { it.second >= 0 }.minByOrNull { it.second }?.first
 
     fun locate(c: Context, bmp: android.graphics.Bitmap, instruction: String, target: String, adding: String = ""): FloatArray? {
-        if (!enabled(c) || System.currentTimeMillis() < visionDownUntil || !detect(c)) return null
+        if (!enabled(c) || System.currentTimeMillis() < visionDownUntil || busy() || !detect(c)) return null
         return try {
             val data = pictureData(c, bmp)
             // 1.69: adding a thing is a different question. Asked "where is it", the model boxed the thing the new object
@@ -270,7 +280,7 @@ object EaselHome {
             val req = JSONObject().put("model", "vision").put("temperature", 0.0).put("max_tokens", 120).put("stream", false)
                 .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
             val conn = URL(visionUrl(c) + "/v1/chat/completions").openConnection() as HttpURLConnection
-            conn.connectTimeout = 4000; conn.readTimeout = 600_000
+            conn.connectTimeout = 4000; conn.readTimeout = 90_000
             conn.requestMethod = "POST"; conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
             if (key(c).isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer " + key(c))
@@ -283,7 +293,7 @@ object EaselHome {
             val kk = visionSide(c).toFloat() / maxOf(bmp.width, bmp.height)   // the size the picture was sent at
             parseBox(text, if (kk < 1f) (bmp.width * kk).toInt() else bmp.width, if (kk < 1f) (bmp.height * kk).toInt() else bmp.height)
         } catch (e: java.net.ConnectException) { visionDownUntil = System.currentTimeMillis() + 60_000; Log.i(TAG, "no vision model: ${e.message}"); null
-        } catch (e: java.net.SocketTimeoutException) { visionDownUntil = System.currentTimeMillis() + 60_000; Log.i(TAG, "vision timeout: ${e.message}"); null
+        } catch (e: java.net.SocketTimeoutException) { visionDownUntil = System.currentTimeMillis() + 60_000; markBusy(c); Log.i(TAG, "vision timeout: ${e.message}"); null
         } catch (e: Exception) { Log.w(TAG, "vision failed: ${e.message}"); null }
     }
 

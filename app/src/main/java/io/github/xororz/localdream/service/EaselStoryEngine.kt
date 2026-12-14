@@ -246,6 +246,7 @@ object EaselStoryEngine {
         val raw = EaselLlm.chat(c, sys, user, maxTokens = 560, timeoutSec = limit(c, tier, 360), greedy = false, sampling = sampling, tier = tier)
             ?: throw IllegalStateException(when {
                 EaselLlm.lastBy.contains("there but gave no answer") -> "The home server is there but gave no answer. Try again."
+                EaselLlm.lastBy.contains("too busy") -> "The home server is too busy to answer, and there is no story AI on the phone. Get the phone story AI in Settings, or try again later."
                 EaselLlm.lastBy.contains("not detected") -> "Home server not detected, and there is no story AI on the phone."
                 else -> "The story AI did not answer. Try again." })
         val out = parse(raw)
