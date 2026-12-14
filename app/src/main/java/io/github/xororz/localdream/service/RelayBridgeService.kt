@@ -242,6 +242,7 @@ class RelayBridgeService : Service() {
             .put("loaded", status)
             .put("engine_log", org.json.JSONArray(BackendService.engineLog(60)))
             .put("exit_history", EaselDiag.exitHistory(this, 5))
+            .put("engine_exits", EaselDiag.engineExits(this))
             .put("engine_log_before_restart", org.json.JSONArray(EaselDiag.savedEngineLog(this)))
             .put("schedulers", JSONArray(SCHEDULERS))
             .put("loras", EaselTools.loraCards(this))

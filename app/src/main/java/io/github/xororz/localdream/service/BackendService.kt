@@ -702,6 +702,7 @@ class BackendService : Service() {
                 return@Thread
             }
             Log.i(TAG, "Backend process exited with code: $exitCode")
+            EaselDiag.engineExit(this@BackendService, exitCode, isLiveCrash(proc))
             // Only surface as an error when this is still the active process and
             // we didn't intentionally stop it; a torn-down or superseded process
             // exiting is expected and must not poison the shared backendState.

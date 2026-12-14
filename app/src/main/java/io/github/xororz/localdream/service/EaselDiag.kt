@@ -89,4 +89,20 @@ object EaselDiag {
         p.edit().remove("job").commit()
         return id
     }
+
+    // 1.99: every time the picture engine process ends, with its exit code and how Android saw Easel at that moment
+    // (importance 100 = on screen, 125 = foreground service, 400 = cached). Exit code 137 = killed by Android (signal 9).
+    fun engineExit(c: Context, code: Int, crash: Boolean) {
+        runCatching {
+            val info = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
+            val p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val arr = runCatching { JSONArray(p.getString("engine_exits", "[]")) }.getOrDefault(JSONArray())
+            arr.put(JSONObject().put("time", fmt.format(Date())).put("code", code).put("unexpected", crash)
+                .put("app_importance", info.importance).put("app_screen", if (info.importance <= 100) "on screen" else "in background"))
+            val keep = JSONArray(); for (k in maxOf(0, arr.length() - 8) until arr.length()) keep.put(arr.get(k))
+            p.edit().putString("engine_exits", keep.toString()).apply()
+        }
+    }
+    fun engineExits(c: Context): JSONArray =
+        runCatching { JSONArray(c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("engine_exits", "[]")) }.getOrDefault(JSONArray())
 }
