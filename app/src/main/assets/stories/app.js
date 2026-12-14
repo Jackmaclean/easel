@@ -1816,7 +1816,17 @@ const Living = (() => {
     pick();
   }, { threshold: [0, 0.25, 0.5, 0.75, 1] }) : null;
   const VS = 'attribute vec2 a;varying vec2 v;void main(){v=(a+1.0)*0.5;v.y=1.0-v.y;gl_Position=vec4(a,0.0,1.0);}';
-  const FS = `precision mediump float;varying vec2 v;uniform sampler2D tx;uniform float t;uniform float k;uniform vec4 b[3];uniform int n;
+  const FS = `#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec2 v;uniform sampler2D tx;uniform float t;uniform float k;uniform vec4 b[3];uniform int n;
+    uniform float uf;uniform float uw;uniform float us;
+    float hs(vec2 q){ return fract(sin(dot(q,vec2(127.1,311.7)))*43758.5453); }
+    float vn(vec2 q){ vec2 i=floor(q), f=fract(q); f=f*f*(3.0-2.0*f);
+      return mix(mix(hs(i),hs(i+vec2(1.0,0.0)),f.x),mix(hs(i+vec2(0.0,1.0)),hs(i+vec2(1.0,1.0)),f.x),f.y); }
+    vec2 flow(vec2 q){ return vec2(vn(q)-0.5, vn(q+vec2(17.3,9.1))-0.5); }
     uniform vec2 sc;uniform vec2 of;uniform float fl;uniform sampler2D dt;uniform float hd;
     void main(){
       // 1.96: with a depth map the view sways slowly and near parts move more than far ones (2.5D); without one,
@@ -1833,6 +1843,17 @@ const Living = (() => {
         p=q;
       }
       vec2 d=vec2(0.0);
+      // 1.97: parts of the scene move on their own: leaves and grass sway, water ripples and drifts, clouds drift.
+      // Found by colour and place (no extra model): green for plants, blue-grey low in the picture for water,
+      // bright upper sky for clouds. Only when the scene words mention them.
+      vec4 c0=texture2D(tx,clamp(p,0.0,1.0));
+      float dep=hd>0.5?texture2D(dt,clamp(p,0.0,1.0)).r:0.5;
+      if(uf>0.5){ float g=smoothstep(0.02,0.10,c0.g-max(c0.r,c0.b)*0.92)*smoothstep(0.08,0.25,c0.g);
+        vec2 w=flow(p*9.0+vec2(t*0.35,t*0.21)); d+=vec2(w.x,w.y*0.4)*0.010*k*g*(0.6+0.8*(1.0-p.y)); }
+      if(uw>0.5){ float bl=smoothstep(0.0,0.08,c0.b-c0.r)*smoothstep(0.35,0.55,p.y)*(1.0-0.7*dep);
+        d+=vec2(0.0035*k*sin(p.y*140.0+t*2.2)+0.004*k*(vn(vec2(p.x*12.0-t*0.6,p.y*40.0))-0.5), 0.0018*k*sin(p.x*90.0+t*1.7))*bl; }
+      if(us>0.5){ float sk=smoothstep(0.55,0.8,dot(c0.rgb,vec3(0.33)))*(1.0-smoothstep(0.25,0.55,p.y))*(1.0-dep);
+        d+=vec2(0.006*k*(vn(vec2(p.x*3.0+t*0.05,p.y*4.0))-0.5)+0.004*k*sin(t*0.07+p.y*6.0),0.0)*sk; }
       for(int i=0;i<3;i++){ if(i>=n) break; vec4 q=b[i]; float w=q.z-q.x, h=q.w-q.y, cx=(q.x+q.z)*0.5;
         float ph=float(i)*1.7, br=sin(t*1.25+ph), sw=sin(t*0.9+ph+0.8);
         float fx=exp(-pow((p.x-cx)/(0.55*w),2.0)); float inb=step(q.y-0.03,p.y)*step(p.y,q.w+0.02);
@@ -1840,7 +1861,15 @@ const Living = (() => {
         d.y+=-0.010*k*h*br*tb*((p.y-ty)/(0.14*h))*fx*inb;
         float lo=clamp((p.y-(q.y+0.48*h))/(0.52*h),0.0,1.0); d.x+=0.010*k*w*sw*lo*lo*exp(-pow((p.x-cx)/(0.7*w),2.0))*inb;
         float hy=q.y+0.10*h; float hw=exp(-pow((p.y-hy)/(0.09*h),2.0))*exp(-pow((p.x-cx)/(0.22*w),2.0));
-        d+=vec2(0.004*k*w*sin(t*0.6+ph+1.6),-0.003*k*h*br)*hw; }
+        d+=vec2(0.004*k*w*sin(t*0.6+ph+1.6),-0.003*k*h*br)*hw;
+        // 1.97: hair around and below the head sways in a soft, uneven breeze (strongest at the sides and ends)
+        float hr=exp(-pow((p.y-(q.y+0.17*h))/(0.13*h),2.0))*smoothstep(0.08*w,0.20*w,abs(p.x-cx))*exp(-pow((p.x-cx)/(0.34*w),2.0));
+        vec2 hn=flow(vec2(p.x*20.0/w+t*0.5+ph, p.y*12.0/h-t*0.3));
+        d+=vec2(0.012*k*w*hn.x,0.006*k*h*hn.y)*hr*inb;
+        // cloth: hems and capes ripple a little, more towards the bottom
+        float cl=smoothstep(q.y+0.45*h,q.y+0.95*h,p.y)*exp(-pow((p.x-cx)/(0.65*w),2.0));
+        vec2 cn=flow(vec2(p.x*14.0/w-t*0.45+ph, p.y*10.0/h+t*0.2));
+        d+=vec2(0.009*k*w*cn.x,0.003*k*h*cn.y)*cl*inb; }
       vec4 c=texture2D(tx,clamp(p-d,0.0,1.0)); c.rgb*=1.0+fl*(0.035*sin(t*7.3)+0.025*sin(t*13.1));
       gl_FragColor=c; }`;
   function effectsFor(words) {
@@ -1854,6 +1883,9 @@ const Living = (() => {
       fireflies: has(/\b(night|moonlight|dusk|twilight)\b/) && has(/\b(forest|woods|garden|meadow|swamp|field|grove)\b/),
       dust: has(/\b(dust|dusty|sunbeam|sunlight|library|attic|ruins|desert|cave|tomb|abandoned|old house)\b/),
       bubbles: has(/\b(underwater|ocean floor|beneath the waves|seabed|aquarium)\b/),
+      foliage: has(/\b(forest|woods|tree|trees|jungle|grass|grassy|meadow|garden|field|fields|leaves|bushes|vines|grove|park|orchard|reeds)\b/),
+      water: has(/\b(water|river|lake|sea|ocean|pond|stream|waves|shore|beach|harbor|harbour|dock|pier|bay|canal|waterfall|lagoon|swamp|marsh)\b/),
+      sky: has(/\b(sky|clouds|cloudy|sunset|sunrise|horizon|outdoors|outside|cliff|mountain|mountains|hills|plains|valley)\b/),
     };
   }
   function attach(box, pic, words) {
@@ -1898,6 +1930,7 @@ const Living = (() => {
       const bl = it.u('b'); const arr = new Float32Array(12); ppl.forEach((q, i) => arr.set(q, i * 4)); gl.uniform4fv(bl, arr);
       gl.uniform1i(it.u('n'), ppl.length);
       gl.uniform1f(it.u('fl'), it.fx.embers ? 1 : 0);
+      gl.uniform1f(it.u('uf'), it.fx.foliage ? 1 : 0); gl.uniform1f(it.u('uw'), it.fx.water ? 1 : 0); gl.uniform1f(it.u('us'), it.fx.sky ? 1 : 0);
       // 1.96: depth map (texture unit 1), loaded once it arrives
       gl.uniform1i(it.u('tx'), 0); gl.uniform1i(it.u('dt'), 1); gl.uniform1f(it.u('hd'), 0);
       if (it.pic.depth) {
