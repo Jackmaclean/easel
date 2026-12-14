@@ -1103,7 +1103,7 @@ async function paintCover(worldId) {
   if (!engineStatus().llm) { toast('Get the story AI first'); return; }
   const key = 'cover:' + worldId;
   if (jobFor(key)) { toast('The cover is already being painted'); return; }
-  painting.jobs.push({ key, label: 'Cover: ' + w.title, msg: 'Planning the picture', pct: 0, state: 'painting' });
+  painting.jobs.push({ key, label: 'Cover: ' + w.title, msg: 'The story AI is planning the picture (slow after a pause)', pct: 0, state: 'painting' });
   renderPainting(); refreshPaintTargets();
   const planJob = painting.jobs[painting.jobs.length - 1];
   try {

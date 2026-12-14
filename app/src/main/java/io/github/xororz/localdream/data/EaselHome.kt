@@ -147,7 +147,10 @@ object EaselHome {
                 }
             }
             // a home computer without a graphics card is slower than a phone at reading a long prompt: wait at least 10 minutes
-            val conn = open(c, "/v1/chat/completions", 6000, (maxOf(timeoutSec, 600L) * 1000).toInt())
+            // 1.86: a short job (picture tags, an edit plan) waits at most 4 minutes: a cold start took about 1 minute in
+            // tests, and a 9-minute wait was seen when the home computer was short of memory. A long job (a story turn)
+            // keeps the 10-minute limit. Before, every job waited up to 10 minutes.
+            val conn = open(c, "/v1/chat/completions", 6000, ((if (maxTokens <= 220) maxOf(timeoutSec, 240L) else maxOf(timeoutSec, 600L)) * 1000).toInt())
             conn.requestMethod = "POST"; conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
             conn.outputStream.use { it.write(req.toString().toByteArray()) }
