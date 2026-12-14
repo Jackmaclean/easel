@@ -402,15 +402,20 @@ private fun RecentStrip() {
     val context = LocalContext.current
     val thumbs by produceThumbs(context)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Recent from Claude", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Ink)
+        Text("Recent from AI (Claude, Grok)", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Ink)
         if (thumbs.isEmpty()) {
-            Text("Images Claude makes show here and in Pictures/Easel/Claude.", fontSize = 12.sp, color = InkSoft)
+            Text("Pictures made through the connector show here. They stay in Easel; tap one to save it to your phone.", fontSize = 12.sp, color = InkSoft)
         } else {
+            Text("They stay in Easel. Tap one to save it to your phone (Pictures/Easel/Claude).", fontSize = 12.sp, color = InkSoft)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                thumbs.forEach { b ->
+                thumbs.forEach { (f, b) ->
                     Image(
                         bitmap = b.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(76.dp).clip(RoundedCornerShape(12.dp)).background(Chip),
+                        modifier = Modifier.size(76.dp).clip(RoundedCornerShape(12.dp)).background(Chip).clickable {
+                            val full = BitmapFactory.decodeFile(f.absolutePath)
+                            val where = full?.let { EaselTools.saveToGallery(context, it, f.nameWithoutExtension) }
+                            android.widget.Toast.makeText(context, where?.let { "Saved to $it" } ?: "Could not save", android.widget.Toast.LENGTH_SHORT).show()
+                        },
                     )
                 }
             }
@@ -420,11 +425,11 @@ private fun RecentStrip() {
 
 @Composable
 private fun produceThumbs(context: android.content.Context) =
-    androidx.compose.runtime.produceState(initialValue = emptyList<android.graphics.Bitmap>()) {
+    androidx.compose.runtime.produceState(initialValue = emptyList<Pair<java.io.File, android.graphics.Bitmap>>()) {
         value = withContext(Dispatchers.IO) {
-            EaselTools.cacheDir(context).listFiles()?.sortedByDescending { it.lastModified() }?.take(8)?.mapNotNull { f ->
+            EaselTools.cacheDir(context).listFiles { f -> f.name.endsWith(".png") }?.sortedByDescending { it.lastModified() }?.take(12)?.mapNotNull { f ->
                 val o = BitmapFactory.Options().apply { inSampleSize = 4 }
-                BitmapFactory.decodeFile(f.absolutePath, o)
+                BitmapFactory.decodeFile(f.absolutePath, o)?.let { f to it }
             } ?: emptyList()
         }
     }
@@ -834,7 +839,7 @@ private fun ClaudeTab(navController: NavController) {
             Text("Claude may", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Ink)
             PermRow("Make and fix images", "On")
             PermRow("Install models and LoRAs", if (context.getSharedPreferences("easel_home", android.content.Context.MODE_PRIVATE).getBoolean("claude_install_auto", true)) "Without asking" else "Asks you each time")
-            PermRow("Save results to Pictures/Easel/Claude", "On")
+            PermRow("Copy results to Pictures/Easel/Claude", "Off (they stay in Easel)")
             Text("$saved recent Claude results on this phone", fontSize = 13.sp, color = InkSoft)
             OutlinedButton(onClick = { navController.navigate(Screen.RemoteLink.route) }, modifier = Modifier.fillMaxWidth()) {
                 Text("Connection settings")

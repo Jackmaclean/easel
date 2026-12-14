@@ -253,7 +253,7 @@ class RelayBridgeService : Service() {
                 "note",
                 "loras: pass [{name, weight}] using names above; top_tags are the LoRA's trained tags (use the " +
                     "first ones as trigger words). Changing the LoRA set adds ~30-40 s once. Every result is also " +
-                    "saved on the phone in Pictures/Easel/Claude.",
+                    "kept inside Easel (Recent strip on the home screen); not copied to the phone gallery unless Geoffrey saves them.",
             )
         post("$relay/hello", body)
     }
@@ -443,7 +443,7 @@ class RelayBridgeService : Service() {
             if ((init == null || blankInpaint) && i == 0) {
                 io.github.xororz.localdream.data.EaselModels.saveThumb(this, model, img, force = p.optBoolean("set_thumbnail"))
             }
-            EaselTools.saveToGallery(this, img, name)?.let { saved.add(it) }
+            galleryCopy(img, name)?.let { saved.add(it) }
         }
         val meta = JSONObject()
             .put("model", model)
@@ -637,7 +637,7 @@ class RelayBridgeService : Service() {
             val outFile = java.io.File(dir, java.io.File(r.optString("file")).name)
             val out = android.graphics.BitmapFactory.decodeFile(outFile.absolutePath) ?: throw RuntimeException("the edit made no picture")
             EaselTools.cacheResult(this, id, out)
-            val saved = EaselTools.saveToGallery(this, out, "easel_$id")
+            val saved = galleryCopy(out, "easel_$id")
             outFile.delete()
             val meta = JSONObject().put("width", out.width).put("height", out.height).put("note", r.optString("note"))
                 .put("language_model", io.github.xororz.localdream.data.EaselLlm.lastBy).put("home_server_on", io.github.xororz.localdream.data.EaselHome.enabled(this))
@@ -666,7 +666,7 @@ class RelayBridgeService : Service() {
         val out = postprocess(p, src, notes, guide)
         EaselTools.cacheResult(this, id, out)
         guide?.let { EaselTools.cacheGuide(this, id, it) }
-        val saved = EaselTools.saveToGallery(this, out, "easel_$id")
+        val saved = galleryCopy(out, "easel_$id")
         val meta = JSONObject().put("width", out.width).put("height", out.height)
             .put("saved_on_phone", saved ?: JSONObject.NULL)
         if (notes.length() > 0) meta.put("notes", notes)
@@ -704,7 +704,7 @@ class RelayBridgeService : Service() {
             p.optInt("cell", 128), p.optInt("padding", 0),
         )
         EaselTools.cacheResult(this, id, sheet)
-        val saved = EaselTools.saveToGallery(this, sheet, "easel_sheet_$id")
+        val saved = galleryCopy(sheet, "easel_sheet_$id")
         return EaselTools.pngB64(sheet) to JSONObject().put("width", sheet.width).put("height", sheet.height)
             .put("atlas", map).put("saved_on_phone", saved ?: JSONObject.NULL)
     }
@@ -881,6 +881,14 @@ class RelayBridgeService : Service() {
     }
 
     /** 1.101: merges a LoRA into a model's own weights for good (for example a DMD2 speed LoRA). {model, lora, weight} */
+    /**
+     * 1.103: pictures made through the connector (Claude, Grok) stay inside Easel (the "Recent from AI" strip and the
+     * job cache) and are NOT copied to the phone's Pictures folder, unless the setting connector_gallery is on.
+     * Geoffrey: "I prefer them just on the app unless I download them."
+     */
+    private fun galleryCopy(b: Bitmap, name: String): String? =
+        if (getSharedPreferences("easel_home", MODE_PRIVATE).getBoolean("connector_gallery", false)) EaselTools.saveToGallery(this, b, name) else null
+
     private suspend fun bakeLoraJob(relay: String, id: String, p: JSONObject): Pair<String?, JSONObject> {
         val model = p.optString("model").ifBlank { throw IllegalArgumentException("need a model") }
         val md = java.io.File(io.github.xororz.localdream.data.Model.getModelsDir(this), model)

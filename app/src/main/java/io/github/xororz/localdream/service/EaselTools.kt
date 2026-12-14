@@ -919,7 +919,8 @@ object EaselTools {
 
     // ------------------------------------------------------------ result cache (for job ids)
 
-    fun cacheDir(context: Context) = File(context.cacheDir, "easel_results").apply { mkdirs() }
+    // 1.103: in the app's own files (not the cache Android may clear), since connector pictures are no longer copied to Pictures
+    fun cacheDir(context: Context) = File(context.filesDir, "easel_results").apply { mkdirs() }
 
     fun cacheResult(context: Context, id: String, bmp: Bitmap) {
         File(cacheDir(context), "$id.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
