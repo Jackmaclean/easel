@@ -1323,9 +1323,55 @@ function rewindTo(i) {
   saveGame(); gcPics(); renderChat();
 }
 
+// 1.95: pinch, drag and double-tap zoom in the picture viewer (1x to 6x)
+const Zoom = (() => {
+  let s = 1, x = 0, y = 0, pts = new Map(), start = null, lastTap = 0;
+  const box = () => $('viewer-zoom'), img = () => $('viewer-img');
+  function clamp() {
+    const b = box().getBoundingClientRect();
+    s = Math.min(6, Math.max(1, s));
+    x = Math.min(0, Math.max(b.width * (1 - s), x)); y = Math.min(0, Math.max(b.height * (1 - s), y));
+  }
+  function apply() { clamp(); img().style.transform = `translate(${x}px, ${y}px) scale(${s})`; }
+  function reset() { s = 1; x = 0; y = 0; pts.clear(); start = null; apply(); }
+  function zoomAt(cx, cy, ns) { const k = ns / s; x = cx - (cx - x) * k; y = cy - (cy - y) * k; s = ns; apply(); }
+  function local(e) { const b = box().getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; }
+  function init() {
+    const el = box();
+    el.addEventListener('pointerdown', e => {
+      el.setPointerCapture(e.pointerId); pts.set(e.pointerId, local(e));
+      if (pts.size === 1) {
+        const now = Date.now(), p = local(e);
+        if (now - lastTap < 300) { zoomAt(p.x, p.y, s > 1.2 ? 1 : 2.5); lastTap = 0; } else lastTap = now;
+      }
+      begin();
+    });
+    el.addEventListener('pointermove', e => {
+      if (!pts.has(e.pointerId) || !start) return;
+      pts.set(e.pointerId, local(e));
+      const a = [...pts.values()];
+      if (a.length >= 2 && start.d) {
+        const c = { x: (a[0].x + a[1].x) / 2, y: (a[0].y + a[1].y) / 2 }, d = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+        const ns = Math.min(6, Math.max(1, start.s * d / start.d)), k = ns / start.s;
+        s = ns; x = c.x - (start.c.x - start.x) * k; y = c.y - (start.c.y - start.y) * k; apply();
+      } else if (a.length === 1 && s > 1) { x = start.x + a[0].x - start.c.x; y = start.y + a[0].y - start.c.y; apply(); }
+    });
+    const up = e => { pts.delete(e.pointerId); begin(); };
+    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  }
+  function begin() {
+    const a = [...pts.values()];
+    if (!a.length) { start = null; return; }
+    const c = a.length >= 2 ? { x: (a[0].x + a[1].x) / 2, y: (a[0].y + a[1].y) / 2 } : a[0];
+    start = { s, x, y, c, d: a.length >= 2 ? Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) : 0 };
+  }
+  return { init, reset };
+})();
+
 function openViewer(t) {
   const p = cur(t).pic;
   $('viewer-img').src = picUrl(p.file);
+  Zoom.reset();
   $('viewer-info').textContent = `${p.model || ''} · ${p.steps || '?'} steps · CFG ${p.cfg || '?'} · ${p.scheduler || ''} · seed ${p.seed || ''} · ${p.seconds || '?'} s` +
     (p.loras && p.loras.length ? `\nLoRAs: ${p.loras.join(', ')}` : '') +
     (p.timing ? `\n\nTime by stage: ${p.timing}` : '') + (p.prompt ? `\n\nPrompt: ${p.prompt}` : '') + (p.negative ? `\n\nNegative: ${p.negative}` : '');
@@ -1750,6 +1796,7 @@ document.addEventListener('DOMContentLoaded', () => {
   ai.addEventListener('input', () => autoGrow(ai));
   ai.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
   $('viewer-close').onclick = () => $('viewer').classList.add('hidden');
+  Zoom.init();
 
   goHome(allGames().length ? 'stories' : 'worlds');
 });
