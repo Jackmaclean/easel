@@ -1098,7 +1098,7 @@ function queueTurnPic(turnId, redo = false, init = null) {
     .then(r => {
       if (r.note) toast(r.note);
       ver.pic = { status: 'done', file: r.file, model: r.model_name || r.model, seed: r.seed, seconds: r.seconds, prompt: r.prompt,
-        negative: r.negative, steps: r.steps, cfg: r.cfg, scheduler: r.scheduler, loras: r.loras, people: r.people || [], timing: r.timing || '', shows: r.shows || [] };
+        negative: r.negative, steps: r.steps, cfg: r.cfg, scheduler: r.scheduler, loras: r.loras, people: r.people || [], timing: r.timing || '', shows: r.shows || [], depth: r.depth || '' };
       if (!w.model && r.model && !w.imageModel) updateWorld(w.id, { model: r.model });   // one model per world keeps the look
     })
     .catch(e => { ver.pic = { status: 'error', msg: e.message, file: oldFile }; })
@@ -1168,7 +1168,7 @@ function gcPics() {
   allGames().forEach(g => {
     Object.values(g.portraits || {}).forEach(f => used.add(f));
     Object.values(g.castPics || {}).forEach(c => c && c.file && used.add(c.file));
-    g.turns.forEach(t => (t.versions || []).forEach(v => v.pic && v.pic.file && used.add(v.pic.file)));
+    g.turns.forEach(t => (t.versions || []).forEach(v => { if (v.pic && v.pic.file) used.add(v.pic.file); if (v.pic && v.pic.depth) used.add(v.pic.depth); }));
   });
   try { JSON.parse(NATIVE.listPics()).forEach(f => { if (!used.has(f)) NATIVE.deletePic(f); }); } catch (e) {}
 }
@@ -1494,6 +1494,7 @@ function openSettings() {
   $('s-sdxl-face').checked = !!p.sdxl_face;
   $('s-face-all').checked = !!p.face_all;
   $('s-per-person').checked = p.per_person !== false;
+  $('s-depth-motion').checked = p.depth_motion !== false;
   $('s-hero-pics').value = p.hero_pics || 'auto';
   $('s-same-place').checked = p.same_place !== false;
   $('s-same-place-k').value = p.same_place_strength ?? 0.7;
@@ -1639,6 +1640,7 @@ function saveSettings() {
     auto_engine: $('s-auto-engine').value,
     hero_pics: $('s-hero-pics').value,
     per_person: $('s-per-person').checked,
+    depth_motion: $('s-depth-motion').checked,
     face_all: $('s-face-all').checked, cast_evolve: $('s-cast-evolve').checked, scene_edit: $('s-scene-edit').checked, fast_decode: $('s-fast-decode').checked,
     sdxl_face: $('s-sdxl-face').checked, same_place: $('s-same-place').checked, same_place_strength: Math.max(0.3, Math.min(0.95, parseFloat($('s-same-place-k').value) || 0.7)), cast_insert: $('s-cast-insert').checked, cast_blend: Math.max(0, Math.min(0.8, parseFloat($('s-cast-blend').value) || 0)), cast_blend_mode: $('s-cast-mode').value,
     safety_mode: $('s-safety-mode').value,
@@ -1815,10 +1817,22 @@ const Living = (() => {
   }, { threshold: [0, 0.25, 0.5, 0.75, 1] }) : null;
   const VS = 'attribute vec2 a;varying vec2 v;void main(){v=(a+1.0)*0.5;v.y=1.0-v.y;gl_Position=vec4(a,0.0,1.0);}';
   const FS = `precision mediump float;varying vec2 v;uniform sampler2D tx;uniform float t;uniform float k;uniform vec4 b[3];uniform int n;
-    uniform vec2 sc;uniform vec2 of;uniform float fl;
+    uniform vec2 sc;uniform vec2 of;uniform float fl;uniform sampler2D dt;uniform float hd;
     void main(){
-      vec2 p=(v-0.5)/(1.0+0.018*k*(0.5-0.5*cos(t*0.21)))+0.5+vec2(0.006*k*sin(t*0.13),0.004*k*sin(t*0.17));
-      p=p*sc+of; vec2 d=vec2(0.0);
+      // 1.96: with a depth map the view sways slowly and near parts move more than far ones (2.5D); without one,
+      // the old slow zoom and drift
+      vec2 p;
+      if(hd>0.5){ p=(v-0.5)/(1.0+0.035*k)+0.5; }
+      else { p=(v-0.5)/(1.0+0.018*k*(0.5-0.5*cos(t*0.21)))+0.5+vec2(0.006*k*sin(t*0.13),0.004*k*sin(t*0.17)); }
+      p=p*sc+of;
+      if(hd>0.5){
+        vec2 cam=vec2(sin(t*0.23)+0.35*sin(t*0.61+1.3), 0.55*sin(t*0.17+1.0))*0.011*k;
+        float zf=0.012*k*(0.5-0.5*cos(t*0.19));
+        vec2 q=p;
+        for(int i=0;i<4;i++){ float dd=texture2D(dt,clamp(q,0.0,1.0)).r; q=p-cam*(dd-0.35)-(p-0.5)*zf*dd; }
+        p=q;
+      }
+      vec2 d=vec2(0.0);
       for(int i=0;i<3;i++){ if(i>=n) break; vec4 q=b[i]; float w=q.z-q.x, h=q.w-q.y, cx=(q.x+q.z)*0.5;
         float ph=float(i)*1.7, br=sin(t*1.25+ph), sw=sin(t*0.9+ph+0.8);
         float fx=exp(-pow((p.x-cx)/(0.55*w),2.0)); float inb=step(q.y-0.03,p.y)*step(p.y,q.w+0.02);
@@ -1884,6 +1898,17 @@ const Living = (() => {
       const bl = it.u('b'); const arr = new Float32Array(12); ppl.forEach((q, i) => arr.set(q, i * 4)); gl.uniform4fv(bl, arr);
       gl.uniform1i(it.u('n'), ppl.length);
       gl.uniform1f(it.u('fl'), it.fx.embers ? 1 : 0);
+      // 1.96: depth map (texture unit 1), loaded once it arrives
+      gl.uniform1i(it.u('tx'), 0); gl.uniform1i(it.u('dt'), 1); gl.uniform1f(it.u('hd'), 0);
+      if (it.pic.depth) {
+        const di = new Image();
+        di.onload = () => { if (it.gl !== gl) return; const dtx = gl.createTexture(); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, dtx);
+          try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, di); } catch (e) { gl.activeTexture(gl.TEXTURE0); return; }
+          [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach(p => gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE));
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+          gl.activeTexture(gl.TEXTURE0); gl.uniform1f(it.u('hd'), 1); };
+        di.src = picUrl(it.pic.depth);
+      }
       it.box.appendChild(cv);
       const pc = document.createElement('canvas'); pc.className = 'live'; it.box.appendChild(pc); it.pc = pc;
       return true;

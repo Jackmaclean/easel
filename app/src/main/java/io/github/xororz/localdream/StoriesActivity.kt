@@ -134,7 +134,7 @@ class StoriesActivity : ComponentActivity() {
                     if (path.startsWith("pic/")) {
                         val f = File(EaselStoryEngine.picsDir(this@StoriesActivity), File(path).name)
                         if (!f.exists()) return WebResourceResponse("text/plain", "utf-8", 404, "Not found", null, null)
-                        WebResourceResponse("image/jpeg", null, FileInputStream(f))
+                        WebResourceResponse(if (f.name.endsWith(".png")) "image/png" else "image/jpeg", null, FileInputStream(f))
                     } else {
                         val name = path.ifEmpty { "index.html" }.substringAfterLast('/')
                         val mime = when {

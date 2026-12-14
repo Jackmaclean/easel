@@ -1017,7 +1017,14 @@ object EaselStoryEngine {
         val name = req.optString("file").ifBlank { "pic_${System.currentTimeMillis()}" }.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".jpg"
         val out = File(picsDir(c), name)
         FileOutputStream(out).use { img.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        // 1.96: a depth map for the living motion (near parts move more than far parts). About a second on the phone.
+        // Setting depth_motion (on by default). Saved next to the picture as <name>_d.png.
+        val depthFile = if (!set.optBoolean("depth_motion", true)) null else runCatching {
+            progress("Measuring depth for the motion")
+            depthFor(c, img, name)
+        }.onFailure { Log.w("EaselStory", "depth map skipped", it) }.getOrNull()
         return JSONObject().put("file", name).put("model", plan.modelId).put("model_name", plan.modelName)
+            .put("depth", depthFile ?: "")
             .put("seed", seed).put("prompt", prompt).put("seconds", (System.currentTimeMillis() - started) / 1000)
             .put("timing", stageTimes(stageLog, System.currentTimeMillis()))
             .put("why", JSONArray(plan.why)).put("fast", fast).put("negative", negative)
@@ -1029,6 +1036,18 @@ object EaselStoryEngine {
                 pickPeople(w, tags, req.optString("focus")).first.keys.map { if (it == "hero") heroName ?: "You" else it }
             }.getOrElse { emptyList() }))
             .put("note", editNote)
+    }
+
+    /** 1.96: depth map of a picture (gray PNG, near = bright) saved in the pictures folder; returns its file name. */
+    fun depthFor(c: Context, img: Bitmap, picName: String): String {
+        val small = if (maxOf(img.width, img.height) > 768) Bitmap.createScaledBitmap(img, (img.width * 768f / maxOf(img.width, img.height)).toInt(),
+            (img.height * 768f / maxOf(img.width, img.height)).toInt(), true) else img
+        val body = JSONObject().put("image", EaselTools.pngB64(small))
+            .put("model", EaselTools.assetModel(c, "depth_da2s.mnn").absolutePath).put("size", 392)
+        val b64 = EaselTools.postJsonPublic(backend, "/depth", body).getString("depth")
+        val dn = picName.substringBeforeLast('.') + "_d.png"
+        File(picsDir(c), dn).writeBytes(android.util.Base64.decode(b64, android.util.Base64.DEFAULT))
+        return dn
     }
 
     /** Separable box blur (two passes per axis) of a float image. */

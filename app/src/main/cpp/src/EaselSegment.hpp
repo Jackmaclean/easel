@@ -278,4 +278,47 @@ inline std::vector<float> embedImage(const std::string &b64, const std::string &
   return e;
 }
 
+
+// ---------------------------------------------------------------- Depth Anything V2 Small (Easel 1.96)
+// Relative depth of a picture for the Stories "living" motion: near = bright. The picture is squeezed to S x S
+// (a multiple of 14, as the model needs), the answer is scaled to 0..255, lightly blurred so edges do not tear
+// when the view moves, and returned as a gray PNG (base64) of S x S.
+inline std::string depthPng(const std::string &b64, const std::string &model, int S = 392) {
+  int w = 0, h = 0;
+  std::vector<uint8_t> rgb = decodeRgb(b64, w, h);
+  S = std::max(14, (S / 14) * 14);
+  const float mean[3] = {0.485f, 0.456f, 0.406f}, sd[3] = {0.229f, 0.224f, 0.225f};
+  std::vector<float> in((size_t)3 * S * S), plane((size_t)w * h);
+  for (int ch = 0; ch < 3; ++ch) {
+    for (size_t i = 0; i < (size_t)w * h; ++i) plane[i] = rgb[i * 3 + ch] / 255.f;
+    for (int y = 0; y < S; ++y)
+      for (int x = 0; x < S; ++x)
+        in[(size_t)ch * S * S + (size_t)y * S + x] =
+            (sample(plane.data(), w, h, (x + 0.5f) * w / S - 0.5f, (y + 0.5f) * h / S - 0.5f) - mean[ch]) / sd[ch];
+  }
+  auto r = runModel(model, {{"pixel_values", {{1, 3, S, S}, in.data()}}}, {"predicted_depth"});
+  const auto &o = r[0];
+  if (o.size() < (size_t)S * S) throw std::runtime_error("depth model gave a short answer");
+  float lo = o[0], hi = o[0];
+  for (size_t i = 0; i < (size_t)S * S; ++i) { lo = std::min(lo, o[i]); hi = std::max(hi, o[i]); }
+  const float k = hi > lo ? 1.f / (hi - lo) : 0.f;
+  std::vector<float> d((size_t)S * S), t((size_t)S * S);
+  for (size_t i = 0; i < d.size(); ++i) d[i] = (o[i] - lo) * k;
+  const int R = 2;   // small box blur, two passes
+  for (int pass = 0; pass < 2; ++pass) {
+    for (int y = 0; y < S; ++y) for (int x = 0; x < S; ++x) {
+      float a = 0; int n = 0;
+      for (int dx = -R; dx <= R; ++dx) { int xx = std::min(S - 1, std::max(0, x + dx)); a += d[(size_t)y * S + xx]; ++n; }
+      t[(size_t)y * S + x] = a / n; }
+    for (int y = 0; y < S; ++y) for (int x = 0; x < S; ++x) {
+      float a = 0; int n = 0;
+      for (int dy = -R; dy <= R; ++dy) { int yy = std::min(S - 1, std::max(0, y + dy)); a += t[(size_t)yy * S + x]; ++n; }
+      d[(size_t)y * S + x] = a / n; }
+  }
+  std::vector<uint8_t> g((size_t)S * S);
+  for (size_t i = 0; i < g.size(); ++i) g[i] = (uint8_t)std::lround(std::min(1.f, std::max(0.f, d[i])) * 255.f);
+  auto png = encodePNG(g, S, S, 1);
+  return base64_encode(std::string(png.begin(), png.end()));
+}
+
 }  // namespace easel_seg

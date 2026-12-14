@@ -867,6 +867,20 @@ static void registerPoseEndpoint(httplib::Server &svr) {
   });
 }
 
+// POST /depth {"image": b64, "model": path, "size": 392} -> {"depth": gray PNG b64}  (Easel 1.96)
+static void registerDepthEndpoint(httplib::Server &svr) {
+  svr.Post("/depth", [](const httplib::Request &request, httplib::Response &res) {
+    try {
+      auto json = nlohmann::json::parse(request.body);
+      auto png = easel_seg::depthPng(json.at("image").get<std::string>(), json.at("model").get<std::string>(), json.value("size", 392));
+      res.set_content(nlohmann::json({{"depth", png}}).dump(), "application/json");
+    } catch (const std::exception &e) {
+      res.status = 400;
+      res.set_content(nlohmann::json({{"error", e.what()}}).dump(), "application/json");
+    }
+  });
+}
+
 // POST /embed {"image": b64, "model": path} -> {"embedding": [512 floats, unit length]}
 static void registerEmbedEndpoint(httplib::Server &svr) {
   svr.Post("/embed", [](const httplib::Request &request, httplib::Response &res) {
@@ -1213,6 +1227,7 @@ int main(int argc, char **argv) {
   registerDetectEndpoint(svr);
   registerEmbedEndpoint(svr);
   registerPoseEndpoint(svr);
+  registerDepthEndpoint(svr);
   g_easel_make_t2i = [](const std::string &a, const std::string &b) { easel_sdxl::makeT2iUnet(a, b); };
   if (text_encoder) registerTokenizeEndpoint(svr, text_encoder.get());
 
