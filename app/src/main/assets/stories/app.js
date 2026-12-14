@@ -975,12 +975,16 @@ function progressPct(msg) {
   const frac = m ? Math.min(1, +m[1] / Math.max(1, +m[2])) : 0;
   if (/^Face/i.test(msg)) return Math.round(90 + 10 * frac);
   if (/Fixing a face/i.test(msg)) return 90;
-  if (/^Painting/i.test(msg)) return Math.round(10 + 80 * frac);
+  // 1.92: the scene is 10-60 %, the pass for each person 60-88 %, faces 90-100 %
+  if (/\(person \d+ of \d+\)/i.test(msg)) { const q = /person (\d+) of (\d+)/i.exec(msg); return Math.round(60 + 28 * (q[1] - 1) / Math.max(1, +q[2])); }
+  if (/^Person/i.test(msg)) return Math.round(60 + 28 * frac / 2);
+  if (/^Painting/i.test(msg)) return Math.round(10 + 50 * frac);
   if (/Loading/i.test(msg)) return 8;
   if (/Starting/i.test(msg)) return 3;
   return 1;
 }
 function friendlyMsg(msg) {
+  if (/^Person|\(person \d+ of \d+\)/i.test(msg)) { const m = /person (\d+) of (\d+)/i.exec(msg); return m ? `Painting each person (${m[1]} of ${m[2]})` : 'Painting each person'; }
   if (/^Painting/i.test(msg)) return 'Painting';
   if (/^Face|Fixing a face/i.test(msg)) return 'Fixing faces';
   if (/Loading/i.test(msg)) return msg.replace(/^Loading /, 'Loading model ');
@@ -1055,7 +1059,11 @@ function findTurn(turnId) {
   return null;
 }
 
+// 1.92: turns whose picture is being painted now. Opening a story again (for example after Settings) started a second
+// job for the same picture, which repainted it from the start after the first one finished.
+const picRunning = new Set();
 function queueTurnPic(turnId, redo = false, init = null) {
+  if (picRunning.has(turnId) && !redo && !init) return;
   const found = findTurn(turnId); if (!found) return;
   const { g, t } = found;
   const ver = cur(t); if (!ver || !ver.tags) return;
@@ -1082,16 +1090,18 @@ function queueTurnPic(turnId, redo = false, init = null) {
   const cp = castPicFor(Object.assign({}, w, { castPics: Object.assign({}, w.castPics || {}, g.castPics || {}) }), ver.focus);
   if (cp && !(init && init.edit)) { payload.cast_pic = cp.file; payload.cast_creature = !!cp.creature; }
   state.world = prevWorld;
+  picRunning.add(turnId);
   paintJob(payload, (msg, pct) => { if (t.versions[vIndex] === ver) { ver.pic = { status: 'painting', msg, pct, file: oldFile }; renderPic(t); } },
     `Turn ${g.turns.indexOf(t) + 1} picture`)
     .then(r => {
       if (r.note) toast(r.note);
       ver.pic = { status: 'done', file: r.file, model: r.model_name || r.model, seed: r.seed, seconds: r.seconds, prompt: r.prompt,
-        negative: r.negative, steps: r.steps, cfg: r.cfg, scheduler: r.scheduler, loras: r.loras, people: r.people || [], timing: r.timing || '' };
+        negative: r.negative, steps: r.steps, cfg: r.cfg, scheduler: r.scheduler, loras: r.loras, people: r.people || [], timing: r.timing || '', shows: r.shows || [] };
       if (!w.model && r.model && !w.imageModel) updateWorld(w.id, { model: r.model });   // one model per world keeps the look
     })
     .catch(e => { ver.pic = { status: 'error', msg: e.message, file: oldFile }; })
     .finally(() => {
+      picRunning.delete(turnId);
       const live = state.game && state.game.id === g.id ? state.game : g;
       if (live !== g) { const lt = live.turns.find(x => x.id === t.id); if (lt && lt.versions[vIndex]) lt.versions[vIndex].pic = ver.pic; }
       saveGame(live);
@@ -1248,7 +1258,7 @@ function renderPic(t) {
   const shape = (state.world && state.world.shape) || 'wide';
   const img = p.file ? `<img src="${picUrl(p.file)}" alt="">` : '';
   if (p.status === 'done') {
-    slot.innerHTML = `<div class="pic ${shape}">${img}</div>`;
+    slot.innerHTML = `<div class="pic ${shape}">${img}</div><div class="pic-cap">${esc(picCaption(v, p))}</div>`;
     slot.querySelector('img').onclick = () => openViewer(t);
     { const im = slot.querySelector('img'), fit = () => { if (im.naturalWidth) im.parentElement.style.aspectRatio = im.naturalWidth + ' / ' + im.naturalHeight; };
       if (im.complete) fit(); else im.addEventListener('load', fit, { once: true }); }
@@ -1260,6 +1270,15 @@ function renderPic(t) {
     const pct = p.pct || 0;
     slot.innerHTML = `<div class="pic ${shape}">${img}<div class="pic-wait" style="${p.file ? 'background:rgba(247,236,214,.75)' : ''}"><div class="spinner"></div><span>${esc(p.status === 'queued' ? 'Picture waiting its turn' : `${friendlyMsg(p.msg)} · ${pct}%`)}</span>${p.status === 'queued' ? '' : `<div class="bar"><div class="fill" style="width:${pct}%"></div></div>`}</div></div>`;
   }
+}
+
+// 1.92: what the picture shows, as Infinite Worlds does: the people in it, else the place
+function picCaption(v, p) {
+  let names = (p && p.shows) || [];
+  if (!names.length && v && v.focus && !/^scene$/i.test(v.focus)) names = [/^hero$/i.test(v.focus) ? (state.world && state.world.hero) || 'You' : v.focus];
+  const place = String((v && v.place) || (v && v.state && v.state.place) || '').split(/\s[–-]\s|,/)[0].trim();
+  if (names.length) return '👤 ' + (names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0]);
+  return place ? '🏞 ' + place : '🏞 The scene';
 }
 
 function switchVersion(t, d) {

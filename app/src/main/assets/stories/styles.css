@@ -279,3 +279,6 @@ canvas.live { position: absolute; inset: 0; width: 100%; height: 100%; pointer-e
 
 /* 1.77: the progress bar at the top no longer covers the first row of a list or the first lines of a story */
 body.has-painting .home-main, body.has-painting .feed { padding-top: 62px; }
+
+/* 1.92: who or what the story picture shows */
+.pic-cap { font-size: 13px; color: #7a6a52; padding: 6px 4px 0; }

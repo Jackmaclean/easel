@@ -1024,6 +1024,10 @@ object EaselStoryEngine {
             .put("steps", steps).put("cfg", cfg.toDouble()).put("scheduler", sch)
             .put("loras", JSONArray(loras.let { a -> (0 until a.length()).map { a.getJSONObject(it).optString("name") } }))
             .put("people", JSONArray(peopleBoxes.map { JSONArray(it.map { v -> v.toDouble() }) }))
+            .put("shows", JSONArray(runCatching {   // 1.92: who the picture shows, for the caption under it
+                val heroName = w.optString("hero").takeIf { it.length > 2 && it.lowercase() !in setOf("you", "the player") }
+                pickPeople(w, tags, req.optString("focus")).first.keys.map { if (it == "hero") heroName ?: "You" else it }
+            }.getOrElse { emptyList() }))
             .put("note", editNote)
     }
 
