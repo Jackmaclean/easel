@@ -842,7 +842,14 @@ class RelayBridgeService : Service() {
                     try {
                         val pb = ProcessBuilder(listOf(exe.absolutePath, "--convert", md.absolutePath)).apply {
                             directory(java.io.File(applicationInfo.nativeLibraryDir)); redirectErrorStream(true)
-                            environment()["LD_LIBRARY_PATH"] = listOf(applicationInfo.nativeLibraryDir, "/system/lib64", "/vendor/lib64").joinToString(":")
+                            // 1.88: same library folders as the picture engine, so the graphics chip driver can load
+                            val libs = mutableListOf(applicationInfo.nativeLibraryDir, "/system/lib64", "/vendor/lib64", "/vendor/lib64/egl")
+                            runCatching {
+                                val mali = java.io.File("/system/vendor/lib64/egl/libGLES_mali.so")
+                                if (mali.exists()) { val parts = mali.canonicalPath.split("/"); parts.getOrNull(parts.size - 2)?.let { soc -> libs.add("/vendor/lib64/$soc"); libs.add("/vendor/lib64/egl/$soc") } }
+                            }
+                            environment()["LD_LIBRARY_PATH"] = libs.distinct().joinToString(":")
+                            r.put("lib_path", libs.distinct().joinToString(":"))
                         }
                         val proc = pb.start()
                         val lines = java.util.Collections.synchronizedList(ArrayList<String>())

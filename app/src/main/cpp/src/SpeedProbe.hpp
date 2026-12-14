@@ -34,7 +34,7 @@ inline void runOne(const std::string &dir, const std::string &mode) {
     config.type = MNN_FORWARD_OPENCL;
     int m = mode.find("image") != std::string::npos ? MNN_GPU_MEMORY_IMAGE : MNN_GPU_MEMORY_BUFFER;
     m |= mode.find("notune") != std::string::npos ? MNN_GPU_TUNING_NONE : MNN_GPU_TUNING_FAST;
-    config.mode = m; config.numThread = m;
+    config.mode = m;  // mode and numThread share one field in MNN
     net->setCacheFile((dir + "/probe_" + mode + ".mnnc").c_str());
   }
   net->setSessionMode(MNN::Interpreter::Session_Resize_Defer);
@@ -49,6 +49,10 @@ inline void runOne(const std::string &dir, const std::string &mode) {
   float mem = 0; net->getSessionInfo(session, MNN::Interpreter::MEMORY, &mem);
   std::cout << "PROBE mode=" << mode << " load_s=" << (t1 - t0) << " resize_s=" << (t2 - t1) << " backend_used=" << used[0]
             << " (0=processor, 3=graphics chip) session_mb=" << mem << std::endl;
+  if (config.type == MNN_FORWARD_OPENCL && used[0] != MNN_FORWARD_OPENCL) {
+    // 1.88: the driver did not load. Do not time the processor fallback under a graphics chip name.
+    std::cout << "PROBE mode=" << mode << " result=graphics_chip_not_available" << std::endl; return;
+  }
   if (config.type == MNN_FORWARD_OPENCL) net->updateCacheFile(session);
   std::mt19937 rng(7); std::normal_distribution<float> nd(0.f, 1.f);
   for (int run = 0; run < 2; ++run) {
