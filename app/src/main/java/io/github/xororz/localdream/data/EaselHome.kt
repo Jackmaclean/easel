@@ -60,7 +60,8 @@ object EaselHome {
     @Volatile private var busyUntil = 0L
     fun busy() = System.currentTimeMillis() < busyUntil
     fun busyMinutesLeft() = ((busyUntil - System.currentTimeMillis()) / 60_000L + 1).coerceAtLeast(0)
-    fun markBusy(c: Context) { val m = prefs(c).getInt("skip_minutes", 15); if (m > 0) busyUntil = System.currentTimeMillis() + m * 60_000L }
+    // 1.93: default 0 = never skip (the user wants the home server whenever it is detected).
+    fun markBusy(c: Context) { val m = prefs(c).getInt("skip_minutes", 0); if (m > 0) busyUntil = System.currentTimeMillis() + m * 60_000L }
     fun clearBusy() { busyUntil = 0L }
 
     @Volatile private var detectedOk = false
