@@ -896,6 +896,7 @@ class RelayBridgeService : Service() {
                 // the engine must not be painting with this model while its weights are replaced
                 runCatching { startService(android.content.Intent(this@RelayBridgeService, BackendService::class.java).setAction(BackendService.ACTION_STOP)) }
                 Thread.sleep(3000)
+                EaselSdxlImport.ensureRecipe(this@RelayBridgeService, md)   // the LoRA step needs the recipe (normally placed when the engine starts)
                 java.io.File(md, "bake_lora.txt").writeText(lora.absolutePath + "\n" + weight + "\n")
                 val pb = ProcessBuilder(listOf(exe.absolutePath, "--convert", md.absolutePath)).apply {
                     directory(java.io.File(applicationInfo.nativeLibraryDir)); redirectErrorStream(true)
