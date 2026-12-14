@@ -831,6 +831,11 @@ class RelayBridgeService : Service() {
             .put("hardware", android.os.Build.HARDWARE).put("ram_total_mb", mi.totalMem / 1_000_000).put("ram_free_mb", mi.availMem / 1_000_000)
             .put("cores", Runtime.getRuntime().availableProcessors())
         val results = org.json.JSONArray()
+        // 1.89: output of a test that did not end (crash, or Android restarted Easel) is still in this file
+        val keep = java.io.File(md, "probe_out.txt")
+        if (keep.exists()) { out.put("output_of_unfinished_earlier_test", org.json.JSONArray(keep.readLines().takeLast(60))); keep.delete() }
+        java.io.File(md, "probe.txt").delete()
+        if (modes == listOf("read_last")) return null to out
         val exe = java.io.File(applicationInfo.nativeLibraryDir, "libstable_diffusion_core.so")
         EaselEngine.use(EaselEngine.CLAUDE) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -862,7 +867,7 @@ class RelayBridgeService : Service() {
                         r.put("other_output", lines.filterNot { it.startsWith("PROBE") }.takeLast(12).joinToString(" | ").takeLast(1500))
                     } catch (e: Exception) { r.put("error", e.message) }
                     finally {
-                        java.io.File(md, "probe.txt").delete()
+                        java.io.File(md, "probe.txt").delete(); keep.delete()
                         md.listFiles { f -> f.name.startsWith("probe_") && f.name.endsWith(".mnnc") }?.forEach { it.delete() }
                     }
                     results.put(r)
