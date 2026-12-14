@@ -243,7 +243,7 @@ object EaselStoryEngine {
         }
         val sampling = JSONObject().put("temperature", 0.8).put("top_k", 40).put("penalty", 1.12)
         val tier = req.optString("llm", "best")
-        val raw = EaselLlm.chat(c, sys, user, maxTokens = 560, timeoutSec = limit(c, tier, 360), greedy = false, sampling = sampling, tier = tier)
+        val raw = EaselLlm.chat(c, sys, user, maxTokens = 560, timeoutSec = limit(c, tier, 360), greedy = false, sampling = sampling, tier = tier, slot = 0)
             ?: throw IllegalStateException(when {
                 EaselLlm.lastBy.contains("there but gave no answer") -> "The home server is there but gave no answer. Try again."
                 EaselLlm.lastBy.contains("too busy") -> "The home server is too busy to answer, and there is no story AI on the phone. Get the phone story AI in Settings, or try again later."
@@ -251,7 +251,14 @@ object EaselStoryEngine {
                 else -> "The story AI did not answer. Try again." })
         val out = parse(raw)
         if (out.optString("narrative").isBlank()) throw IllegalStateException("The story AI gave an empty turn. Try again.")
-        out.put("by", EaselLlm.lastBy)      // who wrote the turn: the page says so when the home server was not detected
+        val by = EaselLlm.lastBy
+        // 1.91: the turn is checked against the world's hard facts and rewritten when it breaks one (setting, on by default)
+        if (facts.isNotBlank() && req.optJSONObject("story_settings")?.optBoolean("fact_check", true) != false && by == "home server") {
+            runCatching { factCheck(c, facts, out.optString("narrative")) }.getOrNull()?.let { (fact, fixed) ->
+                out.put("narrative", fixed); out.put("fact_fix", fact)
+            }
+        }
+        out.put("by", by)      // who wrote the turn: the page says so when the home server was not detected
         if (out.optString("picture").isBlank()) pictureTags(c, out.optString("narrative"))?.let { out.put("picture", it) }
         if ((out.optJSONArray("choices")?.length() ?: 0) == 0) {
             out.put("choices", JSONArray(listOf("Look around carefully", "Talk to someone nearby", "Try something bold")))
@@ -277,6 +284,33 @@ object EaselStoryEngine {
         val out = raw.lineSequence().map { it.trim() }.filter { it.startsWith("-") && it.length > 6 }.take(12).joinToString("\n")
         if (out.isNotBlank()) prefs.edit().putString(key, out).apply()
         return out
+    }
+
+    /**
+     * 1.91: checks one turn against the world's hard facts. Returns (broken fact, rewritten story text) when a fact is broken,
+     * null when the turn keeps every fact or the check gives no clear answer.
+     */
+    fun factCheck(c: Context, facts: String, narrative: String): Pair<String, String>? {
+        if (narrative.isBlank()) return null
+        val sys = "You check one turn of an interactive story against fixed facts of its world. " +
+            "If the turn breaks none of the facts, answer only: OK\n" +
+            "If it breaks a fact, answer on the first line: BROKEN: <the fact>\n" +
+            "Then write the whole story text again so that it keeps every fact. Keep the same events, the same length, " +
+            "the same style, and the player as \"you\". Only the story text, no notes."
+        val user = "FACTS:\n$facts\n\nTURN:\n$narrative"
+        val raw = EaselLlm.chat(c, sys, user, maxTokens = 700, timeoutSec = 300, greedy = true) ?: return null
+        return parseFactCheck(raw, narrative)
+    }
+
+    fun parseFactCheck(raw: String, narrative: String): Pair<String, String>? {
+        val t = raw.trim()
+        if (!t.uppercase().startsWith("BROKEN")) return null
+        val fact = t.lineSequence().first().substringAfter(':', "").trim().trim('"', '.', ' ').take(160)
+        val fixed = t.lines().drop(1).joinToString("\n").trim()
+            .removePrefix("STORY:").trim()
+        // a short or empty rewrite is not used: the original turn stays
+        if (fact.isEmpty() || fixed.length < narrative.length * 0.5) return null
+        return fact to fixed
     }
 
     /** Summary AI: folds the older turns into a short summary (Infinite Worlds does this every 6 turns from turn 8). */

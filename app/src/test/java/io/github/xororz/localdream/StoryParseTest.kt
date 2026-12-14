@@ -6,6 +6,17 @@ import org.junit.Test
 import org.junit.Assert.*
 
 class StoryParseTest {
+    @Test fun factCheckAnswers() {
+        val n = "Coffey looks up at you and says, \"Welcome back.\" She pours you a drink and waits."
+        assertNull(EaselStoryEngine.parseFactCheck("OK", n))
+        assertNull(EaselStoryEngine.parseFactCheck("ok.", n))
+        assertNull(EaselStoryEngine.parseFactCheck("BROKEN: Coffey is mute\n", n))       // no rewrite: keep the turn
+        assertNull(EaselStoryEngine.parseFactCheck("BROKEN: Coffey is mute\nShe nods.", n)) // too short: keep the turn
+        val r = EaselStoryEngine.parseFactCheck("BROKEN: Coffey is mute.\nCoffey looks up at you and signs a welcome with her hands. She pours you a drink and waits.", n)
+        assertEquals("Coffey is mute", r!!.first)
+        assertTrue(r.second.startsWith("Coffey looks up at you and signs"))
+    }
+
     @Test fun parsesBadSmallModelAnswer() {
         val raw = """
 CPU Group: [ 0 1 2 3 ], 820000 - 1950000

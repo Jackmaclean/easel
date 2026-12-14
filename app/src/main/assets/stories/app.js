@@ -889,6 +889,7 @@ async function runTurn({ opening = false, action = '', note = '', regenTurnId = 
     else if (r.by && r.by.indexOf('too busy') >= 0) toast('The home server is too busy. The story AI on the phone wrote this turn.');
     const st = clone(before);
     const changes = [];
+    if (r.fact_fix) changes.push('Rewritten to keep a fact: ' + r.fact_fix);
     for (const [k, v] of Object.entries(r.new_cast || {})) if (!st.cast[k]) { st.cast[k] = v; changes.push('New: ' + k); }
     const evolve = [];
     for (const [k, v] of Object.entries(r.changed || {})) {
@@ -1455,6 +1456,7 @@ function openSettings() {
   const sto = state.prefs.story || {};
   $('s-system').value = sto.system || st.default_system || '';
   $('s-opening').value = sto.opening || st.default_opening || '';
+  $('s-fact-check').checked = sto.fact_check !== false;
   $('s-adults').textContent = st.adults_rule ? `Always added after your instructions: "${st.adults_rule}"` : '';
   renderLlmList();
   show('screen-settings');
@@ -1585,6 +1587,7 @@ function saveSettings() {
   state.prefs.story = {
     system: sys === (st.default_system || '').trim() ? '' : sys,
     opening: op === (st.default_opening || '').trim() ? '' : op,
+    fact_check: $('s-fact-check').checked,
   };
   state.prefs.living = $('s-living').checked;
   state.prefs.livingStrength = parseFloat($('s-living-k').value) || 1;

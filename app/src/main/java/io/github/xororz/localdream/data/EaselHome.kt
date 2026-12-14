@@ -121,7 +121,7 @@ object EaselHome {
 
     fun save(c: Context, url: String, key: String, model: String, on: Boolean) {
         prefs(c).edit().putString("url", url.trim()).putString("key", key.trim()).putString("model", model.trim()).putBoolean("on", on).apply()
-        forget(); clearBusy(); detectedAt = 0L   // saving the settings makes Easel try the home server again at once
+        forget(); clearBusy(); detectedAt = 0L; slotsKnown = -1   // saving the settings makes Easel try the home server again at once
     }
 
     /** Settings for the page (the key is never sent back, only whether one is set). */
@@ -138,13 +138,35 @@ object EaselHome {
     }
 
     /** One chat answer from the server, or null when it cannot be reached or fails. */
-    fun chat(c: Context, system: String, user: String, maxTokens: Int, timeoutSec: Long, greedy: Boolean, sampling: JSONObject?): String? {
+    @Volatile private var slotsKnown = -1
+    @Volatile private var slotsAt = 0L
+    /** 1.91: how many answer slots the home server has (llama-server /props). Asked at most once in 10 minutes. */
+    fun slots(c: Context): Int {
+        if (slotsKnown >= 0 && System.currentTimeMillis() - slotsAt < 600_000) return slotsKnown
+        slotsKnown = try {
+            val conn = open(c, "/props", 2500, 4000)
+            if (conn.responseCode in 200..299) JSONObject(conn.inputStream.bufferedReader().readText()).optInt("total_slots", 1) else 1
+        } catch (e: Exception) { 1 }
+        slotsAt = System.currentTimeMillis()
+        return slotsKnown
+    }
+
+    /**
+     * slot: 1.91. With two slots on the home server, story turns always use slot 0 and every other job uses slot 1, so the
+     * long world text of a story stays read in slot 0 and the next turn reads only the new part. With one slot, every
+     * short job between two turns pushed the world text out, and each turn read about 3000 tokens again.
+     */
+    fun chat(c: Context, system: String, user: String, maxTokens: Int, timeoutSec: Long, greedy: Boolean, sampling: JSONObject?, slot: Int = 1): String? {
         if (!enabled(c)) return null
         return try {
             val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", system))
                 .put(JSONObject().put("role", "user").put("content", user))
             val req = JSONObject().put("model", model(c).ifEmpty { "local" }).put("messages", msgs)
                 .put("max_tokens", maxTokens).put("stream", false)
+                // 1.91: no hidden "thinking" text before the answer (Qwen3 thinks by default; that costs time and tokens)
+                .put("chat_template_kwargs", JSONObject().put("enable_thinking", false))
+                .put("cache_prompt", true)
+            if (slots(c) >= 2) req.put("id_slot", if (slot == 0) 0 else 1)
             if (greedy) req.put("temperature", 0.0)
             else {
                 req.put("temperature", sampling?.optDouble("temperature", 0.8) ?: 0.8)
