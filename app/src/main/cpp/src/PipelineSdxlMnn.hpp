@@ -21,7 +21,11 @@ class PipelineSdxlMnn : public PipelineSdxl {
     // Easel: on Tensor G4 (Mali-G715) the OpenCL SDXL UNet fails with CL error -36
     // (queue lost) and kills the engine, so SDXL runs on CPU unless a "gpu_ok" file
     // is put in the model folder.
-    gpu_ok_ = std::ifstream(model_dir_ + "/gpu_ok").good();
+    // Easel 1.98: SDXL on the graphics chip does not work on the Pixel 9 Pro XL (Tensor G4, Mali): the 1.89/1.90 speed
+    // test gave all-zero output, OpenCL error -36 on every operation, and a crash on the second step. Some ready-made
+    // packages (for example the WaiIllustrious zip) carry a "gpu_ok" file, which made the engine try the graphics chip
+    // and crash. Only Easel's own marker "gpu_ok_easel" (written after a passing test) turns the graphics chip on now.
+    gpu_ok_ = std::ifstream(model_dir_ + "/gpu_ok_easel").good();
     if (!lowram_) loadClipsIfNeeded();
     return true;
   }

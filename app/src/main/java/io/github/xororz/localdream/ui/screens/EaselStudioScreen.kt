@@ -478,7 +478,9 @@ fun EaselStudioScreen(
                     // GPU failed: try once more on the CPU and stay on the CPU for this session
                     gpu = false
                     note = "The GPU failed (${end.message}). Trying again on the CPU (slower)…"
-                    val again = runPassLocked(src0, mask0, str0, text, seed, soft, neg, ctrl, connRetry = false)
+                    // 1.98: a GPU failure often restarts the engine; the CPU try waits for it (before, it failed at once
+                    // with "The engine did not answer")
+                    val again = runPassLocked(src0, mask0, str0, text, seed, soft, neg, ctrl, connRetry = true)
                     if (again != null) note = "Running on the CPU for now: the GPU failed on this job."
                     else gpu = true
                     again
