@@ -805,9 +805,16 @@ object EaselStoryEngine {
                     }
                     if (editText.isNotEmpty()) {
                         progress("Reading the instruction")
-                        val ep = withContext(Dispatchers.IO) { EaselEdit.plan(c, editText) }
-                        editNote = "Edit: ${ep.op}" + (if (ep.target.isNotBlank()) " · ${ep.target}" else "") + (if (ep.paint.isNotBlank()) " → ${ep.paint}" else "")
-                        val found = if (ep.op == "style") null else withContext(Dispatchers.IO) { EaselEdit.find(c, backend, fitted, editText, ep, progress) }
+                        val ep0 = withContext(Dispatchers.IO) { EaselEdit.plan(c, editText) }
+                        editNote = "Edit: ${ep0.op}" + (if (ep0.target.isNotBlank()) " · ${ep0.target}" else "") + (if (ep0.paint.isNotBlank()) " → ${ep0.paint}" else "")
+                        val found = if (ep0.op == "style") null else withContext(Dispatchers.IO) { EaselEdit.find(c, backend, fitted, editText, ep0, progress) }
+                        // 2.7: a thing on a person (a cast, glasses, a logo on a shirt) is repainted as what is under it, not erased
+                        val under = if (found != null && ep0.op == "remove") withContext(Dispatchers.IO) {
+                            progress("Checking what is under it")
+                            runCatching { EaselEdit.underFill(c, backend, fitted, found.mask, ep0.under.ifBlank { null }) }.getOrNull()
+                        } else null
+                        val ep = if (under != null) ep0.copy(op = "edit", paint = under) else ep0
+                        if (under != null) editNote += " (on a person: painting what is under it: $under)"
                         found?.box?.let { fb -> editNote += " @[${fb.x1.toInt()},${fb.y1.toInt()},${fb.x2.toInt()},${fb.y2.toInt()}] of ${width}x$height" }
                         editNote += if (ep.byModel) " (read by the ${io.github.xororz.localdream.data.EaselLlm.lastBy})" else " (read by the rule reader: no language model answered)"
                         when {

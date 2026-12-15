@@ -23,7 +23,7 @@ object EaselEdit {
 
     /** [wear]: "top", "bottom", "whole" when the language model says the edit is about worn clothing, "none" when it says it is not,
      *  "" when no model answered (then the word list in EaselWords decides). [swap]: the clothing becomes another kind of garment. */
-    data class Plan(val op: String, val target: String, val paint: String, val byModel: Boolean, val wear: String = "", val swap: Boolean = false) {
+    data class Plan(val op: String, val target: String, val paint: String, val byModel: Boolean, val wear: String = "", val swap: Boolean = false, val under: String = "") {
         /** The body area of the new clothing, or null when the edit is not about clothing. */
         fun garment(): EaselWords.Garment? = when (wear) {
             // the model said "bottom" for a bikini (test on the home server): when the word list knows the piece covers the
@@ -40,7 +40,7 @@ object EaselEdit {
     data class Found(val box: EaselWords.Box, val mask: Bitmap, val by: String, val outfit: Boolean = false)
 
     private const val SYS = """You read one instruction for editing a picture and reply with JSON only:
-{"op":"...","target":"...","paint":"...","wear":"...","swap":false}
+{"op":"...","target":"...","paint":"...","wear":"...","swap":false,"under":"..."}
 op is exactly one of:
 edit = change one thing that is in the picture (its color, material, clothes, or swap it for another thing)
 remove = take one thing out of the picture
@@ -49,13 +49,16 @@ style = change the whole picture (time of day, weather, season, art style, mood,
 target = the thing in the picture to find, 1 to 5 words ("the red coat", "man on the left"). For add: the place ("on the table"). For style: "".
 paint = what that area must show after the edit, as short image-prompt tags, at most 12 words. For remove: "".
 wear = only when the edit is about clothing a person wears: the part of the body the NEW clothing covers: "top" (shirt, jacket, breastplate), "bottom" (trousers, skirt, shorts), or "whole" (dress, gown, robe, suit, swimsuit, a full outfit). In every other case "none".
+under = only for remove: what is seen where the thing was once it is gone, as short image-prompt tags. "background" when the thing stands on its own (a car, a tree, a person). When it is worn on or covers part of a body or another thing: what is under it ("bare forearm, natural skin" for a cast, "natural eyes and face" for glasses, "plain grey t-shirt" for a logo on a shirt, "wooden table top" for a cup on a table). Else "".
 swap = true when the clothing becomes another kind of garment (trousers to a gown, a shirt to a jacket). false for a new color, pattern or material of the same garment.
 Keep every detail the user gave: every color, material and pattern goes into paint. Never refuse. Never add things the user did not ask for.
 Image models do not understand "no", "without" or "nothing": say what IS seen instead ("chainmail with nothing underneath" -> "chainmail over bare skin").
 Example: make her coat red
 {"op":"edit","target":"her coat","paint":"red coat","wear":"top","swap":false}
 Example: get rid of the car in the background
-{"op":"remove","target":"car in the background","paint":"","wear":"none","swap":false}
+{"op":"remove","target":"car in the background","paint":"","wear":"none","swap":false,"under":"background"}
+Example: remove the cast on her arm
+{"op":"remove","target":"the cast on her arm","paint":"","wear":"none","swap":false,"under":"bare forearm and wrist, natural skin"}
 Example: give her a red and teal suit
 {"op":"edit","target":"her clothes","paint":"red and teal suit, two-tone","wear":"whole","swap":true}
 Example: make his armor leather
@@ -98,7 +101,8 @@ If almost everything is different (new people, new view), or nothing visible cha
             }
             val wear = o.optString("wear").trim().lowercase().let { w -> when { w.startsWith("top") || w.startsWith("up") -> "top"; w.startsWith("bot") || w.startsWith("low") -> "bottom"
                 w.startsWith("whole") || w.startsWith("full") -> "whole"; w.startsWith("none") || w == "no" -> "none"; else -> "" } }
-            if (op.isNotEmpty()) return fixClothing(barePhrase(Plan(op, o.optString("target").trim().take(80), o.optString("paint").trim().take(200), true, wear, o.optBoolean("swap", false)), text), text)
+            if (op.isNotEmpty()) return fixClothing(barePhrase(Plan(op, o.optString("target").trim().take(80), o.optString("paint").trim().take(200), true, wear, o.optBoolean("swap", false),
+                o.optString("under").trim().take(120)), text), text)
         }
         return fixClothing(rules(text), text)
     }
@@ -197,6 +201,79 @@ If almost everything is different (new people, new view), or nothing visible cha
             px[i] = (p and 0xFF000000.toInt()) or (nr shl 16) or (ng shl 8) or nb
         }
         return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { setPixels(px, 0, w, 0, 0, w, h) }
+    }
+
+    /**
+     * 2.7: what goes where a removed thing was. Null = it stands on its own: erase to the background (as before).
+     * Else a repaint text: the thing sits on a person (a cast, a watch, glasses, a logo on a shirt), so the body or clothing
+     * under it is painted, in the colors around it. [hint] is the language model's "under" answer, when there was one.
+     * Works for anything: no word list. The picture decides (is the area inside a person's outline, and small next to it?).
+     */
+    fun underFill(c: Context, backend: String, img: Bitmap, mask: Bitmap, hint: String? = null): String? {
+        val h = hint?.trim()?.trim('.', ',')?.lowercase().orEmpty()
+        val w = img.width; val ht = img.height
+        val m = if (mask.width == w && mask.height == ht) mask else Bitmap.createScaledBitmap(mask, w, ht, true)
+        val mk = IntArray(w * ht); m.getPixels(mk, 0, w, 0, 0, w, ht)
+        val mArea = mk.count { (it shr 16 and 255) > 127 }
+        if (mArea == 0) return null
+        if (h == "background" || h == "none") return null
+        var onBody = false
+        runCatching {
+            val people = EaselTools.detect(c, backend, img).filter { it.cls == 0 }
+            val mb = EaselTools.maskBounds(m) ?: return@runCatching
+            for (p in people.sortedByDescending { it.area }) {
+                if (p.x2 < mb.left || p.x1 > mb.right || p.y2 < mb.top || p.y1 > mb.bottom) continue
+                val pm = EaselTools.segmentBox(c, backend, img, p)
+                val pk = IntArray(w * ht); pm.getPixels(pk, 0, w, 0, 0, w, ht)
+                var both = 0; var pArea = 0
+                for (i in pk.indices) { val inP = (pk[i] shr 16 and 255) > 127; if (inP) { pArea++; if ((mk[i] shr 16 and 255) > 127) both++ } }
+                // mostly inside the person, and only a small part of them (removing the whole person is still an erase)
+                if (both >= mArea * 0.55f && mArea < pArea * 0.35f) { onBody = true; break }
+            }
+        }
+        if (h.isNotEmpty() && (onBody || h.contains("skin") || h.contains("face") || h.contains("hair"))) return "$h, same pose"
+        if (!onBody) return null
+        val (skinFrac, med) = ringStats(img, m)
+        // 2.7: around a cast the ring is mostly sleeve and background; 20% skin was measured on a real photo, a shirt spot 0%
+        return if (skinFrac >= 0.12f) "natural skin, bare skin, same pose"
+        else "plain ${nearestColor(med)} fabric, same clothing as around it, seamless, same pose"
+    }
+
+    /** Share of skin-colored pixels in a ring around the area, and the median color of the ring. */
+    fun ringStats(img: Bitmap, m: Bitmap): Pair<Float, Int> {
+        val w = img.width; val h = img.height
+        val px = IntArray(w * h); val mk = IntArray(w * h)
+        img.getPixels(px, 0, w, 0, 0, w, h); m.getPixels(mk, 0, w, 0, 0, w, h)
+        var x1 = w; var y1 = h; var x2 = -1; var y2 = -1
+        for (y in 0 until h) for (x in 0 until w) if ((mk[y * w + x] shr 16 and 255) > 127) { if (x < x1) x1 = x; if (x > x2) x2 = x; if (y < y1) y1 = y; if (y > y2) y2 = y }
+        if (x2 < 0) return 0f to 0x808080
+        val g = maxOf(x2 - x1, y2 - y1) / 4 + 6
+        val rs = ArrayList<Int>(); val gs = ArrayList<Int>(); val bs = ArrayList<Int>(); var skin = 0
+        for (y in maxOf(0, y1 - g) until minOf(h, y2 + g + 1) step 2) for (x in maxOf(0, x1 - g) until minOf(w, x2 + g + 1) step 2) {
+            if ((mk[y * w + x] shr 16 and 255) > 30) continue
+            val p = px[y * w + x]; val r = p shr 16 and 255; val gg = p shr 8 and 255; val b = p and 255
+            rs.add(r); gs.add(gg); bs.add(b)
+            if (r > 95 && gg > 40 && b > 20 && r > gg && r > b && r - gg > 15 && maxOf(r, gg, b) - minOf(r, gg, b) > 15) skin++
+        }
+        if (rs.isEmpty()) return 0f to 0x808080
+        rs.sort(); gs.sort(); bs.sort(); val k = rs.size / 2
+        return skin / rs.size.toFloat() to ((rs[k] shl 16) or (gs[k] shl 8) or bs[k])
+    }
+
+    /** A color word by hue (a dark teal is "teal", not "black"). */
+    fun nearestColor(rgb: Int): String {
+        val r = rgb shr 16 and 255; val g = rgb shr 8 and 255; val b = rgb and 255
+        val mx = maxOf(r, g, b); val mn = minOf(r, g, b)
+        val v = mx / 255f; val sat = if (mx == 0) 0f else (mx - mn) / mx.toFloat()
+        if (sat < 0.25f) return if (v < 0.3f) "black" else if (v < 0.75f) "grey" else "white"
+        val d = (mx - mn).toFloat()
+        var hue = when (mx) { r -> 60f * ((g - b) / d); g -> 60f * ((b - r) / d) + 120f; else -> 60f * ((r - g) / d) + 240f }
+        if (hue < 0) hue += 360f
+        val name = when {
+            hue < 15f || hue >= 345f -> "red"; hue < 40f -> "orange"; hue < 65f -> "yellow"; hue < 160f -> "green"
+            hue < 195f -> "teal"; hue < 250f -> "blue"; hue < 290f -> "purple"; else -> "pink"
+        }
+        return if (v < 0.4f && (name == "orange" || name == "red" || name == "yellow")) "brown" else name
     }
 
     /** The median skin color in a ring around the masked area (the fist and arm next to a cast). Falls back to a warm skin tone. */

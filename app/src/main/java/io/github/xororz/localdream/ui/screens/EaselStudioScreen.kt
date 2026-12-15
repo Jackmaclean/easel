@@ -171,7 +171,7 @@ object EaselRepair {
 }
 
 private data class WordPlan(
-    val img: Bitmap, val edit: io.github.xororz.localdream.data.EaselWords.Edit, val mask: Bitmap, val text: String,
+    val img: Bitmap, val edit: io.github.xororz.localdream.data.EaselWords.Edit, val mask: Bitmap, val text: String, val under: String = "",
 )
 
 private val SCream = Color(0xFFF6F8FC)
@@ -268,6 +268,7 @@ fun EaselStudioScreen(
     var fast by remember { mutableStateOf(prefs.getBoolean("fast", false)) }
     var fastDecode by remember { mutableStateOf(io.github.xororz.localdream.service.EaselSdxlImport.fastDecode(context)) }
     var fastEncode by remember { mutableStateOf(io.github.xororz.localdream.service.EaselSdxlImport.fastEncode(context)) }
+    var removeUnder by remember { mutableStateOf(context.getSharedPreferences("easel_home", android.content.Context.MODE_PRIVATE).getBoolean("remove_under", true)) }
     var uiPiece by remember { mutableStateOf<Pair<io.github.xororz.localdream.data.EaselUiPieces.Piece, io.github.xororz.localdream.data.EaselUiPieces.Swatch>?>(null) }
     var showUiSheet by remember { mutableStateOf(false) }
     var showExpand by remember { mutableStateOf(false) }
@@ -905,13 +906,29 @@ fun EaselStudioScreen(
     }
 
     // ---- Remove: LaMa fills the area, then a light SD pass adds texture back
-    fun doErase(base: Bitmap, mask: Bitmap) {
+    fun doErase(base: Bitmap, mask: Bitmap, under: String? = null, plainErase: Boolean = false) {
         if (running) return
         val T = io.github.xororz.localdream.service.EaselTools
         running = true; error = null; fixMsg = "Removing…"; progress = 0f; preview = null
         scope.launch {
             prepareEngine(repair = true)
             withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
+            // 2.7: a thing on a person (cast, watch, glasses, a logo on a shirt) is not erased to the background: what is
+            // under it is painted (skin or the clothing around it). Things that stand on their own are erased as before.
+            if (!plainErase && removeUnder) {
+                note = "Checking what is under it…"; fixMsg = note
+                val fill = withContext(Dispatchers.IO) { runCatching { io.github.xororz.localdream.service.EaselEdit.underFill(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, base, mask, under) }.getOrNull() }
+                if (fill != null) {
+                    val onFace = T.findFaces(base).any { f ->
+                        val mb = T.maskBounds(if (mask.width == base.width) mask else Bitmap.createScaledBitmap(mask, base.width, base.height, true))
+                        mb != null && f.cx + f.eyes * 1.8f > mb.left && f.cx - f.eyes * 1.8f < mb.right && f.cy + f.eyes * 2.3f > mb.top && f.cy - f.eyes * 1.9f < mb.bottom
+                    }
+                    running = false
+                    doFix(base, mask, fill, if (editStrength > 0f) editStrength else 0.92f, protect = if (onFace) null else T.faceLock(base), tight = true,
+                        done = "Done: painted what was under it (\"$fill\"). Tap Undo if you don't like it. To erase to the background instead, turn on Advanced › Remove: always erase.")
+                    return@launch
+                }
+            }
             val prep = withContext(Dispatchers.Default) {
                 val b = T.maskBounds(mask) ?: return@withContext null
                 val rect = T.fixRegion(base.width, base.height, b, size.w / size.h.toFloat())
@@ -1063,7 +1080,7 @@ fun EaselStudioScreen(
             }.onFailure { error = "Select: ${it.message}" }.getOrNull()
         }?.takeIf { T.maskBounds(it) != null }
     }
-    suspend fun applyWordEdit(img: Bitmap, e: io.github.xororz.localdream.data.EaselWords.Edit, box: io.github.xororz.localdream.data.EaselWords.Box) {
+    suspend fun applyWordEdit(img: Bitmap, e: io.github.xororz.localdream.data.EaselWords.Edit, box: io.github.xororz.localdream.data.EaselWords.Box, under: String = "") {
         val T = io.github.xororz.localdream.service.EaselTools
         val W = io.github.xororz.localdream.data.EaselWords
         note = "Selecting the ${e.label}…"
@@ -1080,7 +1097,7 @@ fun EaselStudioScreen(
         wordsBusy = false
         if (mask == null || T.maskBounds(mask) == null) { note = "I could not select the ${e.label}. Use Fix or remove and tap it."; return }
         note = "Selected the ${e.label} (red). Check it, then paint."
-        wordPlan = WordPlan(img, e, mask, e.newText)
+        wordPlan = WordPlan(img, e, mask, e.newText, under)
     }
     /** Paints a confirmed word edit. */
     fun runWordPlan(pl: WordPlan, text: String) {
@@ -1089,7 +1106,7 @@ fun EaselStudioScreen(
         val e = pl.edit
         if (e.action == io.github.xororz.localdream.data.EaselWords.Action.REMOVE && e.part == io.github.xororz.localdream.data.EaselWords.Part.WHOLE) {
             note = "Removing the ${e.label}…"
-            doErase(pl.img, pl.mask); return
+            doErase(pl.img, pl.mask, pl.under.ifBlank { null }); return
         }
         val auto = if (text.contains("natural skin")) 0.92f else if (e.part == io.github.xororz.localdream.data.EaselWords.Part.WHOLE) 0.85f else 0.75f
         val str = if (editStrength > 0f) editStrength else auto
@@ -1130,7 +1147,7 @@ fun EaselStudioScreen(
                     val pbox = if (wearG != null) withContext(Dispatchers.IO) { io.github.xororz.localdream.service.EaselEdit.personBox(context, backendUrl, img, vb) } else null
                     applyWordEdit(img, e.copy(part = if (wearG != null) io.github.xororz.localdream.data.EaselWords.Part.CLOTHES else io.github.xororz.localdream.data.EaselWords.Part.WHOLE,
                         garment = wearG, action = act,
-                        newText = (if (!paint.isNullOrBlank()) paint else plan.paint.ifBlank { e.newText }), targetWord = plan.target.ifBlank { e.targetWord }), pbox ?: vb)
+                        newText = (if (!paint.isNullOrBlank()) paint else plan.paint.ifBlank { e.newText }), targetWord = plan.target.ifBlank { e.targetWord }), pbox ?: vb, plan.under)
                 } else { wordsBusy = false; doWords(img, raw, paint, askHome = false) }
             }
             return
@@ -2494,6 +2511,8 @@ pictureForeign = true
                         FilterChip(selected = faceFix, onClick = { faceFix = !faceFix; prefs.edit().putBoolean("face_fix", faceFix).apply() }, label = { Text(if (faceFix) "Face fix on" else "Face fix") })
                         FilterChip(selected = fastDecode, onClick = { fastDecode = !fastDecode; io.github.xororz.localdream.service.EaselSdxlImport.setFastDecode(context, fastDecode) }, label = { Text(if (fastDecode) "Fast finish on" else "Fast finish") })
                         FilterChip(selected = fastEncode, onClick = { fastEncode = !fastEncode; io.github.xororz.localdream.service.EaselSdxlImport.setFastEncode(context, fastEncode) }, label = { Text(if (fastEncode) "Fast start on" else "Fast start") })
+                        FilterChip(selected = removeUnder, onClick = { removeUnder = !removeUnder; context.getSharedPreferences("easel_home", android.content.Context.MODE_PRIVATE).edit().putBoolean("remove_under", removeUnder).apply() },
+                            label = { Text(if (removeUnder) "Remove: paint what's under" else "Remove: always erase") })
                 FilterChip(
                         selected = fast && hasLcm,
                         onClick = {
