@@ -46,7 +46,7 @@ import java.util.Locale
 
 /** Easel: pick LoRAs (and strengths) from the shared library. */
 @Composable
-fun LoraDialog(onDismiss: () -> Unit) {
+fun LoraDialog(onDismiss: () -> Unit, modelId: String? = null, isSdxl: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var names by remember { mutableStateOf(LoraLibrary.names(context)) }
@@ -183,6 +183,30 @@ fun LoraDialog(onDismiss: () -> Unit) {
                             newStyleName = ""
                         },
                     ) { Text("Save") }
+                }
+                // 1.111: bake the ticked LoRAs into a copy of this model (the original is not changed)
+                if (modelId != null && isSdxl) {
+                    HorizontalDivider()
+                    Text("Bake into a copy of this model", style = MaterialTheme.typography.titleSmall)
+                    val bakeStatus by io.github.xororz.localdream.service.EaselBake.status
+                    val sel = selection.filter { it.value != 0f }
+                    val gb = io.github.xororz.localdream.service.EaselBake.weightBytes(context, modelId) / 1_000_000_000.0
+                    val free = io.github.xororz.localdream.service.EaselBake.freeBytes(context) / 1_000_000_000.0
+                    Text(
+                        "Makes a new model: $modelId with the ticked LoRAs built in for good. Pictures with it skip the LoRA merge. " +
+                            "The original model stays as it is. Uses about ${"%.1f".format(gb)} GB (free: ${"%.1f".format(free)} GB). Takes a few minutes; you can close this window.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (sel.isNotEmpty()) Text("Will bake: " + sel.entries.joinToString { "${it.key} ${"%.2f".format(it.value)}" }, style = MaterialTheme.typography.bodySmall)
+                    var copyName by remember { mutableStateOf("") }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(value = copyName, onValueChange = { copyName = it }, label = { Text("Name of the copy") }, singleLine = true, modifier = Modifier.weight(1f))
+                        TextButton(
+                            enabled = sel.isNotEmpty() && copyName.isNotBlank() && !io.github.xororz.localdream.service.EaselBake.running,
+                            onClick = { io.github.xororz.localdream.service.EaselBake.startInBackground(context, modelId, sel.map { it.key to it.value }, copyName) },
+                        ) { Text("Bake") }
+                    }
+                    bakeStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                 }
                 HorizontalDivider()
                 Text("LoRAs", style = MaterialTheme.typography.titleSmall)

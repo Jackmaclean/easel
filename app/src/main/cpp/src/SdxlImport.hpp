@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <chrono>
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -99,11 +100,16 @@ inline void quantize(const std::vector<float> &w, int bits, int channels, std::s
     for (size_t i = 0; i < area; ++i) amax = std::max(amax, std::fabs(p[i]));
     float scale = amax / threshold;
     alpha[c] = scale;
-    for (size_t i = 0; i < area; ++i) {
-      int v = 0;
-      if (scale > 1e-6f) v = (int)std::fmax(std::fmin(std::round(p[i] / scale), maxV), minV);
-      idx[(size_t)c * area + i] = (uint8_t)(v + offset);
-    }
+    // Easel 1.111: multiply by the inverse and clamp as integers (was a divide, fmin and fmax per weight)
+    uint8_t *q = idx.data() + (size_t)c * area;
+    if (scale > 1e-6f) {
+      const float inv = 1.f / scale;
+      for (size_t i = 0; i < area; ++i) {
+        int v = (int)std::round(p[i] * inv);
+        v = v < minV ? minV : (v > maxV ? maxV : v);
+        q[i] = (uint8_t)(v + offset);
+      }
+    } else std::memset(q, offset, area);
   }
   for (int c = 0; c < channels && !sym; ++c) {
     const float *p = w.data() + (size_t)c * area;
@@ -112,11 +118,15 @@ inline void quantize(const std::vector<float> &w, int bits, int channels, std::s
     float scale = (mx - mn) / (threshold - clampMin);
     alpha[2 * c] = mn;
     alpha[2 * c + 1] = scale;
-    for (size_t i = 0; i < area; ++i) {
-      int v = minV;
-      if (scale > 1e-6f) v = (int)std::fmax(std::fmin(std::round((p[i] - mn) / scale) + minV, maxV), minV);
-      idx[(size_t)c * area + i] = (uint8_t)(v + offset);
-    }
+    uint8_t *q = idx.data() + (size_t)c * area;
+    if (scale > 1e-6f) {
+      const float inv = 1.f / scale;
+      for (size_t i = 0; i < area; ++i) {
+        int v = (int)std::round((p[i] - mn) * inv) + minV;
+        v = v < minV ? minV : (v > maxV ? maxV : v);
+        q[i] = (uint8_t)(v + offset);
+      }
+    } else std::memset(q, minV + offset, area);
   }
   std::ostringstream out;
   const unsigned dims[2] = {(unsigned)channels, (unsigned)area};
@@ -416,11 +426,14 @@ inline std::vector<float> dequantize(const std::string &buf, const std::vector<f
   const int offset = 1 << (bits - 1), minV = -offset;
   const size_t area = elements / channels;
   std::vector<float> w(elements);
-  for (size_t i = 0; i < elements; ++i) {
-    int idx = bits == 8 ? pk[i] : ((i & 1) ? (pk[i / 2] & 15) : (pk[i / 2] >> 4));
-    int v = vs[idx];
-    size_t c = i / area;
-    w[i] = sym ? v * alpha[c] : (v - minV) * alpha[2 * c + 1] + alpha[2 * c];
+  // Easel 1.111: one lookup table per channel (was a divide and a branch per weight)
+  float lut[256];
+  for (size_t c = 0, i = 0; c < (size_t)channels; ++c) {
+    for (int k = 0; k < n; ++k) lut[k] = sym ? vs[k] * alpha[c] : (vs[k] - minV) * alpha[2 * c + 1] + alpha[2 * c];
+    float *o = w.data() + c * area;
+    if (bits == 8) { const uint8_t *src = pk + i; for (size_t j = 0; j < area; ++j) o[j] = lut[src[j]]; }
+    else for (size_t j = 0; j < area; ++j) { size_t e = i + j; o[j] = lut[(e & 1) ? (pk[e / 2] & 15) : (pk[e / 2] >> 4)]; }
+    i += area;
   }
   return w;
 }
@@ -478,7 +491,10 @@ inline std::string loraPatch(const std::string &model_dir, const std::vector<lor
   if (prevBase != base || !fs::exists(work) || fs::file_size(work) != fs::file_size(base)) {
     status("making the LoRA working copy (first time for this model)");
     fs::remove(state);
+    auto tc0 = std::chrono::steady_clock::now();
     fs::copy_file(base, work, fs::copy_options::overwrite_existing);
+    std::cout << "LoRA working copy made: " << fs::file_size(base) / 1000000 << " MB in "
+              << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - tc0).count() << " ms" << std::endl;
     prev.clear();
   }
   std::fstream wf(work, std::ios::in | std::ios::out | std::ios::binary);
@@ -531,6 +547,10 @@ inline std::string loraPatch(const std::string &model_dir, const std::vector<lor
   { uint64_t zero = 0; cw.write(MAGIC, 8); cw.write((const char *)&zero, 8); }
   std::atomic<size_t> next{0}, done{0};
   std::mutex mu; std::string failure;
+  // Easel 1.111: time per phase (summed over threads), printed at the end, to find where a merge spends its time
+  std::atomic<long long> tRead{0}, tDeq{0}, tLora{0}, tMath{0}, tQuant{0}, tWrite{0};
+  auto nowNs = []() { return (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+  const long long tStart = nowNs();
   unsigned nThreads = std::thread::hardware_concurrency(); if (nThreads == 0) nThreads = 4;
   nThreads = std::min<unsigned>(std::max<unsigned>(nThreads - 2, 2), 6);
   auto worker = [&]() {
@@ -553,13 +573,18 @@ inline std::string loraPatch(const std::string &model_dir, const std::vector<lor
             if (!r.has_tensor(dk)) { dk = nm + ".lora_A.weight"; uk = nm + ".lora_B.weight"; }
             if (!r.has_tensor(dk) || !r.has_tensor(uk)) continue;
             if (w.empty()) {
+              long long t0 = nowNs();
               auto b = readAt(myBase, s.off, s.wb + s.ab);
+              long long t1 = nowNs(); tRead += t1 - t0;
               std::vector<float> alpha(s.ab / 4);
               std::memcpy(alpha.data(), b.data() + s.wb, s.ab);
               w = dequantize(b.substr(0, s.wb), alpha, s.bits, s.ch, s.sym);
+              tDeq += nowNs() - t1;
             }
+            long long tl = nowNs();
             r.read(dk); std::vector<float> down = r.data;
             r.read(uk); std::vector<float> up = r.data;
+            tLora += nowNs() - tl;
             if (down.empty() || up.empty()) break;
             double ratio = (double)w.size() / (double)up.size();
             int rank = (int)std::lround(std::sqrt((double)down.size() / ratio));
@@ -568,16 +593,23 @@ inline std::string loraPatch(const std::string &model_dir, const std::vector<lor
             if ((size_t)out * in != w.size()) break;   // not an SDXL LoRA for this layer
             float a = (float)rank;
             if (r.has_tensor(nm + ".alpha")) { r.read(nm + ".alpha"); if (!r.data.empty()) a = r.data[0]; }
-            lora_rt::addLowRank(w, up, down, out, rank, in, specs[li].weight * a / rank);
+            { long long tm = nowNs();
+              lora_rt::addLowRank(w, up, down, out, rank, in, specs[li].weight * a / rank, 1);   // 1.111: the workers are the threads
+              tMath += nowNs() - tm; }
             changed = true;
             break;
           }
         }
         if (!changed) continue;
         std::string buf; std::vector<float> alpha;
+        long long tq = nowNs();
         quantize(w, s.bits, s.ch, buf, alpha, s.sym);
+        tQuant += nowNs() - tq;
         if (buf.size() != s.wb || alpha.size() * 4 != s.ab) throw std::runtime_error("LoRA repack size mismatch");
+        const long long tw = nowNs();
         std::lock_guard<std::mutex> lk(mu);
+        struct AddOnExit { std::atomic<long long> &a; long long t0; long long (*f)(); ~AddOnExit() { a += f() - t0; } };
+        AddOnExit addW{tWrite, tw, +[]() { return (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }};
         wf.clear(); wf.seekp(s.off);
         wf.write(buf.data(), buf.size());
         wf.write((const char *)alpha.data(), s.ab);
@@ -593,6 +625,12 @@ inline std::string loraPatch(const std::string &model_dir, const std::vector<lor
   for (auto &t : pool) t.join();
   wf.close();
   if (!failure.empty()) { cw.close(); fs::remove(cacheTmp); throw std::runtime_error(failure); }
+  {
+    auto sec = [](long long ns) { char b[32]; std::snprintf(b, sizeof b, "%.1f", ns / 1e9); return std::string(b); };
+    std::cout << "LoRA timing (s, summed over " << nThreads << " threads): read " << sec(tRead) << ", dequant " << sec(tDeq)
+              << ", lora files " << sec(tLora) << ", math " << sec(tMath) << ", quant " << sec(tQuant)
+              << ", write+wait " << sec(tWrite) << "; wall " << sec(nowNs() - tStart) << std::endl;
+  }
   std::sort(now.begin(), now.end());
   { uint64_t count = now.size(); cw.seekp(8); cw.write((const char *)&count, 8); }
   bool cacheOk = cw.good(); cw.close();

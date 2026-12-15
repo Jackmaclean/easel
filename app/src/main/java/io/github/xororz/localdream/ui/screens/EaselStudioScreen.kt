@@ -2502,7 +2502,7 @@ pictureForeign = true
             loraCount = LoraLibrary.selection(context).size
             enhance = EaselStyles.enhance(context)
             activeStyle = EaselStyles.active(context)
-        })
+        }, modelId = modelId, isSdxl = isXl)
     }
     if (askReset) AlertDialog(
         onDismissRequest = { askReset = false },

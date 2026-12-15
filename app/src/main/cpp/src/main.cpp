@@ -328,12 +328,22 @@ static void runConvertMode(const ServerOptions &opts) {
     namespace fs = std::filesystem;
     const fs::path md(opts.model_dir), bf = md / "bake_lora.txt";
     if (fs::exists(bf)) {
-      std::string lora; float w = 1.f;
-      { std::ifstream f(bf.string()); std::getline(f, lora); f >> w; }
+      // Easel 1.111: several LoRAs in one bake: every line "path<TAB>weight". Old form: line 1 path, line 2 weight.
+      std::vector<lora_rt::LoraSpec> specs;
+      {
+        std::ifstream f(bf.string()); std::vector<std::string> ls; std::string l;
+        while (std::getline(f, l)) { while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back(); if (!l.empty()) ls.push_back(l); }
+        bool tabbed = !ls.empty() && ls[0].find('\t') != std::string::npos;
+        if (tabbed) for (auto &x : ls) { auto t = x.find('\t'); specs.push_back(lora_rt::LoraSpec{x.substr(0, t), t == std::string::npos ? 1.f : std::stof(x.substr(t + 1))}); }
+        else if (!ls.empty()) specs.push_back(lora_rt::LoraSpec{ls[0], ls.size() > 1 ? std::stof(ls[1]) : 1.f});
+      }
       fs::remove(bf);
+      std::string lora; float w = 1.f;
+      if (!specs.empty()) { lora = specs[0].path; w = specs[0].weight; }
       try {
         int patched = 0;
-        std::string work = easel_sdxl::loraPatch(opts.model_dir, {lora_rt::LoraSpec{lora, w}},
+        if (specs.empty()) { std::cout << "BAKE result=error no LoRA given" << std::endl; return; }
+        std::string work = easel_sdxl::loraPatch(opts.model_dir, specs,
             [](const std::string &m) { std::cout << "BAKE status " << m << std::endl; }, patched);
         if (work.empty() || patched == 0) { std::cout << "BAKE result=nothing_patched" << std::endl; return; }
         const fs::path base = md / "unet.mnn.weight", wk(work), dir = wk.parent_path();
@@ -346,7 +356,7 @@ static void runConvertMode(const ServerOptions &opts) {
           auto n = e.path().filename().string();
           if (n.rfind("set_", 0) == 0) fs::remove(e.path(), ec);
         }
-        { std::ofstream f((md / "baked_loras.txt").string(), std::ios::app); f << lora << "\t" << w << "\n"; }
+        { std::ofstream f((md / "baked_loras.txt").string(), std::ios::app); for (auto &sp : specs) f << sp.path << "\t" << sp.weight << "\n"; }
         std::cout << "BAKE result=ok patched=" << patched << std::endl;
       } catch (const std::exception &e) { std::cout << "BAKE result=error " << e.what() << std::endl; }
       return;
