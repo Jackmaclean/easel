@@ -61,7 +61,13 @@ class BackendService : Service() {
         /** Last engine output lines (for Claude's status report; helps diagnose GPU problems). */
         private val logTail = ArrayDeque<String>()
         fun engineLog(n: Int = 60): List<String> = synchronized(logTail) { logTail.toList().takeLast(n) }
-        fun addLog(line: String) = synchronized(logTail) { logTail.addLast(line.take(300)); while (logTail.size > 200) logTail.removeFirst() }
+        fun addLog(line: String) = synchronized(logTail) {
+            logTail.addLast(line.take(300)); while (logTail.size > 200) logTail.removeFirst()
+            // 2.0: LoRA merge lines are kept apart (last 24) so they never scroll out of the status
+            if (line.startsWith("LoRA")) { loraTail.addLast(line.take(300)); while (loraTail.size > 24) loraTail.removeFirst() }
+        }
+        private val loraTail = ArrayDeque<String>()
+        fun loraLog(): List<String> = synchronized(logTail) { loraTail.toList() }
 
         private const val TAG = "BackendService"
         private const val EXECUTABLE_NAME = "libstable_diffusion_core.so"

@@ -241,6 +241,7 @@ class RelayBridgeService : Service() {
             .put("controlnets", JSONArray(io.github.xororz.localdream.data.EaselControl.types.filter { io.github.xororz.localdream.data.EaselControl.installed(this, it.id) }.map { it.id }))
             .put("loaded", status)
             .put("engine_log", org.json.JSONArray(BackendService.engineLog(60)))
+            .put("lora_log", org.json.JSONArray(BackendService.loraLog()))
             .put("exit_history", EaselDiag.exitHistory(this, 5))
             .put("engine_exits", EaselDiag.engineExits(this))
             .put("engine_log_before_restart", org.json.JSONArray(EaselDiag.savedEngineLog(this)))

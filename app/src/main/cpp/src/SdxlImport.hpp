@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <set>
 #include <chrono>
 #include <fcntl.h>
 #include <unistd.h>
@@ -502,13 +503,63 @@ inline std::string loraPatch(const std::string &model_dir, const std::vector<lor
   std::fstream wf(work, std::ios::in | std::ios::out | std::ios::binary);
   std::ifstream bf(base, std::ios::binary);
   auto readAt = [](std::istream &f, long long off, size_t n) { std::string b(n, '\0'); f.clear(); f.seekg(off); f.read(&b[0], n); return b; };
-  // undo the previous set
-  for (long long off : prev) {
-    auto it = byOff.find(off); if (it == byOff.end()) continue;
-    auto b = readAt(bf, off, it->second->wb + it->second->ab);
-    wf.clear(); wf.seekp(off); wf.write(b.data(), b.size());
+  // Easel 2.0: the previous set is NOT undone first. The new set reads every layer it changes from the original
+  // model, so those layers need no undo. After the new set is written, only the old layers it did not touch are
+  // put back (restoreFromBase, parallel). Measured before: the undo copied all 722 layers one by one, about 110 s.
+  // Which layers the new set will change (headers only):
+  std::set<long long> willPatch;
+  {
+    std::vector<std::unique_ptr<SafeTensorReader>> rd;
+    for (auto &sp : specs) rd.emplace_back(new SafeTensorReader(sp.path));
+    for (auto &sl : slots) {
+      bool hit = false;
+      for (auto &r : rd) { for (auto &nm : sl.names) if (r->has_tensor(nm + ".lora_down.weight") || r->has_tensor(nm + ".lora_A.weight")) { hit = true; break; } if (hit) break; }
+      if (hit) willPatch.insert(sl.off);
+    }
   }
-  { std::ofstream f(state, std::ios::trunc); f << base << "\n" << "dirty" << "\n"; }
+  // while dirty, the state lists every layer that may differ from the original (old set and new set), so a crash
+  // half way is still undone on the next run
+  {
+    std::set<long long> mayDiffer(prev.begin(), prev.end()); mayDiffer.insert(willPatch.begin(), willPatch.end());
+    std::ofstream f(state, std::ios::trunc); f << base << "\n" << "dirty" << "\n"; for (auto o : mayDiffer) f << o << "\n";
+  }
+  // copies the given layers from the original model into the working file: 4 threads, positional reads and writes
+  auto restoreFromBase = [&](const std::vector<long long> &offs) {
+    std::vector<std::pair<long long, size_t>> jobs;
+    for (long long off : offs) { auto it = byOff.find(off); if (it != byOff.end()) jobs.push_back({off, it->second->wb + it->second->ab}); }
+    if (jobs.empty()) return;
+    wf.flush();
+    const int bfd = ::open(base.c_str(), O_RDONLY), ofd = ::open(work.c_str(), O_RDWR);
+    if (bfd < 0 || ofd < 0) { if (bfd >= 0) ::close(bfd); if (ofd >= 0) ::close(ofd); throw std::runtime_error("cannot open the model files to restore layers"); }
+    std::atomic<size_t> ni{0}; std::atomic<bool> bad{false};
+    auto rw = [&]() {
+      std::vector<char> buf(8u << 20);
+      for (;;) {
+        size_t i = ni.fetch_add(1); if (i >= jobs.size() || bad) break;
+        long long at = jobs[i].first; size_t left = jobs[i].second;
+        while (left > 0) {
+          size_t n = std::min(left, buf.size());
+          ssize_t r = ::pread(bfd, buf.data(), n, (off_t)at);
+          if (r <= 0) { bad = true; break; }
+          size_t w = 0;
+          while (w < (size_t)r) { ssize_t k = ::pwrite(ofd, buf.data() + w, (size_t)r - w, (off_t)(at + w)); if (k <= 0) { bad = true; break; } w += (size_t)k; }
+          if (bad) break;
+          at += r; left -= (size_t)r;
+        }
+      }
+    };
+    std::vector<std::thread> th; for (int t = 0; t < 4; ++t) th.emplace_back(rw); for (auto &t : th) t.join();
+    ::close(bfd); ::close(ofd);
+    if (bad) throw std::runtime_error("restoring layers from the model failed");
+  };
+  auto restoreLeftovers = [&](const std::vector<long long> &written) {
+    std::set<long long> w(written.begin(), written.end());
+    std::vector<long long> left; for (long long o : prev) if (!w.count(o)) left.push_back(o);
+    auto t0 = std::chrono::steady_clock::now();
+    restoreFromBase(left);
+    if (!left.empty()) std::cout << "LoRA restore: " << left.size() << " old layers put back in "
+        << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count() << " ms" << std::endl;
+  };
 
   // 1.61: a cache of finished LoRA sets. A set that was applied before is written straight from its cache file
   // (seconds) and is not computed again (minutes). The newest sets are kept; older ones are deleted.
@@ -518,20 +569,33 @@ inline std::string loraPatch(const std::string &model_dir, const std::vector<lor
   std::vector<long long> now;
   if (fs::exists(cacheFile)) {
     status("applying saved LoRA set");
-    std::ifstream cf(cacheFile, std::ios::binary);
+    auto ta0 = std::chrono::steady_clock::now();
+    std::vector<char> cfBuf(16u << 20);
+    std::ifstream cf;
+    cf.rdbuf()->pubsetbuf(cfBuf.data(), (std::streamsize)cfBuf.size());
+    cf.open(cacheFile, std::ios::binary);
     char m[8] = {0}; uint64_t count = 0; cf.read(m, 8); cf.read((char *)&count, 8);
     bool ok = cf.good() && std::memcmp(m, MAGIC, 8) == 0;
+    wf.flush();
+    const int afd = ::open(work.c_str(), O_RDWR);
+    if (afd < 0) ok = false;
+    std::string b;
     for (uint64_t i = 0; ok && i < count; ++i) {
       long long off = 0; uint64_t len = 0; cf.read((char *)&off, 8); cf.read((char *)&len, 8);
       auto it = byOff.find(off);
       if (!cf.good() || it == byOff.end() || len != it->second->wb + it->second->ab) { ok = false; break; }
-      std::string b(len, '\0'); cf.read(&b[0], len);
+      b.resize(len); cf.read(&b[0], len);
       if (!cf.good()) { ok = false; break; }
-      wf.clear(); wf.seekp(off); wf.write(b.data(), b.size());
+      size_t w = 0;
+      while (w < len) { ssize_t k = ::pwrite(afd, b.data() + w, len - w, (off_t)(off + w)); if (k <= 0) { ok = false; break; } w += (size_t)k; }
+      if (!ok) break;
       now.push_back(off);
     }
+    if (afd >= 0) ::close(afd);
     if (ok && !now.empty()) {
+      restoreLeftovers(now);
       wf.close();
+      std::cout << "LoRA saved set applied in " << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - ta0).count() << " ms" << std::endl;
       std::error_code ec; fs::last_write_time(cacheFile, fs::file_time_type::clock::now(), ec);
       { std::ofstream f(state, std::ios::trunc); f << base << "\n" << sig << "\n"; for (auto o : now) f << o << "\n"; }
       patched = (int)now.size();
@@ -539,7 +603,7 @@ inline std::string loraPatch(const std::string &model_dir, const std::vector<lor
       return work;
     }
     // a broken cache: put the touched slots back and compute the set again
-    for (long long off : now) { auto it = byOff.find(off); auto b = readAt(bf, off, it->second->wb + it->second->ab); wf.clear(); wf.seekp(off); wf.write(b.data(), b.size()); }
+    restoreFromBase(now);
     now.clear(); cf.close(); fs::remove(cacheFile);
   }
 
@@ -646,6 +710,7 @@ inline std::string loraPatch(const std::string &model_dir, const std::vector<lor
   for (unsigned t = 0; t < nThreads; ++t) pool.emplace_back(worker);
   for (auto &t : pool) t.join();
   ::close(wfd);
+  if (failure.empty()) { try { restoreLeftovers(now); } catch (const std::exception &e) { failure = e.what(); } }
   wf.close();
   if (!failure.empty()) { cw.close(); fs::remove(cacheTmp); throw std::runtime_error(failure); }
   {
