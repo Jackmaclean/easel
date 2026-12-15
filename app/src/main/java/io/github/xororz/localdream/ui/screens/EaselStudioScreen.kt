@@ -301,6 +301,8 @@ fun EaselStudioScreen(
     var layoutPic by remember { mutableStateOf<Bitmap?>(null) }
     var layoutBusy by remember { mutableStateOf<String?>(null) }
     var showLayouts by remember { mutableStateOf(false) }
+    var showSession by remember { mutableStateOf(prefs.getBoolean("show_session", false)) }
+    var askReset by remember { mutableStateOf(false) }
     var layoutWant by remember { mutableStateOf("") }
     var poseInstalled by remember { mutableStateOf(io.github.xororz.localdream.data.EaselPose.installed(context)) }
     var poseBusy by remember { mutableStateOf<String?>(null) }
@@ -2377,6 +2379,7 @@ pictureForeign = true
                     if (mode == EaselMode.CREATE) FilterChip(selected = auto, onClick = { auto = !auto; homePrefs.edit().putBoolean("auto", auto).apply() },
                         label = { Text(if (auto) "Auto: on" else "Auto: off") })
                     FilterChip(selected = activeStyle != null, onClick = { showStyles = true }, label = { Text(activeStyle?.let { "Style: $it" } ?: "Style") })
+                    FilterChip(selected = false, enabled = !running, onClick = { askReset = true }, label = { Text("Reset page") })
                     if (mode == EaselMode.CREATE) FilterChip(selected = loraCount > 0, onClick = { showLora = true }, label = { Text(if (loraCount > 0) "LoRA ($loraCount)" else "LoRA") })
                     if (mode == EaselMode.CREATE) FilterChip(selected = false, onClick = { sizeIdx = (sizeIdx + 1) % SIZES.size; persist() }, label = { Text("${size.label} ${size.w}×${size.h}") })
                     if (mode == EaselMode.CREATE && isXl) Box {
@@ -2459,9 +2462,13 @@ pictureForeign = true
                 }
             }
 
+            // 1.110: the session row is hidden unless the user opens it (all pictures are in the Gallery)
             if (recent.isNotEmpty()) {
-                Text("This session", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = SInk)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("This session (${recent.size})", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = SInk, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { showSession = !showSession; prefs.edit().putBoolean("show_session", showSession).apply() }) { Text(if (showSession) "Hide" else "Show") }
+                }
+                if (showSession) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                     recent.forEach { b ->
                         Image(
                             b.asImageBitmap(), null, contentScale = ContentScale.Crop,
@@ -2497,6 +2504,20 @@ pictureForeign = true
             activeStyle = EaselStyles.active(context)
         })
     }
+    if (askReset) AlertDialog(
+        onDismissRequest = { askReset = false },
+        title = { Text("Reset page?") },
+        text = { Text("Clears the picture, the prompt, the session row, undo, the layout and pose guides, and the notes. Your model, settings, styles and Gallery stay as they are.") },
+        confirmButton = { TextButton(onClick = {
+            askReset = false
+            result = null; source = null; EaselShared.madeBy.value = null
+            EaselShared.undo.clear(); EaselShared.redo.clear(); recent.clear()
+            prompt = ""; note = null; error = null; uiPiece = null; autoPlan = null; wordPlan = null
+            layoutKind = ""; layoutPic = null; posePreset = ""; prefs.edit().putString("pose_preset", "").apply()
+            persist()
+        }) { Text("Reset") } },
+        dismissButton = { TextButton(onClick = { askReset = false }) { Text("Cancel") } },
+    )
     if (showStyles) {
         val names = remember { EaselStyles.names(context) }
         AlertDialog(

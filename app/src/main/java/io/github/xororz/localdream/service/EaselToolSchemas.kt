@@ -19,7 +19,7 @@ object EaselToolSchemas {
     "style": {"type": "string", "description": "Saved style name (phone_status catalog.styles): adds its prefix/suffix/negative/LoRAs/settings; explicit params win."},
     "loras": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "weight": {"type": "number", "default": 0.8}}, "required": ["name"]}, "description": "LoRAs from phone_status catalog.loras with strength (0.4-1.0 typical, negative allowed)."},
     "steps": {"type": "integer", "default": 25},
-    "cfg": {"type": "number", "default": 7.0},
+    "cfg": {"type": "number", "default": 7.0, "description": "On SDXL fast models (DMD2, Lightning, Turbo, Hyper) use the model card value, usually 1. Any CFG above 1 runs every step twice (about 2x the time: about 28 s per step becomes about 56 s on this phone)."},
     "width": {"type": "integer", "default": 512},
     "height": {"type": "integer", "default": 512},
     "seed": {"type": "integer", "description": "Omit for random. Batch uses seed, seed+1, ..."},

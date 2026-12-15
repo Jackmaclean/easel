@@ -253,7 +253,7 @@ class RelayBridgeService : Service() {
                 "note",
                 "loras: pass [{name, weight}] using names above; top_tags are the LoRA's trained tags (use the " +
                     "first ones as trigger words). Changing the LoRA set adds ~30-40 s once. Every result is also " +
-                    "kept inside Easel (Recent strip on the home screen); not copied to the phone gallery unless Geoffrey saves them.",
+                    "kept inside Easel (Gallery, folder From Claude and Grok); not copied to the phone gallery unless Geoffrey saves them. SPEED (SDXL on this phone, CPU): about 28 s per step at CFG 1; CFG above 1 doubles it. A new LoRA set is merged once before painting (about 75 s per LoRA file); the same set again is fast. Pony LoRAs (*_pony) are made for Pony models and do little on other models. Non-square sizes still paint the full 1024x1024, so they are not faster.",
             )
         post("$relay/hello", body)
     }
