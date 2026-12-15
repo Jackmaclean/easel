@@ -798,6 +798,8 @@ fun EaselStudioScreen(
     fun paintAuto(count: Int) {
         if (running || prompt.isBlank()) return
         if (!auto || mode != EaselMode.CREATE || uiPiece != null) { generate(count); return }
+        // 1.109: a style with saved settings (model, steps…) is used exactly as saved: Auto does not change it
+        if (EaselStyles.active(context)?.let { EaselStyles.get(context, it) }?.has("steps") == true) { generate(count); return }
         val models = repo.models.filter { it.isDownloaded && it.runOnCpu && !EaselModels.isInpaint(context, it.id) && it.id !in EaselModels.hidden(context) }
             .map { it.id to it.name }
         val plan = io.github.xororz.localdream.data.EaselCards.plan(context, prompt, models, modelId, LoraLibrary.names(context), steps, cfg, scheduler)
@@ -2507,12 +2509,60 @@ pictureForeign = true
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth().clickable {
                                 activeStyle = n; EaselStyles.setActive(context, n); showStyles = false
+                                // 1.109: a style with saved settings also loads its model, LoRAs, steps, CFG, scheduler and size
+                                val st = n?.let { EaselStyles.get(context, it) }
+                                if (st != null && st.has("steps")) {
+                                    st.optJSONArray("loras")?.let { a ->
+                                        val m = LinkedHashMap<String, Float>()
+                                        for (i in 0 until a.length()) a.optJSONObject(i)?.let { o -> m[o.optString("name")] = o.optDouble("weight", 0.8).toFloat() }
+                                        LoraLibrary.saveSelection(context, m); loraCount = m.size
+                                    }
+                                    val target = st.optString("model").takeIf { id -> id.isNotBlank() && repo.models.any { it.id == id && it.isDownloaded } } ?: modelId
+                                    val w = st.optInt("width", 0); val h = st.optInt("height", 0)
+                                    val si = XL_SIZES.indexOfFirst { it.w == w && it.h == h }.takeIf { it >= 0 } ?: SIZES.indexOfFirst { it.w == w && it.h == h }.takeIf { it >= 0 } ?: sizeIdx
+                                    if (target == modelId) {
+                                        steps = st.optInt("steps", steps); cfg = st.optDouble("cfg", cfg.toDouble()).toFloat()
+                                        scheduler = st.optString("scheduler").ifBlank { scheduler }; sizeIdx = si
+                                        st.optString("negative_base").takeIf { it.isNotBlank() }?.let { negative = it }
+                                        persist()
+                                    } else {
+                                        context.getSharedPreferences("easel_studio_$target", android.content.Context.MODE_PRIVATE).edit()
+                                            .putString("prompt", prompt).putInt("steps", st.optInt("steps", steps)).putFloat("cfg", st.optDouble("cfg", cfg.toDouble()).toFloat())
+                                            .putString("scheduler", st.optString("scheduler").ifBlank { scheduler }).putInt("size", si)
+                                            .apply { st.optString("negative_base").takeIf { it.isNotBlank() }?.let { putString("negative", it) } }.apply()
+                                        EaselHandoff.set(target, prompt)
+                                        EaselCurrent.set(context, target)
+                                    }
+                                }
                             }.padding(vertical = 12.dp),
                         ) {
                             Text(n ?: "No style", modifier = Modifier.weight(1f), fontWeight = if (activeStyle == n) FontWeight.Bold else FontWeight.Normal)
                         }
                     }
-                    if (names.isEmpty()) Text("No styles yet. Save one in LoRA, or ask Claude.", fontSize = 13.sp, color = SInkSoft)
+                    if (names.isEmpty()) Text("No styles yet. Save your settings below, or ask Claude.", fontSize = 13.sp, color = SInkSoft)
+                    // 1.109: save what is set now as a style
+                    androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    Text("Save these settings as a style", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    val selNow = remember { LoraLibrary.selection(context) }
+                    Text("Saves: model ${model?.name ?: modelId}, ${selNow.size} LoRA(s)${if (selNow.isNotEmpty()) " (" + selNow.entries.joinToString { "${it.key} ${"%.2f".format(it.value)}" } + ")" else ""}, " +
+                        "$steps steps, CFG ${"%.1f".format(cfg)}, $scheduler, ${size.w}×${size.h}, your negative words.", fontSize = 12.sp, color = SInkSoft)
+                    var newName by remember { mutableStateOf("") }
+                    var words by remember { mutableStateOf("") }
+                    OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text("Style name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = words, onValueChange = { words = it }, label = { Text("Style words added to every prompt (optional)") }, modifier = Modifier.fillMaxWidth())
+                    val clash = newName.isNotBlank() && names.any { it.equals(newName.trim(), true) }
+                    if (clash) Text("A style with this name exists. Save replaces it.", fontSize = 12.sp, color = SInkSoft)
+                    TextButton(enabled = newName.isNotBlank(), onClick = {
+                        val loras = org.json.JSONArray()
+                        selNow.forEach { (n, w) -> loras.put(org.json.JSONObject().put("name", n).put("weight", w.toDouble())) }
+                        val nm = names.firstOrNull { it.equals(newName.trim(), true) } ?: newName.trim()
+                        EaselStyles.save(context, nm, org.json.JSONObject().put("model", modelId).put("loras", loras)
+                            .put("steps", steps).put("cfg", cfg.toDouble()).put("scheduler", scheduler).put("width", size.w).put("height", size.h)
+                            .put("negative_base", negative).put("suffix", words.trim())
+                            .put("notes", "Saved in Easel from Create settings"))
+                        activeStyle = nm; EaselStyles.setActive(context, nm); showStyles = false
+                        note = "Style \"$nm\" saved and turned on."
+                    }) { Text(if (clash) "Replace style" else "Save style") }
                 }
             },
             confirmButton = { TextButton(onClick = { showStyles = false }) { Text("Close") } },
