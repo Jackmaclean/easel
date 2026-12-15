@@ -855,6 +855,13 @@ fun EaselStudioScreen(
     // ---- Fix a spot: repaint the marked area at full resolution and blend it back.
     // Runs on the repair model (an inpainting model when one is installed). [protect]: white areas
     // (faces) are put back exactly afterwards. [done]: message when finished.
+    fun curSize() = sizeAt(sizeIdx)
+    suspend fun ensureSize(idx: Int) {
+        if (sizeIdx == idx) return
+        sizeIdx = idx; persist()
+        kotlinx.coroutines.delay(1200)
+        withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
+    }
     fun doFix(base0: Bitmap, mask: Bitmap, text: String, str: Float, protect: Bitmap? = null, tight: Boolean = false, done: String? = null,
               poseFor: ((android.graphics.Rect, Int, Int) -> Bitmap?)? = null) {
         if (running) return
@@ -870,8 +877,27 @@ fun EaselStudioScreen(
             withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
             val inpaint = isInpaintModel
             val strength = if (inpaint) maxOf(str, 0.9f).coerceAtMost(1f) else str
+            // 2.10: a skin repaint on a body needs the skeleton, and the skeleton needs the square size
+            val skinFix = text.contains("natural skin")
+            if ((skinFix || poseFor != null) && isXl && poseInstalled && !inpaint && sizeIdx != 0) { note = "Switching to the square size for pose control…"; ensureSize(0) }
+            val size = sizeAt(sizeIdx)     // fresh: the size may have just changed
+            // the person's skeleton from the WHOLE picture (a close crop of one arm shows no person to the pose finder)
+            val bodyKp: Array<FloatArray>? = if ((skinFix || (poseFor == null && poseOn)) && isXl && poseInstalled && !inpaint) {
+                note = "Finding the pose…"
+                withContext(Dispatchers.IO) {
+                    val mb0 = T.maskBounds(mask)
+                    runCatching { io.github.xororz.localdream.data.EaselPose.find(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, base0) }.getOrNull()
+                        ?.filter { mb0 == null || (it.box[0] < mb0.right && it.box[2] > mb0.left && it.box[1] < mb0.bottom && it.box[3] > mb0.top) }
+                        ?.maxByOrNull { (it.box[2] - it.box[0]) * (it.box[3] - it.box[1]) }?.kp
+                }
+            } else null
+            // the body part by name, so the model paints a forearm and not a lump of skin
+            val part = if (skinFix && bodyKp != null) T.maskBounds(mask)?.let { io.github.xororz.localdream.data.EaselPose.limbAt(bodyKp, it.exactCenterX(), it.exactCenterY()) }.orEmpty() else ""
+            @Suppress("NAME_SHADOWING") val text = if (part.isNotEmpty() && !text.contains(part.substringBefore(" "))) "bare $part, slim natural human $part, realistic anatomy, $text, photo" else text
             val job = withContext(Dispatchers.Default) {
-                val b = T.maskBounds(mask) ?: return@withContext null
+                val b0 = T.maskBounds(mask) ?: return@withContext null
+                // skin on a limb: a wider view (the joints at both ends), so the model sees what the limb joins
+                val b = if (skinFix) android.graphics.Rect(b0).apply { val g = maxOf(width(), height()) / 2; inset(-g, -g); intersect(0, 0, base.width, base.height) } else b0
                 val rect = T.fixRegion(base.width, base.height, b, size.w / size.h.toFloat())
                 val markCrop = Bitmap.createBitmap(mask, rect.left, rect.top, rect.width(), rect.height())
                 // normal models: soft edge, repainted gently (soft inpaint); inpainting models: tight edge
@@ -890,11 +916,19 @@ fun EaselStudioScreen(
                 // 2.9: the caller gives the skeleton (a new pose), in the repaint's own coordinates
                 posePass = poseFor(rect, size.w, size.h)?.let { io.github.xororz.localdream.data.EaselPose.Control(it, io.github.xororz.localdream.data.EaselPose.dir(context).absolutePath, io.github.xororz.localdream.data.EaselPose.scale(context)) }
                 poseWhy = if (posePass != null) "new pose skeleton sent" else "new pose skeleton could not be drawn"
-            } else if (isXl && poseInstalled && poseOn && !inpaint) {
-                note = "Finding the pose…"
-                posePass = withContext(Dispatchers.IO) { io.github.xororz.localdream.data.EaselPose.control(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, repairModelId(), pair.first) }
-                poseWhy = io.github.xororz.localdream.data.EaselPose.why
+            } else if (isXl && poseInstalled && (poseOn || skinFix) && !inpaint) {
+                val P = io.github.xororz.localdream.data.EaselPose
+                if (bodyKp != null && size.w == 1024 && size.h == 1024) {
+                    val mk = Array(17) { k -> val q = bodyKp[k]; floatArrayOf((q[0] - rect.left) * size.w / rect.width(), (q[1] - rect.top) * size.h / rect.height(), q[2]) }
+                    posePass = P.draw(listOf(io.github.xororz.localdream.data.EaselPose.Person(floatArrayOf(0f, 0f, size.w.toFloat(), size.h.toFloat()), 1f, mk)), size.w, size.h, 0.3f)?.let { io.github.xororz.localdream.data.EaselPose.Control(it, P.dir(context).absolutePath, P.scale(context)) }
+                    poseWhy = if (posePass != null) "skeleton from the whole picture sent" else "no clear skeleton"
+                }
+                if (posePass == null) {
+                    posePass = withContext(Dispatchers.IO) { P.control(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, repairModelId(), pair.first) }
+                    poseWhy = P.why
+                }
             }
+            note = "Painting \"${text.take(60)}\"…"
             // 2.6: bare skin where a cast was: say what must not come back
             val skinNeg = if (text.contains("natural skin")) listOf(negative.trim().trimEnd(','), "cast, bandage, wrap, brace, sleeve, glove, cloth, fabric, black fabric, armor, gauntlet").filter { it.isNotBlank() }.joinToString(", ") else null
             val r = try { runPass(pair.first, pair.second, strength, text.ifBlank { EDIT_FILL } + (if (trig.isNotBlank()) ", $trig" else ""), seed = null, soft = !inpaint, neg = skinNeg, repair = true) }
@@ -973,13 +1007,6 @@ fun EaselStudioScreen(
     }
 
     // ---- helpers for multi-pass tools
-    fun curSize() = sizeAt(sizeIdx)
-    suspend fun ensureSize(idx: Int) {
-        if (sizeIdx == idx) return
-        sizeIdx = idx; persist()
-        kotlinx.coroutines.delay(1200)
-        withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
-    }
     fun scaledTo(b: Bitmap, w: Int, h: Int) = if (b.width == w && b.height == h) b else Bitmap.createScaledBitmap(b, w, h, true)
     val backendUrl = "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST
 

@@ -247,6 +247,22 @@ object EaselPose {
         return out
     }
 
+    /** 2.10: the body part nearest to a point, from the person's keypoints ("forearm and wrist"), or "" when none is near. */
+    fun limbAt(kp: Array<FloatArray>, x: Float, y: Float): String {
+        val segs = listOf(Triple(5, 7, "upper arm"), Triple(6, 8, "upper arm"), Triple(7, 9, "forearm and wrist"), Triple(8, 10, "forearm and wrist"),
+            Triple(11, 13, "thigh"), Triple(12, 14, "thigh"), Triple(13, 15, "lower leg and ankle"), Triple(14, 16, "lower leg and ankle"))
+        var best = ""; var bd = Float.MAX_VALUE
+        for ((a, b, name) in segs) {
+            val A = kp[a]; val B = kp[b]
+            if (A[2] < 0.3f || B[2] < 0.3f) continue
+            val vx = B[0] - A[0]; val vy = B[1] - A[1]; val l2 = (vx * vx + vy * vy).coerceAtLeast(1e-3f)
+            val t = (((x - A[0]) * vx + (y - A[1]) * vy) / l2).coerceIn(0f, 1f)
+            val d = Math.hypot((x - (A[0] + t * vx)).toDouble(), (y - (A[1] + t * vy)).toDouble()).toFloat() / Math.sqrt(l2.toDouble()).toFloat()
+            if (d < bd) { bd = d; best = name }
+        }
+        return if (bd < 0.6f) best else ""
+    }
+
     /** Words to a ready pose and the limbs it changes ("make her wave" -> wave, arms). Null when no pose is asked for. */
     fun fromWords(raw: String): Pair<String, String>? {
         val t = " " + raw.lowercase().replace(Regex("[^a-z ]"), " ").replace(Regex("\\s+"), " ").trim() + " "
