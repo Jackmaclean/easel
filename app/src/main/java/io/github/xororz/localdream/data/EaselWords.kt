@@ -118,6 +118,9 @@ object EaselWords {
     private val POSSESSIVE = setOf("her", "his", "their", "my", "your")
     val BODY = setOf("arm", "arms", "forearm", "wrist", "hand", "hands", "leg", "legs", "knee", "ankle", "foot", "feet", "face", "cheek", "forehead",
         "neck", "head", "shoulder", "shoulders", "chest", "back", "belly", "stomach", "finger", "fingers", "thigh", "shin", "nose", "chin", "lip", "lips", "skin")
+    /** Things worn on the body: taken off, the body under them is painted. */
+    val ON_BODY = setOf("cast", "bandage", "bandages", "brace", "splint", "sling", "wrap", "tattoo", "tattoos", "bruise", "scar", "cut", "wound",
+        "watch", "bracelet", "glove", "gloves", "ring", "glasses", "sunglasses", "goggles", "mask", "hat", "cap", "helmet", "hood", "necklace", "piercing", "band-aid", "bandaid")
     private val REMOVE_VERBS = listOf("remove", "delete", "erase", "get rid of", "take out", "take away", "cut out", "eliminate", "hide")
     private val ORD = mapOf("first" to 1, "1st" to 1, "second" to 2, "2nd" to 2, "third" to 3, "3rd" to 3, "fourth" to 4, "4th" to 4, "fifth" to 5, "5th" to 5)
 
@@ -183,8 +186,17 @@ object EaselWords {
         // only a possessive and nothing else to find ("remove her"): the person
         if (targetWord.isEmpty() && ownedOnly && ownerWord != null) { classes = setOf(0); targetWord = ownerWord }
         // taking a thing off a body part (a cast, a bandage, a tattoo): the skin under it is painted, not the person removed
-        if (action == Action.REMOVE && bodyPart != null && part == Part.WHOLE && targetWord.isNotEmpty() && targetWord !in PERSON_WORDS) {
-            return Edit(Action.REPAINT, emptySet(), targetWord, null, Part.WHOLE, "bare $bodyPart, natural skin", "", null)
+        // 2.5: also "remove her cast, show her normal arm" (body part later in the text) and "remove her cast" (a thing she wears)
+        val anyBody = bodyPart ?: words.firstOrNull { it in BODY }
+        val worn = targetWord in ON_BODY || ownerWord != null
+        if (action == Action.REMOVE && part == Part.WHOLE && targetWord.isNotEmpty() && targetWord !in PERSON_WORDS && classes.isEmpty() &&
+            (anyBody != null || worn)) {
+            val under = when (targetWord) {
+                "glasses", "sunglasses", "goggles", "mask" -> "natural face and eyes"
+                "hat", "cap", "helmet", "hood" -> "natural hair"
+                else -> "bare ${anyBody ?: "skin"}, natural skin"
+            }
+            return Edit(Action.REPAINT, emptySet(), targetWord, null, Part.WHOLE, "$under, same pose", "", null)
         }
 
         // what to paint

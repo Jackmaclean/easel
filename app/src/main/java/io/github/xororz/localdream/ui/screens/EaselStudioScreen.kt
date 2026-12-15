@@ -856,6 +856,7 @@ fun EaselStudioScreen(
         // a color change starts from the area tinted to the new color, or the old color survives the repaint
         val base = io.github.xororz.localdream.service.EaselEdit.prepColor(base0, mask, text)
         running = true; error = null; fixMsg = null; progress = 0f; preview = null
+        note = "Painting \"${text.ifBlank { "the area" }.take(60)}\"…"
         scope.launch {
             chooseForEdit(base0, text)
             val pickWhy = editPick?.why
@@ -1231,6 +1232,7 @@ fun EaselStudioScreen(
         prefs.edit().putBoolean("face_fix", faceFix).apply(); persist()
     }
     /** Edit or remove one thing found by words, with no "is the area right?" stop (used inside a plan). */
+    var dirOffBody = false
     suspend fun directEdit(img: Bitmap, st: io.github.xororz.localdream.data.EaselDirector.Step): Boolean {
         val W = io.github.xororz.localdream.data.EaselWords
         val T = io.github.xororz.localdream.service.EaselTools
@@ -1243,15 +1245,24 @@ fun EaselStudioScreen(
         // 1.64: with a home server its vision model looks first; the phone's own finder is the fallback
         if (io.github.xororz.localdream.data.EaselHome.enabled(context)) {
             note = "The home server is looking for the ${e.label}…"
-            b = visionBox(img, st.clause.ifBlank { st.text })
+            val offBody = e0.action == WAction.REPAINT && e0.classes.isEmpty() && e0.newText.endsWith("same pose") && e0.targetWord.isNotBlank()
+            b = visionBox(img, st.clause.ifBlank { st.text }, if (offBody) "the ${e0.targetWord}" else "")
+            // 2.5: a thing taken off the body (a cast) is repainted as the body under it, never erased to the background
+            if (offBody && b != null) { foundBy = "home server"; e = e0; dirOffBody = true }
+            else {
             // clothing is never erased (that wipes the body under it): it is repainted, and Easel asks with what if it was not said
             val erase = st.tool == io.github.xororz.localdream.data.EaselDirector.Tool.REMOVE && e.garment == null && e.part == WPart.WHOLE
             if (b != null) { foundBy = "home server"; e = e.copy(part = WPart.WHOLE, action = if (erase) WAction.REMOVE else WAction.REPAINT) }
+            }
         }
         if (b == null && e.classes.isNotEmpty()) {
             val dets = withContext(Dispatchers.IO) { runCatching { T.detect(context, backendUrl, img) }.getOrElse { emptyList() } }
             val (box, cands) = W.pick(e, dets)
             b = box ?: cands.maxByOrNull { it.area }
+        }
+        if (b == null && e0.action == WAction.REPAINT && e0.classes.isEmpty() && e0.newText.endsWith("same pose")) {
+            wordsBusy = false; fixPrefill = e0.newText; fixMsg = "I can't find the ${e0.targetWord} by myself. Brush over it, then Repaint."; note = fixMsg; fixing = true
+            dirOffBody = true; return true
         }
         if (b == null) { wordsBusy = false; return false }
         dirFoundBy = foundBy
@@ -1290,7 +1301,10 @@ fun EaselStudioScreen(
     }
     suspend fun runDirector(list: List<io.github.xororz.localdream.data.EaselDirector.Step>) {
         dirRunning = true; error = null
+        var skipNext = false
         for ((i, st) in list.withIndex()) {
+            if (skipNext && st.tool != DTool.EDIT && st.tool != DTool.REMOVE && st.tool != DTool.RESTYLE) skipNext = false
+            if (skipNext && st.tool == DTool.RESTYLE) { skipNext = false; continue }
             if (EaselStudioFlags.stopped.value && i > 0) break
             dirStatus = "Step ${i + 1} of ${list.size}: ${st.tool.label}…"
             val img = result
@@ -1313,7 +1327,12 @@ fun EaselStudioScreen(
                 }
                 DTool.EDIT, DTool.REMOVE -> {
                     if (mode == EaselMode.CREATE) onGoTab(EaselMode.EDIT)
+                    if (skipNext) { skipNext = false; continue }
+                    dirOffBody = false
                     if (!directEdit(img!!, st)) { dirStatus = "I could not find what \"${st.clause}\" is about. Use Fix or remove and tap it."; break }
+                    // "remove her cast, show her normal arm": the second part is already done by the first
+                    if (dirOffBody) list.getOrNull(i + 1)?.let { nx -> if (nx.clause.lowercase().split(Regex("[^a-z]+")).any { it in io.github.xororz.localdream.data.EaselWords.BODY }) skipNext = true }
+                    if (fixing) break
                     awaitIdle()
                 }
                 DTool.BACKGROUND -> { background(img!!, "new", 0, st.text); awaitIdle() }
