@@ -260,6 +260,45 @@ If almost everything is different (new people, new view), or nothing visible cha
         return skin / rs.size.toFloat() to ((rs[k] shl 16) or (gs[k] shl 8) or bs[k])
     }
 
+    /**
+     * 2.9: the sky, found by color: blue or bright grey/white, smooth, and joined to the top edge. Null when there is
+     * too little of it. Works at a small size, then scaled up with a soft edge.
+     */
+    fun skyMask(img: Bitmap): Bitmap? {
+        val sc = 256f / maxOf(img.width, img.height)
+        val w = maxOf(8, (img.width * sc).toInt()); val h = maxOf(8, (img.height * sc).toInt())
+        val sm = Bitmap.createScaledBitmap(img, w, h, true)
+        val px = IntArray(w * h); sm.getPixels(px, 0, w, 0, 0, w, h)
+        val lum = IntArray(w * h) { val p = px[it]; ((p shr 16 and 255) * 299 + (p shr 8 and 255) * 587 + (p and 255) * 114) / 1000 }
+        fun cand(i: Int): Boolean {
+            val p = px[i]; val r = p shr 16 and 255; val g = p shr 8 and 255; val b = p and 255
+            val mx = maxOf(r, g, b); val mn = minOf(r, g, b); val sat = if (mx == 0) 0f else (mx - mn) / mx.toFloat()
+            val x = i % w; val y = i / w
+            val gx = if (x in 1 until w - 1) kotlin.math.abs(lum[i + 1] - lum[i - 1]) else 0
+            val gy = if (y in 1 until h - 1) kotlin.math.abs(lum[i + w] - lum[i - w]) else 0
+            val smooth = gx + gy < 34
+            val blue = b > r + 8 && b >= g - 12 && lum[i] >= 80
+            val pale = sat < 0.18f && lum[i] >= 150
+            val warm = lum[i] >= 120 && r > b && sat > 0.2f && y < h / 2   // sunset or sunrise sky near the top
+            return smooth && (blue || pale || warm)
+        }
+        val seen = BooleanArray(w * h); val q = ArrayDeque<Int>()
+        for (x in 0 until w) if (cand(x)) { seen[x] = true; q.add(x) }
+        var n = 0
+        while (q.isNotEmpty()) {
+            val i = q.removeFirst(); n++
+            val x = i % w; val y = i / w
+            for ((xx, yy) in listOf(x - 1 to y, x + 1 to y, x to y - 1, x to y + 1)) {
+                if (xx !in 0 until w || yy !in 0 until h) continue
+                val j = yy * w + xx
+                if (!seen[j] && cand(j)) { seen[j] = true; q.add(j) }
+            }
+        }
+        if (n < w * h * 0.04f) return null
+        val small = Bitmap.createBitmap(IntArray(w * h) { if (seen[it]) Color.WHITE else Color.BLACK }, w, h, Bitmap.Config.ARGB_8888)
+        return EaselTools.hardMask(EaselTools.featherMask(Bitmap.createScaledBitmap(small, img.width, img.height, true), maxOf(2, img.width / 200)))
+    }
+
     /** A color word by hue (a dark teal is "teal", not "black"). */
     fun nearestColor(rgb: Int): String {
         val r = rgb shr 16 and 255; val g = rgb shr 8 and 255; val b = rgb and 255

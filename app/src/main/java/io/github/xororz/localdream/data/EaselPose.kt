@@ -177,7 +177,104 @@ object EaselPose {
             .27f,.41f, .27f,.55f, .40f,.44f, .30f,.63f, .52f,.46f, .18f,.59f, .55f,.46f, .55f,.56f, .70f,.62f, .70f,.68f, .86f,.58f, .86f,.64f)),
         Preset("portrait", "Head and shoulders", pz(.50f,.30f, .54f,.27f, .46f,.27f, .58f,.29f, .42f,.29f,
             .68f,.52f, .32f,.52f, .73f,.80f, .27f,.80f, -1f,0f, -1f,0f, -1f,0f, -1f,0f, -1f,0f, -1f,0f, -1f,0f, -1f,0f)),
+        // 2.9: more ready poses (also used to change the pose of a person in a photo)
+        Preset("wave", "Waving", pz(.50f,.14f, .52f,.125f, .48f,.125f, .54f,.135f, .46f,.135f,
+            .59f,.24f, .41f,.24f, .68f,.17f, .38f,.38f, .70f,.06f, .37f,.51f, .55f,.52f, .45f,.52f, .55f,.71f, .45f,.71f, .55f,.90f, .45f,.90f)),
+        Preset("hips", "Hands on hips", pz(.50f,.14f, .52f,.125f, .48f,.125f, .54f,.135f, .46f,.135f,
+            .59f,.24f, .41f,.24f, .68f,.37f, .32f,.37f, .57f,.50f, .43f,.50f, .55f,.52f, .45f,.52f, .55f,.71f, .45f,.71f, .55f,.90f, .45f,.90f)),
+        Preset("cross", "Arms crossed", pz(.50f,.14f, .52f,.125f, .48f,.125f, .54f,.135f, .46f,.135f,
+            .59f,.24f, .41f,.24f, .61f,.37f, .39f,.37f, .44f,.33f, .56f,.34f, .55f,.52f, .45f,.52f, .55f,.71f, .45f,.71f, .55f,.90f, .45f,.90f)),
+        Preset("point", "Pointing", pz(.50f,.14f, .52f,.125f, .48f,.125f, .54f,.135f, .46f,.135f,
+            .59f,.24f, .41f,.24f, .73f,.25f, .38f,.38f, .87f,.25f, .37f,.51f, .55f,.52f, .45f,.52f, .55f,.71f, .45f,.71f, .55f,.90f, .45f,.90f)),
+        Preset("think", "Hand on chin", pz(.50f,.14f, .52f,.125f, .48f,.125f, .54f,.135f, .46f,.135f,
+            .59f,.24f, .41f,.24f, .60f,.37f, .38f,.38f, .51f,.20f, .37f,.51f, .55f,.52f, .45f,.52f, .55f,.71f, .45f,.71f, .55f,.90f, .45f,.90f)),
+        Preset("cheer", "Cheering, fists up", pz(.50f,.17f, .52f,.155f, .48f,.155f, .54f,.165f, .46f,.165f,
+            .59f,.27f, .41f,.27f, .70f,.22f, .30f,.22f, .69f,.09f, .31f,.09f, .55f,.54f, .45f,.54f, .55f,.73f, .45f,.73f, .55f,.91f, .45f,.91f)),
+        Preset("run", "Running", pz(.52f,.14f, .54f,.125f, .50f,.125f, .56f,.135f, .48f,.135f,
+            .60f,.24f, .43f,.24f, .66f,.34f, .35f,.32f, .62f,.43f, .30f,.24f, .56f,.51f, .47f,.51f, .66f,.66f, .40f,.68f, .60f,.82f, .30f,.80f)),
+        Preset("jump", "Jumping", pz(.50f,.12f, .52f,.105f, .48f,.105f, .54f,.115f, .46f,.115f,
+            .59f,.22f, .41f,.22f, .68f,.14f, .32f,.14f, .72f,.04f, .28f,.04f, .55f,.48f, .45f,.48f, .62f,.62f, .38f,.62f, .58f,.78f, .42f,.78f)),
+        Preset("squat", "Crouching", pz(.50f,.34f, .52f,.325f, .48f,.325f, .54f,.335f, .46f,.335f,
+            .59f,.44f, .41f,.44f, .62f,.57f, .38f,.57f, .58f,.66f, .42f,.66f, .55f,.68f, .45f,.68f, .64f,.72f, .36f,.72f, .57f,.92f, .43f,.92f)),
+        Preset("cross_legs", "Sitting cross-legged", pz(.50f,.24f, .52f,.225f, .48f,.225f, .54f,.235f, .46f,.235f,
+            .59f,.35f, .41f,.35f, .63f,.48f, .37f,.48f, .58f,.62f, .42f,.62f, .55f,.66f, .45f,.66f, .70f,.76f, .30f,.76f, .44f,.80f, .56f,.80f)),
+        Preset("salute", "Saluting", pz(.50f,.14f, .52f,.125f, .48f,.125f, .54f,.135f, .46f,.135f,
+            .59f,.24f, .41f,.24f, .61f,.37f, .30f,.17f, .62f,.50f, .43f,.10f, .55f,.52f, .45f,.52f, .55f,.71f, .45f,.71f, .55f,.90f, .45f,.90f)),
+        Preset("arms_out", "Arms out wide", pz(.50f,.14f, .52f,.125f, .48f,.125f, .54f,.135f, .46f,.135f,
+            .59f,.24f, .41f,.24f, .73f,.24f, .27f,.24f, .87f,.24f, .13f,.24f, .55f,.52f, .45f,.52f, .55f,.71f, .45f,.71f, .55f,.90f, .45f,.90f)),
     )
+
+    // ---- 2.9: change the pose of a person in a photo
+    /** Limb chains in COCO-17 order: shoulder/hip, elbow/knee, wrist/ankle. */
+    val CHAINS = mapOf("larm" to intArrayOf(5, 7, 9), "rarm" to intArrayOf(6, 8, 10), "lleg" to intArrayOf(11, 13, 15), "rleg" to intArrayOf(12, 14, 16))
+    fun chainsOf(group: String): List<String> = when (group) {
+        "larm" -> listOf("larm"); "rarm" -> listOf("rarm"); "arms" -> listOf("larm", "rarm"); "legs" -> listOf("lleg", "rleg")
+        else -> listOf("larm", "rarm", "lleg", "rleg")
+    }
+
+    /**
+     * The person's own keypoints [kp] (COCO-17, x, y, confidence) with the limbs in [group] bent like the ready pose
+     * [presetId]. Head, torso and limb lengths stay the person's own. Null when the person's shoulders (or hips, for
+     * legs) are not clear.
+     */
+    fun retarget(kp: Array<FloatArray>, presetId: String, group: String): Array<FloatArray>? {
+        val pr = presets.firstOrNull { it.id == presetId } ?: return null
+        val out = Array(17) { kp[it].copyOf() }
+        val ok = { i: Int -> kp[i][2] >= 0.3f }
+        fun d(a: FloatArray, b: FloatArray) = Math.hypot((a[0] - b[0]).toDouble(), (a[1] - b[1]).toDouble()).toFloat()
+        // the person's scale: shoulder width, else torso height
+        val sw = if (ok(5) && ok(6)) d(kp[5], kp[6]) else 0f
+        val pw = d(pr.pts[5], pr.pts[6])
+        val scale = if (sw > 1f && pw > 0f) sw / pw else {
+            if (!(ok(5) && ok(11))) return null
+            d(kp[5], kp[11]) / maxOf(1e-3f, d(pr.pts[5], pr.pts[11]))
+        }
+        for (name in chainsOf(group)) {
+            val ch = CHAINS[name] ?: continue
+            if (!ok(ch[0])) return null
+            for (k in 1..2) {
+                val a = ch[k - 1]; val b = ch[k]
+                val pa = pr.pts[a]; val pb = pr.pts[b]
+                if (pa[0] < 0f || pb[0] < 0f) { out[b] = floatArrayOf(0f, 0f, 0f); continue }
+                // the person's own segment length when it is visible, else the preset's at the person's scale
+                val own = if (ok(a) && ok(b)) d(kp[a], kp[b]) else 0f
+                val len = if (own > 1f) own else d(pa, pb) * scale
+                val dx = pb[0] - pa[0]; val dy = pb[1] - pa[1]; val n = Math.hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(1e-4f)
+                val from = out[a]
+                out[b] = floatArrayOf(from[0] + dx / n * len, from[1] + dy / n * len, 1f)
+            }
+        }
+        return out
+    }
+
+    /** Words to a ready pose and the limbs it changes ("make her wave" -> wave, arms). Null when no pose is asked for. */
+    fun fromWords(raw: String): Pair<String, String>? {
+        val t = " " + raw.lowercase().replace(Regex("[^a-z ]"), " ").replace(Regex("\\s+"), " ").trim() + " "
+        fun has(vararg k: String) = k.any { Regex(" $it ").containsMatchIn(t) }
+        val side = when { has("(?:her|his|their|the) left (?:arm|hand)", "left arm", "left hand") -> "larm"; has("(?:her|his|their|the) right (?:arm|hand)", "right arm", "right hand") -> "rarm"; else -> "" }
+        return when {
+            has("hands? on (?:her|his|their|the)? ?hips") -> "hips" to "arms"
+            has("cross(?:es|ed)? (?:her|his|their)? ?arms", "arms crossed", "folded arms", "fold(?:s|ed)? (?:her|his|their)? ?arms") -> "cross" to "arms"
+            has("salut(?:e|es|ing)") -> "salute" to "arms"
+            has("wav(?:e|es|ing)") -> "wave" to (side.ifEmpty { "larm" })
+            has("point(?:s|ing)?(?: at| to)?") && !has("pointy", "point of") -> "point" to (side.ifEmpty { "larm" })
+            has("hand on (?:her|his|their)? ?chin", "thinking pose", "thinker") -> "think" to "arms"
+            has("cheer(?:s|ing)?", "fists? up", "fist pump") -> "cheer" to "arms"
+            has("arms? out", "arms wide", "spread (?:her|his|their)? ?arms", "t pose") -> "arms_out" to "arms"
+            has("rais(?:e|es|ing) (?:her|his|their|the|both)? ?(?:left |right )?(?:arms?|hands?)", "arms? up", "hands? up", "arms raised", "hands raised", "lift (?:her|his|their)? ?(?:arms?|hands?)") ->
+                "arms_up" to (if (has("arms", "hands", "both")) "arms" else side.ifEmpty { "arms" })
+            has("lower (?:her|his|their)? ?arms?", "arms? down", "arms by (?:her|his|their) sides?", "relax(?:ed)? arms") -> "stand" to (side.ifEmpty { "arms" })
+            has("cross ?legged", "legs crossed") -> "cross_legs" to "all"
+            has("sit(?:s|ting)?(?: down)?", "seated") -> "sit" to "all"
+            has("kneel(?:s|ing)?", "on (?:her|his|their) knees") -> "kneel" to "all"
+            has("crouch(?:es|ing)?", "squat(?:s|ting)?") -> "squat" to "all"
+            has("jump(?:s|ing)?") -> "jump" to "all"
+            has("run(?:s|ning)?") -> "run" to "all"
+            has("walk(?:s|ing)?") -> "walk" to "all"
+            has("stand(?:s|ing)?(?: up)?(?: straight)?") && has("make", "have", "change", "pose") -> "stand" to "all"
+            else -> null
+        }
+    }
 
     /** The pose guide for a ready pose, or null (pose control not installed, or no such pose). */
     fun presetControl(c: Context, id: String, size: Int = 1024): Control? {

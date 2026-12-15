@@ -71,6 +71,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -272,6 +273,9 @@ fun EaselStudioScreen(
     var uiPiece by remember { mutableStateOf<Pair<io.github.xororz.localdream.data.EaselUiPieces.Piece, io.github.xororz.localdream.data.EaselUiPieces.Swatch>?>(null) }
     var showUiSheet by remember { mutableStateOf(false) }
     var showExpand by remember { mutableStateOf(false) }
+    var showRepose by remember { mutableStateOf(false) }
+    var showMove by remember { mutableStateOf(false) }
+    var straightenDeg by remember { mutableStateOf<Float?>(null) }
     var showTools by remember { mutableStateOf(false) }
     var videoBusy by remember { mutableStateOf(false) }
     var showMotion by remember { mutableStateOf(false) }
@@ -851,7 +855,8 @@ fun EaselStudioScreen(
     // ---- Fix a spot: repaint the marked area at full resolution and blend it back.
     // Runs on the repair model (an inpainting model when one is installed). [protect]: white areas
     // (faces) are put back exactly afterwards. [done]: message when finished.
-    fun doFix(base0: Bitmap, mask: Bitmap, text: String, str: Float, protect: Bitmap? = null, tight: Boolean = false, done: String? = null) {
+    fun doFix(base0: Bitmap, mask: Bitmap, text: String, str: Float, protect: Bitmap? = null, tight: Boolean = false, done: String? = null,
+              poseFor: ((android.graphics.Rect, Int, Int) -> Bitmap?)? = null) {
         if (running) return
         val T = io.github.xororz.localdream.service.EaselTools
         // a color change starts from the area tinted to the new color, or the old color survives the repaint
@@ -881,7 +886,11 @@ fun EaselStudioScreen(
             val trig = editPick?.triggers.orEmpty().joinToString(", ")
             // pose control: hold the skeleton of the person in the area that is repainted
             var poseWhy: String? = null
-            if (isXl && poseInstalled && poseOn && !inpaint) {
+            if (poseFor != null && isXl && poseInstalled && !inpaint) {
+                // 2.9: the caller gives the skeleton (a new pose), in the repaint's own coordinates
+                posePass = poseFor(rect, size.w, size.h)?.let { io.github.xororz.localdream.data.EaselPose.Control(it, io.github.xororz.localdream.data.EaselPose.dir(context).absolutePath, io.github.xororz.localdream.data.EaselPose.scale(context)) }
+                poseWhy = if (posePass != null) "new pose skeleton sent" else "new pose skeleton could not be drawn"
+            } else if (isXl && poseInstalled && poseOn && !inpaint) {
                 note = "Finding the pose…"
                 posePass = withContext(Dispatchers.IO) { io.github.xororz.localdream.data.EaselPose.control(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, repairModelId(), pair.first) }
                 poseWhy = io.github.xororz.localdream.data.EaselPose.why
@@ -973,6 +982,230 @@ fun EaselStudioScreen(
     }
     fun scaledTo(b: Bitmap, w: Int, h: Int) = if (b.width == w && b.height == h) b else Bitmap.createScaledBitmap(b, w, h, true)
     val backendUrl = "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST
+
+    // ======== 2.9: more edits — pose, move, sky, light, background people, expression, straighten ========
+    suspend fun waitIdle() {
+        kotlinx.coroutines.delay(400)
+        androidx.compose.runtime.snapshotFlow { running || wordsBusy }.first { !it }
+        kotlinx.coroutines.delay(200)
+        androidx.compose.runtime.snapshotFlow { running || wordsBusy }.first { !it }
+    }
+    suspend fun engineReady() {
+        prepareEngine(repair = true)
+        withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
+    }
+    fun blankMask(w: Int, h: Int) = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.BLACK) }
+
+    /** Change the pose of the main person: limbs in [group] take the ready pose [presetId]; face and torso stay. */
+    fun reposeTool(img: Bitmap, presetId: String, group: String) {
+        if (running || wordsBusy) return
+        val P = io.github.xororz.localdream.data.EaselPose
+        if (!poseInstalled) { note = "Changing a pose needs Keep pose (316 MB). Get it in Edit › Keep pose first."; return }
+        wordsBusy = true; error = null
+        scope.launch {
+            try {
+                note = "Getting ready…"; engineReady()
+                if (sizeIdx != 0) { note = "Switching to the square size (the pose guide needs 1024×1024)…"; ensureSize(0) }
+                note = "Finding the person and the pose…"
+                val people = withContext(Dispatchers.IO) { runCatching { P.find(context, backendUrl, img) }.getOrElse { error = "Pose finder: ${it.message}"; emptyList() } }
+                val p = people.maxByOrNull { (it.box[2] - it.box[0]) * (it.box[3] - it.box[1]) }
+                if (p == null) { note = "I couldn't find a person clearly enough to change the pose."; return@launch }
+                val nk = P.retarget(p.kp, presetId, group)
+                if (nk == null) { note = "Her shoulders (or hips) aren't clear enough in this photo to move the limbs."; return@launch }
+                // the area: old and new limbs, thick, with the hand or foot
+                val w = img.width; val h = img.height
+                fun limbMask(kp: Array<FloatArray>, into: Bitmap) {
+                    val cv = android.graphics.Canvas(into)
+                    val pt = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE; strokeCap = android.graphics.Paint.Cap.ROUND; style = android.graphics.Paint.Style.STROKE }
+                    val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE }
+                    for (name in P.chainsOf(group)) {
+                        val ch = P.CHAINS[name] ?: continue
+                        var last = 0f
+                        for (k in 1..2) {
+                            val a = kp[ch[k - 1]]; val b = kp[ch[k]]
+                            if (a[2] < 0.3f || b[2] < 0.3f) continue
+                            val len = Math.hypot((a[0] - b[0]).toDouble(), (a[1] - b[1]).toDouble()).toFloat(); last = len
+                            pt.strokeWidth = maxOf(14f, len * 0.5f)
+                            cv.drawLine(a[0], a[1], b[0], b[1], pt)
+                        }
+                        val end = kp[ch[2]]
+                        if (end[2] >= 0.3f && last > 0f) cv.drawCircle(end[0], end[1], last * 0.45f, fill)
+                    }
+                }
+                val oldM = blankMask(w, h).also { limbMask(p.kp, it) }
+                val newM = blankMask(w, h).also { limbMask(nk, it) }
+                val union = blankMask(w, h).also { u -> android.graphics.Canvas(u).apply { drawBitmap(oldM, 0f, 0f, null); drawBitmap(newM, 0f, 0f, android.graphics.Paint().apply { xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.LIGHTEN) }) } }
+                val oldOnly = withContext(Dispatchers.Default) {
+                    val o = IntArray(w * h); val n = IntArray(w * h); oldM.getPixels(o, 0, w, 0, 0, w, h); newM.getPixels(n, 0, w, 0, 0, w, h)
+                    for (i in o.indices) if ((n[i] shr 16 and 255) > 60) o[i] = android.graphics.Color.BLACK
+                    Bitmap.createBitmap(o, w, h, Bitmap.Config.ARGB_8888)
+                }
+                wordsBusy = false
+                // 1) take the old limbs out where the new ones will not be (no ghost arm)
+                if (io.github.xororz.localdream.service.EaselTools.maskBounds(oldOnly) != null) { doErase(img, oldOnly, plainErase = true); waitIdle() }
+                val base = result ?: img
+                // 2) paint the new limbs with the new skeleton; the face stays as it was
+                val label = P.presets.firstOrNull { it.id == presetId }?.label ?: presetId
+                doFix(base, union, "same person, same clothes, natural arms and hands, detailed hands, five fingers, same lighting", if (editStrength > 0f) editStrength else 0.95f,
+                    protect = io.github.xororz.localdream.service.EaselTools.faceLock(base), tight = true,
+                    done = "New pose: $label. Tap Undo if you don't like it, or Try again for another version.",
+                    poseFor = { rect, sw, sh ->
+                        val mk = Array(17) { k -> val q = nk[k]; floatArrayOf((q[0] - rect.left) * sw / rect.width(), (q[1] - rect.top) * sh / rect.height(), q[2]) }
+                        P.draw(listOf(io.github.xororz.localdream.data.EaselPose.Person(floatArrayOf(0f, 0f, sw.toFloat(), sh.toFloat()), 1f, mk)), sw, sh, 0.3f)
+                    })
+            } finally { wordsBusy = false }
+        }
+    }
+
+    /** Move and resize a selected thing: erase it where it was, paste it at the new place, blend the edge. [dx], [dy] in picture pixels. */
+    fun moveTool(img: Bitmap, mask: Bitmap, dx: Float, dy: Float, scale: Float) {
+        if (running || wordsBusy) return
+        val T = io.github.xororz.localdream.service.EaselTools
+        val mb = T.maskBounds(mask) ?: run { note = "Nothing selected."; return }
+        scope.launch {
+            // 1) the hole where it was
+            doErase(img, mask, plainErase = true); waitIdle()
+            val erased = result ?: return@launch
+            note = "Placing it…"
+            val w = img.width; val h = img.height
+            val (placed, newMask) = withContext(Dispatchers.Default) {
+                // the cut-out with a soft edge
+                val soft = T.featherMask(mask, maxOf(2, maxOf(mb.width(), mb.height()) / 120))
+                val cut = Bitmap.createBitmap(mb.width(), mb.height(), Bitmap.Config.ARGB_8888)
+                val ip = IntArray(mb.width() * mb.height()); img.getPixels(ip, 0, mb.width(), mb.left, mb.top, mb.width(), mb.height())
+                val mp = IntArray(mb.width() * mb.height()); mask.getPixels(mp, 0, mb.width(), mb.left, mb.top, mb.width(), mb.height())
+                for (i in ip.indices) ip[i] = ((mp[i] shr 16 and 255) shl 24) or (ip[i] and 0x00FFFFFF)
+                cut.setPixels(ip, 0, mb.width(), 0, 0, mb.width(), mb.height())
+                val cx = mb.exactCenterX() + dx; val cy = mb.exactCenterY() + dy
+                val nw = mb.width() * scale; val nh = mb.height() * scale
+                val dst = android.graphics.RectF(cx - nw / 2, cy - nh / 2, cx + nw / 2, cy + nh / 2)
+                val out = erased.copy(Bitmap.Config.ARGB_8888, true)
+                android.graphics.Canvas(out).drawBitmap(cut, null, dst, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG))
+                val nm = blankMask(w, h)
+                val mcut = Bitmap.createBitmap(soft, mb.left, mb.top, mb.width(), mb.height())
+                android.graphics.Canvas(nm).drawBitmap(mcut, null, dst, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                out to nm
+            }
+            // 2) a soft ring along the new edge, repainted lightly so it sits in the scene (edge, shadow, light)
+            val ring = withContext(Dispatchers.Default) {
+                val r = maxOf(4, (minOf(w, h) * 0.012f).toInt())
+                val grown = T.featherMask(newMask, r * 2); val px = IntArray(w * h); grown.getPixels(px, 0, w, 0, 0, w, h)
+                val inner = IntArray(w * h); newMask.getPixels(inner, 0, w, 0, 0, w, h)
+                for (i in px.indices) { val g = px[i] shr 16 and 255; val n = inner[i] shr 16 and 255; px[i] = if (g > 40 && n < 230) android.graphics.Color.WHITE else android.graphics.Color.BLACK }
+                Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+            }
+            record(placed, null, img2img = true)
+            if (T.maskBounds(ring) != null) doFix(placed, ring, "seamless, natural edge, natural shadow on the ground, same lighting", 0.45f, protect = T.faceLock(placed),
+                done = "Moved. Tap Undo if you don't like it.")
+            else note = "Moved."
+        }
+    }
+
+    /** Repaint the sky only. */
+    fun skyTool(img: Bitmap, words: String) {
+        if (running || wordsBusy) return
+        scope.launch {
+            val m = withContext(Dispatchers.Default) { io.github.xororz.localdream.service.EaselEdit.skyMask(img) }
+            if (m == null) { note = "I couldn't find a clear sky in this picture. Use Fix or remove and brush the sky, then Repaint."; fixPrefill = words; fixing = true; return@launch }
+            doFix(img, m, "$words, same scene, same horizon", if (editStrength > 0f) editStrength else 0.9f, protect = io.github.xororz.localdream.service.EaselTools.faceLock(img),
+                done = "New sky: \"$words\". Tap Undo if you don't like it.")
+        }
+    }
+
+    /** New light for the whole picture, light touch so people and layout stay. */
+    fun relightTool(img: Bitmap, words: String) {
+        if (running || wordsBusy) return
+        running = true; error = null; note = "Relighting: $words…"
+        scope.launch {
+            val T = io.github.xororz.localdream.service.EaselTools
+            engineReady()
+            val cs = curSize()
+            val crop = T.cropRectToAspect(img.width, img.height, cs.w / cs.h.toFloat())
+            val src = Bitmap.createScaledBitmap(T.crop(img, crop), cs.w, cs.h, true)
+            val r = runPass(src, null, if (editStrength > 0f) editStrength else 0.42f, "$words, same scene, same people, same composition, photo", seed = null, repair = true)
+            if (r != null) { record(r.first, r.second, true); note = "Relit: \"$words\". Tap Undo if you don't like it." } else note = "Relight failed: ${error ?: "stopped"}"
+            running = false; preview = null; progress = 0f
+        }
+    }
+
+    /** Remove every person except the main one (the biggest). */
+    fun crowdTool(img: Bitmap) {
+        if (running || wordsBusy) return
+        val T = io.github.xororz.localdream.service.EaselTools
+        wordsBusy = true; error = null; note = "Finding the people…"
+        scope.launch {
+            try {
+                engineReady()
+                val people = withContext(Dispatchers.IO) { runCatching { T.detect(context, backendUrl, img).filter { it.cls == 0 } }.getOrElse { emptyList() } }
+                val main = people.maxByOrNull { it.area }
+                val others = people.filter { it !== main && it.area < (main?.area ?: 0f) * 0.7f }
+                if (main == null || others.isEmpty()) { note = "I found no other people to remove."; return@launch }
+                note = "Selecting ${others.size} ${if (others.size == 1) "person" else "people"}…"
+                val w = img.width; val h = img.height
+                val union = withContext(Dispatchers.IO) {
+                    val acc = IntArray(w * h)
+                    for (o in others) runCatching {
+                        val m = T.segmentBox(context, backendUrl, img, o); val px = IntArray(w * h); m.getPixels(px, 0, w, 0, 0, w, h)
+                        for (i in px.indices) if ((px[i] shr 16 and 255) > 127) acc[i] = 1
+                    }
+                    // never touch the main person
+                    runCatching { val m = T.segmentBox(context, backendUrl, img, main); val px = IntArray(w * h); m.getPixels(px, 0, w, 0, 0, w, h); for (i in px.indices) if ((px[i] shr 16 and 255) > 127) acc[i] = 0 }
+                    Bitmap.createBitmap(IntArray(w * h) { if (acc[it] == 1) android.graphics.Color.WHITE else android.graphics.Color.BLACK }, w, h, Bitmap.Config.ARGB_8888)
+                }
+                if (T.maskBounds(union) == null) { note = "I couldn't outline the other people."; return@launch }
+                wordsBusy = false
+                doErase(img, union, plainErase = true)
+            } finally { wordsBusy = false }
+        }
+    }
+
+    /** A new facial expression: the face only, light touch so it stays the same person. */
+    fun expressionTool(img: Bitmap, words: String) {
+        if (running || wordsBusy) return
+        val T = io.github.xororz.localdream.service.EaselTools
+        val faces = T.findFaces(img)
+        val f = faces.maxByOrNull { it.eyes } ?: run { note = "I couldn't find a face in this picture."; return }
+        val m = blankMask(img.width, img.height)
+        android.graphics.Canvas(m).drawOval(android.graphics.RectF(f.cx - f.eyes * 1.6f, f.cy - f.eyes * 1.5f, f.cx + f.eyes * 1.6f, f.cy + f.eyes * 2.3f),
+            android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE })
+        doFix(img, m, "$words, same person, same face, same hair", if (editStrength > 0f) editStrength else 0.5f, protect = null, tight = true,
+            done = "New expression: \"$words\". Tap Undo if you don't like it, or Try again.")
+    }
+
+    /** Rotate by [deg] (clockwise) and crop to the biggest straight rectangle of the same shape. */
+    fun straightenTool(img: Bitmap, deg: Float) {
+        if (kotlin.math.abs(deg) < 0.05f) { note = "Already straight."; return }
+        val w = img.width; val h = img.height
+        val th = Math.toRadians(kotlin.math.abs(deg).toDouble())
+        val c = Math.cos(th); val sn = Math.sin(th)
+        val k = minOf(w / (w * c + h * sn), h / (w * sn + h * c)).toFloat()
+        val out = Bitmap.createBitmap((w * k).toInt(), (h * k).toInt(), Bitmap.Config.ARGB_8888)
+        val cv = android.graphics.Canvas(out)
+        cv.translate(out.width / 2f, out.height / 2f); cv.rotate(deg); cv.translate(-w / 2f, -h / 2f)
+        cv.drawBitmap(img, 0f, 0f, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG))
+        record(out, null, img2img = true)
+        note = "Straightened by ${"%.1f".format(deg)}°. Tap Undo if you don't like it."
+    }
+    fun estimateTilt(img: Bitmap): Float? {
+        val sc = 512f / maxOf(img.width, img.height)
+        val sm = Bitmap.createScaledBitmap(img, maxOf(8, (img.width * sc).toInt()), maxOf(8, (img.height * sc).toInt()), true)
+        val px = IntArray(sm.width * sm.height); sm.getPixels(px, 0, sm.width, 0, 0, sm.width, sm.height)
+        val g = IntArray(px.size) { val p = px[it]; ((p shr 16 and 255) * 299 + (p shr 8 and 255) * 587 + (p and 255) * 114) / 1000 }
+        return io.github.xororz.localdream.data.EaselIntent.tilt(g, sm.width, sm.height)
+    }
+
+    /** 2.9: words that are not a one-thing edit (pose, sky, light, background people, expression). True when handled. */
+    fun doIntent(img: Bitmap, raw: String): Boolean {
+        val i = io.github.xororz.localdream.data.EaselIntent.read(raw) ?: return false
+        when (i.kind) {
+            io.github.xororz.localdream.data.EaselIntent.Kind.POSE -> reposeTool(img, i.pose, i.group)
+            io.github.xororz.localdream.data.EaselIntent.Kind.SKY -> skyTool(img, i.text)
+            io.github.xororz.localdream.data.EaselIntent.Kind.RELIGHT -> relightTool(img, i.text)
+            io.github.xororz.localdream.data.EaselIntent.Kind.CROWD -> crowdTool(img)
+            io.github.xororz.localdream.data.EaselIntent.Kind.EXPRESSION -> expressionTool(img, i.text)
+        }
+        return true
+    }
 
     // ---- More like this: close variations of the current picture
     fun variations(base: Bitmap) {
@@ -1118,6 +1351,7 @@ fun EaselStudioScreen(
     }
     fun doWords(img: Bitmap, raw: String, paint: String? = null, askHome: Boolean = true) {
         if (running || wordsBusy) return
+        if (paint.isNullOrBlank() && askHome && doIntent(img, raw)) return
         val W = io.github.xororz.localdream.data.EaselWords
         val T = io.github.xororz.localdream.service.EaselTools
         val e = W.parse(raw).let { if (!paint.isNullOrBlank()) it.copy(newText = paint) else it }
@@ -1347,6 +1581,7 @@ fun EaselStudioScreen(
                 DTool.EDIT, DTool.REMOVE -> {
                     if (mode == EaselMode.CREATE) onGoTab(EaselMode.EDIT)
                     if (skipNext) { skipNext = false; continue }
+                    if (doIntent(img!!, st.clause.ifBlank { st.text })) { awaitIdle(); continue }
                     dirOffBody = false
                     if (!directEdit(img!!, st)) { dirStatus = "I could not find what \"${st.clause}\" is about. Use Fix or remove and tap it."; break }
                     // "remove her cast, show her normal arm": the second part is already done by the first
@@ -1355,7 +1590,7 @@ fun EaselStudioScreen(
                     awaitIdle()
                 }
                 DTool.BACKGROUND -> { background(img!!, "new", 0, st.text); awaitIdle() }
-                DTool.RESTYLE -> restylePass(img!!, st.text, 0.55f)
+                DTool.RESTYLE -> if (doIntent(img!!, st.clause.ifBlank { st.text })) awaitIdle() else restylePass(img, st.text, 0.55f)
                 DTool.FIX_FACE -> { fixFaceTool(img!!); awaitIdle() }
                 DTool.DETAIL -> { detail2x(img!!); awaitIdle() }
                 DTool.UPSCALE -> {
@@ -1950,6 +2185,79 @@ pictureForeign = true
             }
         }
     }
+    // ---- 2.9: change pose
+    if (showRepose) {
+        val P = io.github.xororz.localdream.data.EaselPose
+        var pick by remember { mutableStateOf("wave") }
+        var grp by remember { mutableStateOf("arms") }
+        AlertDialog(
+            onDismissRequest = { showRepose = false }, containerColor = SCream,
+            title = { Text("Change pose", color = SInk, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Pick a pose. Easel moves her limbs to it and repaints only them; the face stays the same. Or type it in Ask Easel (\"make her wave\").", fontSize = 12.sp, color = SInkSoft)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        P.presets.filter { it.id !in setOf("back", "side", "portrait") }.forEach { pr ->
+                            FilterChip(selected = pick == pr.id, onClick = {
+                                pick = pr.id
+                                grp = if (pr.id in setOf("sit", "kneel", "walk", "run", "jump", "squat", "cross_legs")) "all" else "arms"
+                            }, label = { Text(pr.label) })
+                        }
+                    }
+                    Text("Which limbs", fontWeight = FontWeight.SemiBold, color = SInk, fontSize = 14.sp)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("arms" to "Both arms", "larm" to "Her left arm", "rarm" to "Her right arm", "legs" to "Legs", "all" to "Whole body").forEach { (k, l) ->
+                            FilterChip(selected = grp == k, onClick = { grp = k }, label = { Text(l) })
+                        }
+                    }
+                    Text("Left and right are hers: her left arm is on the right of the picture when she faces you. Needs Keep pose (316 MB) and the square size.", fontSize = 12.sp, color = SInkSoft)
+                }
+            },
+            confirmButton = { Button(onClick = { showRepose = false; result?.let { reposeTool(it, pick, grp) } }, colors = ButtonDefaults.buttonColors(containerColor = STeal)) { Text("Paint it") } },
+            dismissButton = { TextButton(onClick = { showRepose = false }) { Text("Cancel", color = SInkSoft) } },
+        )
+    }
+    // ---- 2.9: move or resize
+    if (showMove) result?.let { pic ->
+        EaselMoveScreen(
+            img = pic,
+            select = { x, y ->
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        engineReady()
+                        io.github.xororz.localdream.service.EaselTools.segment(context, backendUrl, pic, listOf(Triple(x, y, 1)))
+                    }.getOrNull()
+                }
+            },
+            onPlace = { m, dx, dy, sc -> showMove = false; moveTool(pic, m, dx, dy, sc) },
+            onCancel = { showMove = false },
+        )
+    }
+    // ---- 2.9: straighten
+    straightenDeg?.let { d0 ->
+        var deg by remember(d0) { mutableFloatStateOf(d0) }
+        AlertDialog(
+            onDismissRequest = { straightenDeg = null }, containerColor = SCream,
+            title = { Text("Straighten", color = SInk, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (kotlin.math.abs(d0) < 0.05f) "It looks straight already. Turn it by hand if you like." else "Easel measured ${"%.1f".format(d0)}°. Adjust if needed.", fontSize = 12.sp, color = SInkSoft)
+                    result?.let { pic ->
+                        val th = Math.toRadians(kotlin.math.abs(deg).toDouble())
+                        val k = minOf(pic.width / (pic.width * Math.cos(th) + pic.height * Math.sin(th)), pic.height / (pic.width * Math.sin(th) + pic.height * Math.cos(th))).toFloat()
+                        Box(Modifier.fillMaxWidth().aspectRatio(pic.width / pic.height.toFloat()).clip(RoundedCornerShape(10.dp))) {
+                            Image(pic.asImageBitmap(), null, contentScale = ContentScale.FillBounds,
+                                modifier = Modifier.fillMaxSize().graphicsLayer { rotationZ = deg; scaleX = 1f / k; scaleY = 1f / k })
+                        }
+                    }
+                    Text("${"%.1f".format(deg)}°", color = SInk, fontWeight = FontWeight.SemiBold)
+                    Slider(value = deg, onValueChange = { deg = (it * 10).roundToInt() / 10f }, valueRange = -12f..12f)
+                }
+            },
+            confirmButton = { Button(onClick = { straightenDeg = null; result?.let { straightenTool(it, deg) } }, colors = ButtonDefaults.buttonColors(containerColor = STeal)) { Text("Straighten") } },
+            dismissButton = { TextButton(onClick = { straightenDeg = null }) { Text("Cancel", color = SInkSoft) } },
+        )
+    }
     dirPlan?.let { plan ->
         val edits = remember(plan) { mutableStateListOf<io.github.xororz.localdream.data.EaselDirector.Step>().apply { addAll(plan.steps) } }
         AlertDialog(
@@ -1966,6 +2274,22 @@ pictureForeign = true
                                 if (edits.size > 1) TextButton(onClick = { edits.removeAt(i) }) { Text("✕", color = SInkSoft) }
                             }
                             if (st.clause.isNotBlank() && st.tool != DTool.CREATE) Text("\"${st.clause}\"", fontSize = 12.sp, color = SInkSoft)
+                            // 2.9 read-back for each step
+                            if (st.tool == DTool.EDIT || st.tool == DTool.REMOVE || st.tool == DTool.RESTYLE) {
+                                val intent = io.github.xororz.localdream.data.EaselIntent.read(st.clause.ifBlank { st.text })
+                                val pe = io.github.xororz.localdream.data.EaselWords.parse(st.clause)
+                                val rb = when (intent?.kind) {
+                                    io.github.xororz.localdream.data.EaselIntent.Kind.POSE -> "New pose: " + (io.github.xororz.localdream.data.EaselPose.presets.firstOrNull { it.id == intent.pose }?.label ?: intent.pose) + " (" + intent.group + ")"
+                                    io.github.xororz.localdream.data.EaselIntent.Kind.SKY -> "New sky only · paint: ${intent.text}"
+                                    io.github.xororz.localdream.data.EaselIntent.Kind.RELIGHT -> "New light, same picture · ${intent.text}"
+                                    io.github.xororz.localdream.data.EaselIntent.Kind.CROWD -> "Remove the people behind the main person"
+                                    io.github.xororz.localdream.data.EaselIntent.Kind.EXPRESSION -> "Face only · ${intent.text}"
+                                    null -> if (st.tool == DTool.RESTYLE) null else io.github.xororz.localdream.data.EaselIntent.readBack(
+                                        if (st.tool == DTool.REMOVE && pe.action == io.github.xororz.localdream.data.EaselWords.Action.REMOVE) "Remove" else "Change", pe.label,
+                                        if (st.tool == DTool.REMOVE && pe.action == io.github.xororz.localdream.data.EaselWords.Action.REMOVE) "what is under it, or the background" else st.text.ifBlank { pe.newText })
+                                }
+                                if (rb != null) Text("Easel understood: $rb", fontSize = 12.sp, color = SInk, fontWeight = FontWeight.SemiBold)
+                            }
                             if (st.tool in setOf(DTool.CREATE, DTool.EDIT, DTool.BACKGROUND, DTool.RESTYLE)) OutlinedTextField(
                                 value = st.text, onValueChange = { v -> edits[i] = st.copy(text = v) }, maxLines = 4,
                                 label = { Text(when (st.tool) { DTool.CREATE -> "Prompt"; DTool.EDIT -> "Paint this"; DTool.BACKGROUND -> "New background"; else -> "New look" }) },
@@ -2049,6 +2373,10 @@ pictureForeign = true
             title = { Text("Is the red area right?", color = SInk, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    // 2.9 read-back: what Easel understood, before anything is painted
+                    Text("Easel understood: " + io.github.xororz.localdream.data.EaselIntent.readBack(
+                        if (erase) "Remove" else "Change", e.label, if (erase) (pl.under.ifBlank { "what is under it, or the background" }) else text),
+                        fontSize = 13.sp, color = SInk, fontWeight = FontWeight.SemiBold)
                     Image(shown, "Selected area in red", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)))
                     Text(if (erase) "Easel will take out the ${e.label} and fill in what is behind it." else "Easel will repaint only the red area. Faces outside it stay exactly the same.", fontSize = 13.sp, color = SInkSoft)
                     if (!erase) OutlinedTextField(
@@ -2298,6 +2626,10 @@ pictureForeign = true
                                 fixMsg = "Rub over each bad hand (or tap it), then Repaint. Tip: tick a hands LoRA in LoRA for better hands. Hands are hit and miss; try again for another version."
                                 fixing = true
                             },
+                            EaselTool("Change pose", "Wave, arms up, hands on hips, sit… face stays the same", ok) { showRepose = true },
+                            EaselTool("Move or resize", "Drag a person or thing to a new spot, pinch to resize", ok) { showMove = true },
+                            EaselTool("Clear background people", "Removes everyone except the main person", ok) { result?.let { crowdTool(it) } },
+                            EaselTool("Straighten", "Level a crooked photo and crop the edges", ok) { result?.let { straightenDeg = estimateTilt(it) ?: 0f } },
                             EaselTool(if (upscaling) "Upscaling…" else "Upscale ×4", if (big) "Already upscaled" else "Bigger and sharper", ok && !big) { doUpscale() },
                             EaselTool("Save", "Save to your photos", true) { doSave() },
                         ))
