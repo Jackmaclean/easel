@@ -97,12 +97,42 @@ class SafeTensorReader {
 
     const TensorInfo &info = it->second;
 
+    int tensor_size = calculate_tensor_size(info.shape);
+
+    // Easel 1.108: some LoRAs store small values (alpha, step counters) as integers. Read them as floats.
+    {
+      int ib = info.dtype == "I64" ? 8 : info.dtype == "I32" ? 4 : info.dtype == "I16" ? 2
+             : (info.dtype == "I8" || info.dtype == "U8" || info.dtype == "BOOL") ? 1 : 0;
+      if (ib) {
+        long expected_bytes = static_cast<long>(tensor_size) * ib;
+        if (info.data_offsets[1] - info.data_offsets[0] != expected_bytes)
+          throw std::runtime_error("Data size mismatch for tensor: " + tensor_name);
+        std::ifstream f(filename_, std::ios::binary);
+        if (!f.is_open()) throw std::runtime_error("Cannot open file: " + filename_);
+        f.seekg(8 + header_size_ + info.data_offsets[0]);
+        std::vector<char> raw(expected_bytes);
+        f.read(raw.data(), expected_bytes);
+        if (f.gcount() != static_cast<std::streamsize>(expected_bytes))
+          throw std::runtime_error("Cannot read tensor data: " + tensor_name);
+        data.resize(tensor_size); fp16_data.resize(tensor_size);
+        for (int i = 0; i < tensor_size; ++i) {
+          const char *q = raw.data() + static_cast<size_t>(i) * ib;
+          double v;
+          if (ib == 8) { int64_t x; std::memcpy(&x, q, 8); v = (double)x; }
+          else if (ib == 4) { int32_t x; std::memcpy(&x, q, 4); v = x; }
+          else if (ib == 2) { int16_t x; std::memcpy(&x, q, 2); v = x; }
+          else v = info.dtype == "I8" ? (double)(int8_t)*q : (double)(uint8_t)*q;
+          data[i] = static_cast<float>(v);
+          fp16_data[i] = fp32_to_fp16(data[i]);
+        }
+        return true;
+      }
+    }
+
     if (info.dtype != "F16" && info.dtype != "F32" && info.dtype != "F64" &&
         info.dtype != "BF16") {
       throw std::runtime_error("Unsupported tensor dtype: " + info.dtype);
     }
-
-    int tensor_size = calculate_tensor_size(info.shape);
     long data_start = info.data_offsets[0];
     long data_end = info.data_offsets[1];
 

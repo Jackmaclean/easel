@@ -485,6 +485,8 @@ fun EaselStudioScreen(
                     return again
                 }
                 if (engineDown) { error = "The engine did not answer. Tap Paint again."; return null }
+                // 1.108: SDXL runs on the CPU only, so an SDXL error is never a GPU failure: show it, do not retry
+                if (isXl) { error = "The picture failed: ${end.message}"; return null }
                 if (gpu && !EaselStudioFlags.stopped.value) {
                     // GPU failed: try once more on the CPU and stay on the CPU for this session
                     gpu = false
