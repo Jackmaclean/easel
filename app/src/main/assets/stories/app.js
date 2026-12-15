@@ -292,6 +292,7 @@ function mock(kind, id, p) {
     } else if (kind === 'paint') {
       const steps = ['Starting the picture engine', 'Loading revAnimated', 'Painting 1/8', 'Painting 3/8', 'Painting 5/8', 'Painting 8/8', 'Fixing a face', 'Face 4/8'];
       steps.forEach((m, i) => setTimeout(() => easelProgress(id, m), 150 * i));
+      if (window.__previewTest) [3, 4].forEach(i => setTimeout(() => easelProgress(id, 'PREVIEW:' + window.__previewTest), 150 * i + 50));
       setTimeout(() => done({ file: 'mock.jpg', model_name: 'Mock', seed: 1, seconds: 2, prompt: 'mock' }), 150 * steps.length + 100);
       if (p.edit) window.__lastEdit = p.edit;
       if (p.keep_shape) window.__evolve = p;
@@ -990,7 +991,8 @@ function setBusy(on, text) {
 // ------------------------------------------------------------------ painting (one at a time)
 
 let paintChain = Promise.resolve();
-const painting = { jobs: [] };   // {key, label, msg, pct, state: 'waiting'|'painting'}
+const painting = { jobs: [] };
+const livePreview = new Map();   // 2.1: paint key -> live picture (data URL), memory only   // {key, label, msg, pct, state: 'waiting'|'painting'}
 
 // One percentage for the whole job: start 2%, model load 8%, painting 10-90%, face fix 90-100%.
 function progressPct(msg) {
@@ -1042,6 +1044,14 @@ function paintJob(payload, onMsg, label, key) {
     job.state = 'painting'; job.msg = 'Starting'; job.pct = 1; renderPainting();
     if (onMsg) onMsg('Starting', 1);
     return nativeCall('paint', payload, msg => {
+      // 2.1: a live picture while it paints (kept in memory only, never saved in the story)
+      if (typeof msg === 'string' && msg.startsWith('PREVIEW:')) {
+        job.preview = 'data:image/jpeg;base64,' + msg.slice(8);
+        livePreview.set(key, job.preview);
+        renderPainting();
+        if (onMsg) onMsg(job.msg, job.pct, job.preview);
+        return;
+      }
       job.msg = msg; job.pct = Math.max(job.pct, progressPct(msg));
       renderPainting();
       if (onMsg) onMsg(msg, job.pct);
@@ -1049,7 +1059,7 @@ function paintJob(payload, onMsg, label, key) {
   };
   const p = paintChain.then(run, run);
   paintChain = p.catch(() => {});
-  const done = () => { painting.jobs = painting.jobs.filter(j => j !== job); renderPainting(); refreshPaintTargets(key); };
+  const done = () => { livePreview.delete(key); painting.jobs = painting.jobs.filter(j => j !== job); renderPainting(); refreshPaintTargets(key); };
   p.then(done, done);
   return p;
 }
@@ -1062,19 +1072,26 @@ function renderPainting() {
   const waiting = painting.jobs.length - 1;
   $('painting-text').textContent = `${active.icon || '🎨'} ${active.label} · ${active.state === 'waiting' ? 'waiting' : friendlyMsg(active.msg)}${waiting > 0 ? ` (+${waiting} waiting)` : ''}`;
   $('painting-pct').textContent = active.pct + '%';
+  const th = $('painting-thumb');
+  if (th) { if (active.preview) { th.src = active.preview; th.classList.remove('hidden'); } else th.classList.add('hidden'); }
   $('painting-fill').style.width = active.pct + '%';
   box.classList.remove('hidden');
   // live overlays on covers and portraits
   painting.jobs.forEach(j => {
     document.querySelectorAll(`[data-paint-key="${CSS.escape(j.key)}"] .pct-text`).forEach(e => { e.textContent = (j.state === 'waiting' ? 'Waiting' : j.pct + '%'); });
     document.querySelectorAll(`[data-paint-key="${CSS.escape(j.key)}"] .fill`).forEach(e => { e.style.width = j.pct + '%'; });
+    if (j.preview) document.querySelectorAll(`[data-paint-key="${CSS.escape(j.key)}"]`).forEach(e => {
+      let im = e.querySelector('img.live-prev');
+      if (!im) { im = document.createElement('img'); im.className = 'live-prev'; e.prepend(im); e.classList.add('has-live'); }
+      im.src = j.preview;
+    });
   });
 }
 function refreshPaintTargets(key) {
   if ($('screen-home').classList.contains('active') && state.tab === 'worlds') renderWorlds();
   if ($('sheet').classList.contains('open')) renderSheet();
 }
-const coverWaitHtml = key => { const j = jobFor(key); return j ? `<div class="cover-wait" data-paint-key="${esc(key)}"><div class="spinner"></div><span class="pct-text">${j.state === 'waiting' ? 'Waiting' : j.pct + '%'}</span><div class="bar"><div class="fill" style="width:${j.pct}%"></div></div></div>` : ''; };
+const coverWaitHtml = key => { const j = jobFor(key); return j ? `<div class="cover-wait${j.preview ? ' has-live' : ''}" data-paint-key="${esc(key)}">${j.preview ? `<img class="live-prev" src="${j.preview}">` : ''}<div class="spinner"></div><span class="pct-text">${j.state === 'waiting' ? 'Waiting' : j.pct + '%'}</span><div class="bar"><div class="fill" style="width:${j.pct}%"></div></div></div>` : ''; };
 
 function findTurn(turnId) {
   if (state.game) { const t = state.game.turns.find(x => x.id === turnId); if (t) return { g: state.game, t }; }
@@ -1116,7 +1133,7 @@ function queueTurnPic(turnId, redo = false, init = null) {
   payload.faces = faceRefsFor(g);
   state.world = prevWorld;
   picRunning.add(turnId);
-  paintJob(payload, (msg, pct) => { if (t.versions[vIndex] === ver) { ver.pic = { status: 'painting', msg, pct, file: oldFile }; renderPic(t); } },
+  paintJob(payload, (msg, pct, prev) => { if (t.versions[vIndex] === ver) { ver.pic = { status: 'painting', msg, pct, file: oldFile }; if (prev) livePreview.set('turn:' + t.id, prev); renderPic(t); } },
     `Turn ${g.turns.indexOf(t) + 1} picture`)
     .then(r => {
       if (r.note) toast(r.note);
@@ -1293,6 +1310,7 @@ function renderPic(t) {
   if (!p) { slot.innerHTML = ''; return; }
   const shape = (state.world && state.world.shape) || 'wide';
   const img = p.file ? `<img src="${picUrl(p.file)}" alt="">` : '';
+  if (p.status === 'done' || p.status === 'error') livePreview.delete('turn:' + t.id);
   if (p.status === 'done') {
     slot.innerHTML = `<div class="pic ${shape}">${img}</div><div class="pic-cap">${esc(picCaption(v, p))}</div>`;
     slot.querySelector('img').onclick = () => openViewer(t);
@@ -1304,7 +1322,13 @@ function renderPic(t) {
     slot.querySelector('button').onclick = () => queueTurnPic(t.id, true);
   } else {
     const pct = p.pct || 0;
-    slot.innerHTML = `<div class="pic ${shape}">${img}<div class="pic-wait" style="${p.file ? 'background:rgba(247,236,214,.75)' : ''}"><div class="spinner"></div><span>${esc(p.status === 'queued' ? 'Picture waiting its turn' : `${friendlyMsg(p.msg)} · ${pct}%`)}</span>${p.status === 'queued' ? '' : `<div class="bar"><div class="fill" style="width:${pct}%"></div></div>`}</div></div>`;
+    // 2.1: the live picture while it paints, with the progress over its lower part
+    const lp = livePreview.get('turn:' + t.id);
+    if (lp && p.status !== 'queued') {
+      slot.innerHTML = `<div class="pic ${shape}"><img class="live-prev" src="${lp}" alt=""><div class="pic-wait live"><span>${esc(`${friendlyMsg(p.msg)} · ${pct}%`)}</span><div class="bar"><div class="fill" style="width:${pct}%"></div></div></div></div>`;
+      return;
+    }
+    slot.innerHTML = `<div class="pic ${shape}">${img}<div class="pic-wait" style="${p.file ? 'background:rgba(11,16,38,.6)' : ''}"><div class="spinner"></div><span>${esc(p.status === 'queued' ? 'Picture waiting its turn' : `${friendlyMsg(p.msg)} · ${pct}%`)}</span>${p.status === 'queued' ? '' : `<div class="bar"><div class="fill" style="width:${pct}%"></div></div>`}</div></div>`;
   }
 }
 
@@ -1542,6 +1566,7 @@ function openSettings() {
   $('s-depth-motion').checked = p.depth_motion !== false;
   $('s-keep-layout').checked = p.keep_layout !== false;
   $('s-face-lock').checked = p.face_lock !== false;
+  $('s-live-preview').checked = p.live_preview !== false;
   $('s-hero-pics').value = p.hero_pics || 'auto';
   $('s-same-place').checked = p.same_place !== false;
   $('s-same-place-k').value = p.same_place_strength ?? 0.7;
@@ -1690,6 +1715,7 @@ function saveSettings() {
     depth_motion: $('s-depth-motion').checked,
     keep_layout: $('s-keep-layout').checked,
     face_lock: $('s-face-lock').checked,
+    live_preview: $('s-live-preview').checked,
     face_all: $('s-face-all').checked, cast_evolve: $('s-cast-evolve').checked, scene_edit: $('s-scene-edit').checked, fast_decode: $('s-fast-decode').checked,
     sdxl_face: $('s-sdxl-face').checked, same_place: $('s-same-place').checked, same_place_strength: Math.max(0.3, Math.min(0.95, parseFloat($('s-same-place-k').value) || 0.7)), cast_insert: $('s-cast-insert').checked, cast_blend: Math.max(0, Math.min(0.8, parseFloat($('s-cast-blend').value) || 0)), cast_blend_mode: $('s-cast-mode').value,
     safety_mode: $('s-safety-mode').value,

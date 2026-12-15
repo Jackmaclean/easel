@@ -211,6 +211,7 @@
           <option value="always">Whenever the story names my character</option>
           <option value="never">Never</option>
         </select>
+      <label class="row"><input type="checkbox" id="s-live-preview"> Live picture: watch the picture form while it paints (in the story, on covers and in the bar)</label>
       <label class="row"><input type="checkbox" id="s-face-lock"> Same faces: each character keeps one face in every picture (from their portrait, or the first clear face Stories sees). Adds about a minute per character shown. In the character sheet, "New face" forgets a face.</label>
       <label class="row"><input type="checkbox" id="s-keep-layout"> Keep layout on whole-picture changes: when you ask for night, winter, a storm or a new art style, a depth map holds where everything is, so the change can be stronger (needs Depth control in Easel: Create &gt; Layout guide &gt; Depth, 316 MB)</label>
       <label class="row"><input type="checkbox" id="s-depth-motion"> Depth motion: each new picture gets a depth map, so near things move more than far ones in the living motion (about 1 second per picture)</label>
@@ -346,7 +347,7 @@
 </div>
 
 <div id="painting" class="painting hidden">
-  <div class="painting-row"><div class="spinner small"></div><span id="painting-text">Painting</span><b id="painting-pct">0%</b></div>
+  <div class="painting-row"><img id="painting-thumb" class="painting-thumb hidden" alt=""><div class="spinner small"></div><span id="painting-text">Painting</span><b id="painting-pct">0%</b></div>
   <div class="bar"><div id="painting-fill" class="fill"></div></div>
 </div>
 <div id="toast" class="toast hidden"></div>

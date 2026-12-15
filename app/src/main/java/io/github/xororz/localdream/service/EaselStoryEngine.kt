@@ -761,7 +761,7 @@ object EaselStoryEngine {
                 .put("steps", steps).put("cfg", cfg.toDouble()).put("scheduler", sch)
                 .put("width", width).put("height", height).put("use_opencl", true)
                 .put("denoise_strength", 0.55).put("output_format", "png").put("preview_format", "jpeg")
-                .put("show_diffusion_process", false).put("seed", s)
+                .put("show_diffusion_process", set.optBoolean("live_preview", true)).put("show_diffusion_stride", 1).put("seed", s)   // 2.1: live preview
                 .apply { loraReq?.let { put("loras", it) } }
                 .apply { if (set.optBoolean("fast_decode", true)) put("fast_decode", true) }
             // Same safety nets as Easel's Create screen: if the engine was restarting, wait for it and try once
@@ -1284,6 +1284,9 @@ object EaselStoryEngine {
                             "progress" -> {
                                 val now = System.currentTimeMillis()
                                 if (now - last > 700) { last = now; progress("$label ${d.optInt("step")}/${d.optInt("total_steps")}") }
+                                // 2.1: the live picture of the main pass goes to the page (face and person passes are crops: not sent)
+                                val img = d.optString("image")
+                                if (img.isNotEmpty() && (label == "Painting" || label == "Edit")) progress("PREVIEW:" + img)
                             }
                             "complete" -> result = d
                             "error" -> error = d.optString("error", d.toString())

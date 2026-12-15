@@ -136,6 +136,15 @@ class PipelineSdxl : public PipelineQnn {
   // Per-stage decode previews would force a VAE decoder load/release per
   // step in lowram mode; disable them there.
   bool previewSupported() const override { return !lowram_; }
+  // Easel 2.1: in lowram mode (the phone) a live preview straight from the latents: no VAE, almost no time
+  bool fastPreviewSupported() const override { return true; }
+  void latentRgb(float F[4][3], float bias[3]) const override {
+    // SDXL latent -> RGB factors and bias (the widely used values, as in ComfyUI's SDXL latent preview)
+    static const float D[4][3] = {{0.3651f, 0.4232f, 0.4341f}, {-0.2533f, -0.0042f, 0.1068f},
+                                  {0.1076f, 0.1111f, -0.0362f}, {-0.3165f, -0.2492f, -0.2188f}};
+    for (int k = 0; k < 4; ++k) for (int c = 0; c < 3; ++c) F[k][c] = D[k][c];
+    bias[0] = 0.1084f; bias[1] = -0.0175f; bias[2] = -0.0011f;
+  }
   // Normal SDXL generation is exactly 1024 so tiling never triggers there;
   // only ultrafix inputs exceed the fixed graph size.
   bool vaeTilingSupported() const override { return true; }

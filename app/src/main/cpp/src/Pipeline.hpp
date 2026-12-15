@@ -311,6 +311,14 @@ class Pipeline {
   // Easel: cheap latent->RGB preview for pipelines whose full VAE preview is
   // too slow (no VAE run; a fixed linear map of the 4 latent channels).
   virtual bool fastPreviewSupported() const { return false; }
+  // Easel 2.1: the latent -> RGB map of the fast preview (rows: latent channel; cols: R, G, B) plus a bias.
+  // Default: SD 1.5. SDXL has its own (its latent space differs).
+  virtual void latentRgb(float F[4][3], float bias[3]) const {
+    static const float D[4][3] = {{0.3512f, 0.2297f, 0.3227f}, {0.3250f, 0.4974f, 0.2350f},
+                                  {-0.2829f, 0.1762f, 0.2721f}, {-0.2120f, -0.2616f, -0.7177f}};
+    for (int k = 0; k < 4; ++k) for (int c = 0; c < 3; ++c) F[k][c] = D[k][c];
+    bias[0] = bias[1] = bias[2] = 0.f;
+  }
   std::string renderFastPreview(const GenerationRequest &req, const xt::xarray<float> &latents);
   // Tiled VAE encode/decode for outputs above the fixed graph size (QNN
   // formats only: MNN handles large resolutions natively).
@@ -979,17 +987,14 @@ inline std::string Pipeline::renderFastPreview(const GenerationRequest &req,
   try {
     if (latents.dimension() != 4 || latents.shape()[1] != 4) return "";
     const int lh = (int)latents.shape()[2], lw = (int)latents.shape()[3];
-    // SD 1.5 latent -> RGB factors (rows: latent channel; cols: R, G, B).
-    static const float F[4][3] = {{0.3512f, 0.2297f, 0.3227f},
-                                  {0.3250f, 0.4974f, 0.2350f},
-                                  {-0.2829f, 0.1762f, 0.2721f},
-                                  {-0.2120f, -0.2616f, -0.7177f}};
+    float F[4][3], B[3];
+    latentRgb(F, B);
     std::vector<float> small((size_t)lh * lw * 3);
     const float *L = latents.data();
     const size_t plane = (size_t)lh * lw;
     for (size_t i = 0; i < plane; ++i)
       for (int c = 0; c < 3; ++c) {
-        float v = 0.f;
+        float v = B[c];
         for (int k = 0; k < 4; ++k) v += L[k * plane + i] * F[k][c];
         small[i * 3 + c] = v;
       }
