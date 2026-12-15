@@ -411,7 +411,7 @@ private fun RecentStrip() {
                 thumbs.forEach { (f, b) ->
                     Image(
                         bitmap = b.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(76.dp).clip(RoundedCornerShape(12.dp)).background(Chip).clickable {
+                        modifier = Modifier.size(96.dp).clip(RoundedCornerShape(12.dp)).background(Chip).clickable {
                             val full = BitmapFactory.decodeFile(f.absolutePath)
                             val where = full?.let { EaselTools.saveToGallery(context, it, f.nameWithoutExtension) }
                             android.widget.Toast.makeText(context, where?.let { "Saved to $it" } ?: "Could not save", android.widget.Toast.LENGTH_SHORT).show()
@@ -800,6 +800,10 @@ private fun ClaudeTab(navController: NavController) {
                     }
                 }
             }
+        }
+        // 1.105: the pictures Claude and Grok made (this strip was written in an earlier version but never placed on a screen)
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp).fillMaxWidth().background(Color(0xFFFFFFFF), androidx.compose.foundation.shape.RoundedCornerShape(14.dp)).padding(14.dp)) {
+            RecentStrip()
         }
         run {
             val hp = remember { context.getSharedPreferences("easel_home", android.content.Context.MODE_PRIVATE) }
