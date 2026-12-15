@@ -199,6 +199,9 @@ private val XL_SIZES = listOf(
 private val SCHEDULERS = listOf("dpm_karras", "dpm", "euler_a", "euler", "dpm_sde_karras", "lcm")
 
 /** Easel studio: one model, big canvas, big prompt editor. */
+/** 2.5: an edit with no words paints what fits the area. It never uses the Create prompt (a battleship arm). */
+private const val EDIT_FILL = "natural continuation of the surrounding area, same lighting, seamless, photo"
+
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun EaselStudioScreen(
@@ -582,7 +585,7 @@ fun EaselStudioScreen(
         val models = repo.models.filter { it.isDownloaded && it.runOnCpu && !EaselModels.isInpaint(context, it.id) && it.id !in EaselModels.hidden(context) &&
             runCatching { EaselModels.isSdxl(context, it.id) }.getOrDefault(false) }.map { it.id to it.name }
         val loras = LoraLibrary.list(context).filter { runCatching { LoraLibrary.isSdxl(context, it) }.getOrDefault(false) }.map { it.nameWithoutExtension }
-        val pl = io.github.xororz.localdream.data.EaselCards.planEdit(context, text.ifBlank { prompt }, if (pictureForeign) lookCache[key] else null, models, modelId, loras, steps, cfg, scheduler) ?: return
+        val pl = io.github.xororz.localdream.data.EaselCards.planEdit(context, text.ifBlank { EDIT_FILL }, if (pictureForeign) lookCache[key] else null, models, modelId, loras, steps, cfg, scheduler) ?: return
         editPick = pl
         io.github.xororz.localdream.service.EaselEdit.loraOverride = pl.loras
         note = pl.why
@@ -881,7 +884,7 @@ fun EaselStudioScreen(
                 posePass = withContext(Dispatchers.IO) { io.github.xororz.localdream.data.EaselPose.control(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, repairModelId(), pair.first) }
                 poseWhy = io.github.xororz.localdream.data.EaselPose.why
             }
-            val r = try { runPass(pair.first, pair.second, strength, text.ifBlank { prompt } + (if (trig.isNotBlank()) ", $trig" else ""), seed = null, soft = !inpaint, repair = true) }
+            val r = try { runPass(pair.first, pair.second, strength, text.ifBlank { EDIT_FILL } + (if (trig.isNotBlank()) ", $trig" else ""), seed = null, soft = !inpaint, repair = true) }
                 finally { io.github.xororz.localdream.service.EaselEdit.loraOverride = null; posePass = null }   // Create keeps the user's own LoRA picks
             if (r != null) {
                 val out = withContext(Dispatchers.Default) {

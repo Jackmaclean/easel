@@ -123,7 +123,9 @@ object EaselWords {
 
     fun parse(raw: String): Edit {
         val t = " " + raw.lowercase().replace(Regex("[^a-z0-9' -]"), " ").replace(Regex("\\s+"), " ").trim() + " "
-        val action = if (REMOVE_VERBS.any { t.contains(" $it ") }) Action.REMOVE else Action.REPAINT
+        // "replace the cast" with no "with …" says nothing about the new thing: it is taken out (2.5)
+        val bareReplace = Regex("^ (?:please )?(?:replace|swap out) ").containsMatchIn(t) && !Regex(" (?:with|by|for|into|to) ").containsMatchIn(t)
+        val action = if (bareReplace || REMOVE_VERBS.any { t.contains(" $it ") }) Action.REMOVE else Action.REPAINT
         val words = t.trim().split(' ').map { it.removeSuffix("'s").removeSuffix("s'") }
 
         // 2.4: "remove the cast on her arm": "her" before a noun only says whose it is; the thing is "cast", on her arm.

@@ -22,4 +22,6 @@ class EaselWordsTest {
     @Test fun giveHerSword() { val e = p("give her a sword"); assertEquals(setOf(0), e.classes) }
     @Test fun herHair() { val e = p("make her hair blonde"); assertEquals(Part.HAIR, e.part); assertEquals(setOf(0), e.classes) }
     @Test fun tattooArm() { val e = p("erase the tattoo from his left arm"); assertEquals("bare arm, natural skin", e.newText); assertEquals("tattoo", e.label) }
+    @Test fun bareReplace() { val e = p("replace the cast"); assertEquals(Action.REMOVE, e.action); assertEquals("cast", e.label) }
+    @Test fun replaceWith() { val e = p("replace the dog with a fox"); assertEquals(Action.REPAINT, e.action); assertEquals("fox", e.newText) }
 }
