@@ -216,6 +216,18 @@ fun EaselStudioScreen(
     LaunchedEffect(Unit) { repo.ensureLoaded() }
     val model = repo.models.firstOrNull { it.id == modelId }
     val prefs = remember { context.getSharedPreferences("easel_studio_$modelId", android.content.Context.MODE_PRIVATE) }
+    // 2.3: a model starts with its card settings (fast models need few steps and CFG 1). Old untouched
+    // defaults (22 steps, CFG 7) on a fast model are reset once: they made one picture take 32 min and burnt it.
+    remember(modelId) {
+        val card = runCatching { io.github.xororz.localdream.data.EaselCards.model(context, modelId) }.getOrNull()
+        if (card != null && card.steps > 0 && card.cfg > 0f && !prefs.getBoolean("card_defaults_v1", false)) {
+            val untouched = !prefs.contains("steps") || (prefs.getInt("steps", 22) == 22 && prefs.getFloat("cfg", 7f) == 7f)
+            val e = prefs.edit().putBoolean("card_defaults_v1", true)
+            if (untouched) e.putInt("steps", card.steps).putFloat("cfg", card.cfg).let { if (card.scheduler.isNotBlank()) it.putString("scheduler", card.scheduler) else it }
+            e.apply()
+        }
+        0
+    }
     val history = remember { HistoryManager(context) }
 
     var prompt by remember { mutableStateOf(prefs.getString("prompt", "") ?: "") }
@@ -1956,6 +1968,7 @@ pictureForeign = true
                 applyPlan(changed, n)
             },
             onPaintMyWay = { autoPlan = null; generate(n) },
+            mine = "$steps steps, CFG " + String.format(java.util.Locale.US, "%.1f", cfg),
             onAddWords = { w -> prompt = prompt.trimEnd().trimEnd(',') + ", " + w; persist(); autoPlan = null; paintAuto(n) },
             onTurnOff = { auto = false; homePrefs.edit().putBoolean("auto", false).apply(); autoPlan = null },
             onClose = { autoPlan = null },

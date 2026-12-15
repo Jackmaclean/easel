@@ -133,6 +133,7 @@ fun EaselAutoPlanDialog(
     helperReady: Boolean,
     onPaint: (EaselCards.Plan, Boolean, String?) -> Unit,   // plan as changed, use clean-up embeddings, new prompt (null = keep mine)
     onPaintMyWay: () -> Unit,
+    mine: String = "",
     onAddWords: (String) -> Unit,
     onTurnOff: () -> Unit,
     onClose: () -> Unit,
@@ -238,6 +239,6 @@ fun EaselAutoPlanDialog(
                 onPaint(plan.copy(modelId = modelId, modelName = modelName, loras = loras.toList()), useEmb, if (useHelper) helperText else null)
             }, colors = ButtonDefaults.buttonColors(containerColor = CTeal)) { Text("Paint") }
         },
-        dismissButton = { TextButton(onClick = onPaintMyWay) { Text("Paint my way", color = CTeal) } },
+        dismissButton = { TextButton(onClick = onPaintMyWay) { Text(if (mine.isBlank()) "Paint my way" else "Paint my way ($mine)", color = CTeal) } },
     )
 }
