@@ -1560,6 +1560,7 @@ function openSettings() {
   $('s-cast-evolve').checked = p.cast_evolve !== false;
   $('s-scene-edit').checked = p.scene_edit !== false;
   $('s-fast-decode').checked = p.fast_decode !== false;
+  $('s-fast-encode').checked = p.fast_encode !== false;
   $('s-sdxl-face').checked = !!p.sdxl_face;
   $('s-face-all').checked = !!p.face_all;
   $('s-per-person').checked = p.per_person !== false;
@@ -1716,7 +1717,7 @@ function saveSettings() {
     keep_layout: $('s-keep-layout').checked,
     face_lock: $('s-face-lock').checked,
     live_preview: $('s-live-preview').checked,
-    face_all: $('s-face-all').checked, cast_evolve: $('s-cast-evolve').checked, scene_edit: $('s-scene-edit').checked, fast_decode: $('s-fast-decode').checked,
+    face_all: $('s-face-all').checked, cast_evolve: $('s-cast-evolve').checked, scene_edit: $('s-scene-edit').checked, fast_decode: $('s-fast-decode').checked, fast_encode: $('s-fast-encode').checked,
     sdxl_face: $('s-sdxl-face').checked, same_place: $('s-same-place').checked, same_place_strength: Math.max(0.3, Math.min(0.95, parseFloat($('s-same-place-k').value) || 0.7)), cast_insert: $('s-cast-insert').checked, cast_blend: Math.max(0, Math.min(0.8, parseFloat($('s-cast-blend').value) || 0)), cast_blend_mode: $('s-cast-mode').value,
     safety_mode: $('s-safety-mode').value,
     safety_negative: $('s-safety-neg').value.trim() === (st.safety_negative || '') ? null : $('s-safety-neg').value.trim(),

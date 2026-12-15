@@ -764,6 +764,7 @@ object EaselStoryEngine {
                 .put("show_diffusion_process", set.optBoolean("live_preview", true)).put("show_diffusion_stride", 1).put("seed", s)   // 2.1: live preview
                 .apply { loraReq?.let { put("loras", it) } }
                 .apply { if (set.optBoolean("fast_decode", true)) put("fast_decode", true) }
+                .apply { if (set.optBoolean("fast_encode", true)) put("fast_encode", true) }   // 2.2
             // Same safety nets as Easel's Create screen: if the engine was restarting, wait for it and try once
             // more; if the GPU fails, try again on the CPU and stay on the CPU for the rest of this picture.
             var gpu = true

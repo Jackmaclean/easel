@@ -137,7 +137,16 @@ class PipelineSdxlMnn : public PipelineSdxl {
 
   void vaeEncode(const GenerationRequest &req, const float *image, float *mean,
                  float *std_dev) override {
-    auto &net = loadStage(1, vae_encoder_path_, req);
+    // Easel 2.2: the fast encoder (TAESDXL, about 2.4 MB): same contract as the real one (pixels -1..1 in, unscaled
+    // latent mean and std out; its std is 0). Checked on the host: through the fast decoder it gives the picture back
+    // at the same quality as in torch. About 1 s per 640 px tile instead of 5 to 13 s.
+    const std::string fast_path = model_dir_ + "/taesdxl_encoder.mnn";
+    const bool fast = req.fast_encode && tile_pixels_ == 640 && std::ifstream(fast_path).good();
+    if (nets_[1] && enc_fast_ != fast) nets_[1].reset();
+    const bool fresh = !nets_[1];
+    auto &net = loadStage(1, fast ? fast_path : vae_encoder_path_, req);
+    enc_fast_ = fast;
+    if (fast && fresh) std::cout << "VAE: fast encoder (TAESDXL)" << std::endl;
     auto input = net.getSessionInput(sessions_[1], "input");
     MNN::Tensor host(input, MNN::Tensor::CAFFE);
     memcpy(host.host<float>(), image, host.size());
@@ -246,6 +255,7 @@ class PipelineSdxlMnn : public PipelineSdxl {
 
   int tile_pixels_ = 640;
   bool dec_fast_ = false;
+  bool enc_fast_ = false;
   std::string unet_weight_;
   bool gpu_ok_ = false;
   // Only meaningful while nets_[0] is live; every reset path goes through the

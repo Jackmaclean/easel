@@ -31,10 +31,16 @@ object EaselSdxlImport {
         val bytes = c.assets.open("sdxl/sdxl_recipe.tsv").use { it.readBytes() }
         if (!f.exists() || f.length() != bytes.size.toLong()) runCatching { f.writeBytes(bytes) }
         // 1.62: the fast decoder (TAESDXL, 2 MB) goes into every SDXL model folder; the engine uses it when a request asks
-        val d = File(modelDir, "taesdxl_decoder.mnn")
-        val size = runCatching { c.assets.openFd("sdxl/taesdxl_decoder.mnn").length }.getOrDefault(-1L)
-        if (!d.exists() || (size > 0 && d.length() != size)) runCatching { c.assets.open("sdxl/taesdxl_decoder.mnn").use { i -> d.outputStream().use { i.copyTo(it) } } }
+        // the fast decoder, and since 2.2 the fast encoder, go next to the model
+        for (name in listOf("taesdxl_decoder.mnn", "taesdxl_encoder.mnn")) {
+            val d = File(modelDir, name)
+            val size = runCatching { c.assets.openFd("sdxl/$name").length }.getOrDefault(-1L)
+            if (!d.exists() || (size > 0 && d.length() != size)) runCatching { c.assets.open("sdxl/$name").use { i -> d.outputStream().use { i.copyTo(it) } } }
+        }
     }
+    // 2.2: fast encoder, on by default (img2img, face fix and edits start in seconds instead of 20-50 s)
+    fun fastEncode(c: Context) = c.getSharedPreferences("easel_engine", Context.MODE_PRIVATE).getBoolean("fast_encode", true)
+    fun setFastEncode(c: Context, on: Boolean) = c.getSharedPreferences("easel_engine", Context.MODE_PRIVATE).edit().putBoolean("fast_encode", on).apply()
     fun fastDecode(c: Context) = c.getSharedPreferences("easel_engine", Context.MODE_PRIVATE).getBoolean("fast_decode", false)
     fun setFastDecode(c: Context, on: Boolean) = c.getSharedPreferences("easel_engine", Context.MODE_PRIVATE).edit().putBoolean("fast_decode", on).apply()
 

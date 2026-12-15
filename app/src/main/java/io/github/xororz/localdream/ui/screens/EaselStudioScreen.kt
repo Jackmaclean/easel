@@ -252,6 +252,7 @@ fun EaselStudioScreen(
     var upscaling by remember { mutableStateOf(false) }
     var fast by remember { mutableStateOf(prefs.getBoolean("fast", false)) }
     var fastDecode by remember { mutableStateOf(io.github.xororz.localdream.service.EaselSdxlImport.fastDecode(context)) }
+    var fastEncode by remember { mutableStateOf(io.github.xororz.localdream.service.EaselSdxlImport.fastEncode(context)) }
     var uiPiece by remember { mutableStateOf<Pair<io.github.xororz.localdream.data.EaselUiPieces.Piece, io.github.xororz.localdream.data.EaselUiPieces.Swatch>?>(null) }
     var showUiSheet by remember { mutableStateOf(false) }
     var showExpand by remember { mutableStateOf(false) }
@@ -2441,6 +2442,7 @@ pictureForeign = true
                         FilterChip(selected = enhance, onClick = { enhance = !enhance; EaselStyles.setEnhance(context, enhance) }, label = { Text(if (enhance) "Enhance on" else "Enhance off") })
                         FilterChip(selected = faceFix, onClick = { faceFix = !faceFix; prefs.edit().putBoolean("face_fix", faceFix).apply() }, label = { Text(if (faceFix) "Face fix on" else "Face fix") })
                         FilterChip(selected = fastDecode, onClick = { fastDecode = !fastDecode; io.github.xororz.localdream.service.EaselSdxlImport.setFastDecode(context, fastDecode) }, label = { Text(if (fastDecode) "Fast finish on" else "Fast finish") })
+                        FilterChip(selected = fastEncode, onClick = { fastEncode = !fastEncode; io.github.xororz.localdream.service.EaselSdxlImport.setFastEncode(context, fastEncode) }, label = { Text(if (fastEncode) "Fast start on" else "Fast start") })
                 FilterChip(
                         selected = fast && hasLcm,
                         onClick = {
