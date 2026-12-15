@@ -174,10 +174,12 @@ If almost everything is different (new people, new view), or nothing visible cha
         // 1.67: one color = tint to it. Two or more colors, a pattern (rainbow, striped) or a new material (leather, chainmail,
         // lace) = take the old color OUT (grey, shading kept), so the old color does not leak into the new look and the
         // model is free to place the colors itself.
-        val kind = prepKind(paint)
+        // 2.6: "bare arm, natural skin": tint to the person's own skin, sampled next to the area (a dark cast came back as cloth)
+        val skin = paint.contains("natural skin")
+        val kind = if (skin) "skin" else prepKind(paint)
         if (kind.isEmpty()) return img
-        val col = if (kind == "tint") colorOf(paint)!! else 0x9A9A9A
-        @Suppress("NAME_SHADOWING") val amount = if (kind == "tint") amount else 0.75f
+        val col = when (kind) { "skin" -> skinNear(img, mask); "tint" -> colorOf(paint)!!; else -> 0x9A9A9A }
+        @Suppress("NAME_SHADOWING") val amount = when (kind) { "skin" -> 0.92f; "tint" -> amount; else -> 0.75f }
         val w = img.width; val h = img.height
         val m = if (mask.width == w && mask.height == h) mask else Bitmap.createScaledBitmap(mask, w, h, true)
         val px = IntArray(w * h); val mk = IntArray(w * h)
@@ -188,12 +190,36 @@ If almost everything is different (new people, new view), or nothing visible cha
             if (a < 0.02f) continue
             val p = px[i]; val r = (p shr 16) and 255; val g = (p shr 8) and 255; val b = p and 255
             val lum = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
-            val k = 0.25f + 1.1f * lum                      // keep folds, shadows and highlights
+            // keep folds, shadows and highlights; for skin only a faint trace (the cast's dark wrap must not make the arm dark)
+            val k = if (kind == "skin") (0.85f + 0.4f * (lum - 0.2f)).coerceIn(0.75f, 1.05f) else 0.25f + 1.1f * lum
             val tr = (cr * k).coerceAtMost(255f); val tg = (cg * k).coerceAtMost(255f); val tb = (cb * k).coerceAtMost(255f)
             val nr = (r + (tr - r) * a).toInt(); val ng = (g + (tg - g) * a).toInt(); val nb = (b + (tb - b) * a).toInt()
             px[i] = (p and 0xFF000000.toInt()) or (nr shl 16) or (ng shl 8) or nb
         }
         return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { setPixels(px, 0, w, 0, 0, w, h) }
+    }
+
+    /** The median skin color in a ring around the masked area (the fist and arm next to a cast). Falls back to a warm skin tone. */
+    fun skinNear(img: Bitmap, mask: Bitmap): Int {
+        val w = img.width; val h = img.height
+        val m = if (mask.width == w && mask.height == h) mask else Bitmap.createScaledBitmap(mask, w, h, true)
+        val px = IntArray(w * h); val mk = IntArray(w * h)
+        img.getPixels(px, 0, w, 0, 0, w, h); m.getPixels(mk, 0, w, 0, 0, w, h)
+        var x1 = w; var y1 = h; var x2 = -1; var y2 = -1
+        for (y in 0 until h) for (x in 0 until w) if ((mk[y * w + x] shr 16 and 255) > 127) { if (x < x1) x1 = x; if (x > x2) x2 = x; if (y < y1) y1 = y; if (y > y2) y2 = y }
+        if (x2 < 0) return 0xD9A587
+        val g = maxOf(x2 - x1, y2 - y1) / 2 + 8
+        val rs = ArrayList<Int>(); val gs = ArrayList<Int>(); val bs = ArrayList<Int>()
+        for (y in maxOf(0, y1 - g) until minOf(h, y2 + g + 1) step 2) for (x in maxOf(0, x1 - g) until minOf(w, x2 + g + 1) step 2) {
+            if ((mk[y * w + x] shr 16 and 255) > 30) continue
+            val p = px[y * w + x]; val r = p shr 16 and 255; val gg = p shr 8 and 255; val b = p and 255
+            // a common skin rule: warm, red above green above blue, not grey
+            if (r > 95 && gg > 40 && b > 20 && r > gg && r > b && r - gg > 15 && maxOf(r, gg, b) - minOf(r, gg, b) > 15) { rs.add(r); gs.add(gg); bs.add(b) }
+        }
+        if (rs.size < 50) return 0xD9A587
+        rs.sort(); gs.sort(); bs.sort()
+        val k = rs.size / 2
+        return (rs[k] shl 16) or (gs[k] shl 8) or bs[k]
     }
 
     private fun ovalMask(w: Int, h: Int, b: EaselWords.Box): Bitmap {

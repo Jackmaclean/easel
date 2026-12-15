@@ -885,7 +885,9 @@ fun EaselStudioScreen(
                 posePass = withContext(Dispatchers.IO) { io.github.xororz.localdream.data.EaselPose.control(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, repairModelId(), pair.first) }
                 poseWhy = io.github.xororz.localdream.data.EaselPose.why
             }
-            val r = try { runPass(pair.first, pair.second, strength, text.ifBlank { EDIT_FILL } + (if (trig.isNotBlank()) ", $trig" else ""), seed = null, soft = !inpaint, repair = true) }
+            // 2.6: bare skin where a cast was: say what must not come back
+            val skinNeg = if (text.contains("natural skin")) listOf(negative.trim().trimEnd(','), "cast, bandage, wrap, brace, sleeve, glove, cloth, fabric, black fabric, armor, gauntlet").filter { it.isNotBlank() }.joinToString(", ") else null
+            val r = try { runPass(pair.first, pair.second, strength, text.ifBlank { EDIT_FILL } + (if (trig.isNotBlank()) ", $trig" else ""), seed = null, soft = !inpaint, neg = skinNeg, repair = true) }
                 finally { io.github.xororz.localdream.service.EaselEdit.loraOverride = null; posePass = null }   // Create keeps the user's own LoRA picks
             if (r != null) {
                 val out = withContext(Dispatchers.Default) {
@@ -1089,7 +1091,7 @@ fun EaselStudioScreen(
             note = "Removing the ${e.label}…"
             doErase(pl.img, pl.mask); return
         }
-        val auto = if (e.part == io.github.xororz.localdream.data.EaselWords.Part.WHOLE) 0.85f else 0.75f
+        val auto = if (text.contains("natural skin")) 0.92f else if (e.part == io.github.xororz.localdream.data.EaselWords.Part.WHOLE) 0.85f else 0.75f
         val str = if (editStrength > 0f) editStrength else auto
         // faces stay exactly as they were, unless the face is what is being changed
         val protect = if (e.part == io.github.xororz.localdream.data.EaselWords.Part.FACE) null else T.faceLock(pl.img)
@@ -1285,7 +1287,7 @@ fun EaselStudioScreen(
             return false
         }
         if (e.action == WAction.REMOVE && e.part == WPart.WHOLE) doErase(img, mask)
-        else doFix(img, mask, paintText, if (editStrength > 0f) editStrength else if (e.part == WPart.WHOLE) 0.85f else 0.75f,
+        else doFix(img, mask, paintText, if (editStrength > 0f) editStrength else if (paintText.contains("natural skin")) 0.92f else if (e.part == WPart.WHOLE) 0.85f else 0.75f,
             protect = if (e.part == WPart.FACE) null else T.faceLock(img), tight = true)
         return true
     }
