@@ -426,11 +426,26 @@ private fun RecentStrip() {
 @Composable
 private fun produceThumbs(context: android.content.Context) =
     androidx.compose.runtime.produceState(initialValue = emptyList<Pair<java.io.File, android.graphics.Bitmap>>()) {
-        value = withContext(Dispatchers.IO) {
-            EaselTools.cacheDir(context).listFiles { f -> f.name.endsWith(".png") }?.sortedByDescending { it.lastModified() }?.take(12)?.mapNotNull { f ->
-                val o = BitmapFactory.Options().apply { inSampleSize = 4 }
-                BitmapFactory.decodeFile(f.absolutePath, o)?.let { f to it }
-            } ?: emptyList()
+        // 1.104: looks again every 5 s while the home screen is open (new pictures from Claude or Grok appear without
+        // leaving the screen), and also reads the old place (app cache), where pictures made before 1.103 are
+        var lastKey = ""
+        while (true) {
+            val files = withContext(Dispatchers.IO) {
+                listOf(EaselTools.cacheDir(context), java.io.File(context.cacheDir, "easel_results"))
+                    .flatMap { d -> d.listFiles { f -> f.name.endsWith(".png") }?.toList() ?: emptyList() }
+                    .sortedByDescending { it.lastModified() }.take(12)
+            }
+            val key = files.joinToString("|") { it.name + it.lastModified() }
+            if (key != lastKey) {
+                lastKey = key
+                value = withContext(Dispatchers.IO) {
+                    files.mapNotNull { f ->
+                        val o = BitmapFactory.Options().apply { inSampleSize = 4 }
+                        BitmapFactory.decodeFile(f.absolutePath, o)?.let { f to it }
+                    }
+                }
+            }
+            kotlinx.coroutines.delay(5000)
         }
     }
 
