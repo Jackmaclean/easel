@@ -41,7 +41,7 @@ object EaselToolSchemas {
     "face_fix": {"type": "boolean", "description": "Find small faces and repaint them at full resolution (square images)."},
     "face_prompt": {"type": "string"},
     "face_denoise": {"type": "number", "default": 0.55},
-    "control_type": {"type": "string", "description": "ControlNet: canny, lineart, scribble, softedge or tile. Keeps the layout of the source picture (init_*/source_job_id), which is then used only as the control picture (txt2img; denoise_strength is ignored unless control_also_img2img). Must be installed (install_controlnet; phone_status lists controlnets)."},
+    "control_type": {"type": "string", "description": "SDXL models: sketch_xl, lineart_xl, canny_xl or depth_xl (T2I-Adapter; needs width=height=1024; optional control_scale 0.1-1.5 and control_end 0-1). SD 1.5 models: canny, lineart, scribble, softedge or tile. Keeps the layout of the source picture (init_*/source_job_id), which is then used only as the control picture (txt2img; denoise_strength is ignored unless control_also_img2img). Must be installed (install_controlnet; phone_status lists controlnets)."},
     "control_mode": {"type": "string", "description": "How the control picture is made: auto (default), lines or edges. lines = the source is a line drawing (dark strokes on a light page) used as-is; edges = edge-finding (photos, painted pictures). auto picks lines for an init_svg with little dark ink. For SVG guides: draw outlines only (stroke 2-4 px, no dark fills), white page."},
     "control_scale": {"type": "number", "default": 1.0},
     "control_also_img2img": {"type": "boolean", "description": "Also use the source picture as the img2img start."},
@@ -101,7 +101,7 @@ object EaselToolSchemas {
  },
  {
   "name": "install_controlnet",
-  "description": "Install SD 1.5 ControlNet types on the phone: lineart, scribble, softedge, tile, canny. Each downloads ~720 MB and converts on the phone to ~400 MB (several minutes each). Returns a job_id if not done within wait_seconds; check with get_image. Installs without asking (Geoffrey's auto-install setting).",
+  "description": "Install control types on the phone. SDXL (T2I-Adapter, 316 MB each, about 2 min): sketch_xl, lineart_xl, canny_xl, depth_xl, pose_xl. SD 1.5 ControlNet: lineart, scribble, softedge, tile, canny. Each SD 1.5 type downloads ~720 MB and converts on the phone to ~400 MB (several minutes each). Returns a job_id if not done within wait_seconds; check with get_image. Installs without asking (Geoffrey's auto-install setting).",
   "inputSchema": {"type": "object", "properties": {"types": {"type": "array", "items": {"type": "string"}}, "wait_seconds": {"type": "integer", "default": 120}}, "required": ["types"]}
  },
  {

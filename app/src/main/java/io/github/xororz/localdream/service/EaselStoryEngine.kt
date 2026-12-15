@@ -860,7 +860,19 @@ object EaselStoryEngine {
                                 // a change of light (night, sunset, winter, fog, storm): shift the colors first, then repaint gently,
                                 // so the people and things stay the same (a plain 0.6 repaint changed the face)
                                 val graded = if (ep.op == "style") EaselEdit.grade(fitted, ep.paint + " " + editText) else null
-                                first.put("prompt", ep2).put("denoise_strength", req.optDouble("edit_strength", if (graded != null) 0.42 else if (ep.op == "style") 0.6 else 0.5).coerceIn(0.2, 1.0))
+                                // 1.107: depth control holds the layout (where everything is, how near or far) on a change of the
+                                // whole look, so the repaint can be stronger and the light, weather or style really changes.
+                                // Setting: keep_layout (on by default). Needs depth_xl installed and a square 1024 picture.
+                                val depth = if (isSdxl && ep.op == "style" && set.optBoolean("keep_layout", true) && fitted.width == 1024 && fitted.height == 1024 &&
+                                    io.github.xororz.localdream.data.EaselAdapters.installed(c, "depth_xl")) withContext(Dispatchers.IO) {
+                                    io.github.xororz.localdream.data.EaselAdapters.control(c, backend, "depth_xl", fitted, 0.8f, 0.8f) } else null
+                                first.put("prompt", ep2).put("denoise_strength", req.optDouble("edit_strength",
+                                    if (depth != null) (if (graded != null) 0.55 else 0.75) else if (graded != null) 0.42 else if (ep.op == "style") 0.6 else 0.5).coerceIn(0.2, 1.0))
+                                if (depth != null) {
+                                    first.put("control_image", io.github.xororz.localdream.data.EaselPose.b64(depth.image)).put("control_dir", depth.dir)
+                                        .put("control_scale", depth.scale.toDouble()).put("control_end", depth.end.toDouble())
+                                    editNote += " (layout held with depth, stronger repaint)"
+                                }
                                 if (graded != null) { first.put("image", EaselTools.pngB64(graded)); editNote += " (colors shifted first, gentle repaint)" }
                                 if (ep.op != "style") editNote += " (could not find it: the whole picture was repainted instead)"
                             }

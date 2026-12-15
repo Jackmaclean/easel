@@ -296,6 +296,12 @@ fun EaselStudioScreen(
     // 1.101: the pose guide in Create (a ready pose the picture must follow; SDXL, square size)
     var posePreset by remember { mutableStateOf(prefs.getString("pose_preset", "") ?: "") }
     var showPoses by remember { mutableStateOf(false) }
+    // 1.107: layout guide (Create): a picture whose sketch, lines, outlines or depth the new picture follows
+    var layoutKind by remember { mutableStateOf("") }
+    var layoutPic by remember { mutableStateOf<Bitmap?>(null) }
+    var layoutBusy by remember { mutableStateOf<String?>(null) }
+    var showLayouts by remember { mutableStateOf(false) }
+    var layoutWant by remember { mutableStateOf("") }
     var poseInstalled by remember { mutableStateOf(io.github.xororz.localdream.data.EaselPose.installed(context)) }
     var poseBusy by remember { mutableStateOf<String?>(null) }
     var posePass by remember { mutableStateOf<io.github.xororz.localdream.data.EaselPose.Control?>(null) }
@@ -448,7 +454,7 @@ fun EaselStudioScreen(
                 if (src != null && mask != null) putExtra("has_mask", true)
                 if (soft && mask != null) putExtra("soft_inpaint", true)
                 if (poseUse != null) {
-                    putExtra("control_dir", poseUse.dir); putExtra("control_scale", poseUse.scale)
+                    putExtra("control_dir", poseUse.dir); putExtra("control_scale", poseUse.scale); putExtra("control_end", poseUse.end)
                 } else if (useCtrl != null) {
                     putExtra("control_dir", io.github.xororz.localdream.data.EaselControl.dir(context, useCtrl.first).absolutePath)
                     putExtra("control_scale", if (ctrl != null) 1.0f else controlScale)
@@ -732,7 +738,14 @@ fun EaselStudioScreen(
         }
         val mask = keepSoft?.let { T.repaintMaskFromKeep(it) }
         // 1.101: pose guide (Create only)
-        val guide = if (mode == EaselMode.CREATE && isXl && posePreset.isNotEmpty() && size.w == 1024 && size.h == 1024)
+        val layout = if (mode == EaselMode.CREATE && isXl && layoutKind.isNotEmpty() && layoutPic != null && size.w == 1024 && size.h == 1024)
+            withContext(Dispatchers.IO) {
+                io.github.xororz.localdream.data.EaselAdapters.control(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, layoutKind,
+                    io.github.xororz.localdream.service.EaselTools.crop(layoutPic!!, io.github.xororz.localdream.service.EaselTools.cropRectToAspect(layoutPic!!.width, layoutPic!!.height, 1f)))
+            }.also { if (it == null) note = "Layout guide not used: " + io.github.xororz.localdream.data.EaselAdapters.why }
+            else null
+        // the engine holds one adapter at a time: a layout guide comes before a pose guide
+        val guide = layout ?: if (mode == EaselMode.CREATE && isXl && posePreset.isNotEmpty() && size.w == 1024 && size.h == 1024)
             io.github.xororz.localdream.data.EaselPose.presetControl(context, posePreset) else null
         if (guide != null) posePass = guide
         val r = try { runPass(src, mask, strength, prompt) } finally { if (guide != null) posePass = null } ?: return false
@@ -1453,6 +1466,22 @@ fun EaselStudioScreen(
         }
     }
 
+    val layoutPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null && layoutWant.isNotEmpty()) scope.launch {
+            val b = withContext(Dispatchers.IO) {
+                context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }?.let { b ->
+                    val m = maxOf(b.width, b.height)
+                    if (m > 2048) Bitmap.createScaledBitmap(b, b.width * 2048 / m, b.height * 2048 / m, true) else b
+                }
+            }
+            if (b != null) {
+                layoutPic = b; layoutKind = layoutWant
+                if (size.w != 1024 || size.h != 1024) { sizeIdx = 0; persist() }
+                note = "Layout guide: " + (io.github.xororz.localdream.data.EaselAdapters.kind(layoutKind)?.label ?: layoutKind) +
+                    ". The middle square of the picture is used. " + (if (posePreset.isNotEmpty()) "The pose guide is not used while a layout guide is on." else "")
+            }
+        }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
             source = withContext(Dispatchers.IO) {
@@ -2366,6 +2395,33 @@ pictureForeign = true
                                     posePreset = pr.id; prefs.edit().putString("pose_preset", pr.id).apply(); showPoses = false
                                     if (size.w != 1024 || size.h != 1024) { sizeIdx = 0; persist(); note = "Pose guide: switched to the square size (the guide needs 1024×1024)." }
                                 })
+                            }
+                        }
+                    }
+                    if (mode == EaselMode.CREATE && isXl) Box {
+                        val A = io.github.xororz.localdream.data.EaselAdapters
+                        val ll = A.kind(layoutKind)?.label?.takeIf { layoutPic != null }
+                        FilterChip(selected = ll != null, enabled = layoutBusy == null && !running, onClick = { showLayouts = true },
+                            label = { Text(layoutBusy ?: if (ll != null) "Layout: $ll" else "Layout guide") })
+                        DropdownMenu(expanded = showLayouts, onDismissRequest = { showLayouts = false }) {
+                            DropdownMenuItem(text = { Text("No layout guide") }, onClick = { layoutKind = ""; layoutPic = null; showLayouts = false })
+                            A.kinds.forEach { k ->
+                                val inst = A.installed(context, k.id)
+                                DropdownMenuItem(
+                                    text = { Column { Text(k.label + (if (inst) "" else " (get it: 316 MB)")); Text(k.what, fontSize = 12.sp, color = SInkSoft) } },
+                                    onClick = {
+                                        showLayouts = false; layoutWant = k.id
+                                        if (inst) layoutPicker.launch("image/*")
+                                        else {
+                                            layoutBusy = "Getting ${k.label.lowercase()} control…"
+                                            scope.launch {
+                                                val r = withContext(Dispatchers.IO) { runCatching { io.github.xororz.localdream.service.EaselImport.heavy.withLock { A.install(context, k.id) { m -> layoutBusy = m } } } }
+                                                layoutBusy = null
+                                                if (A.installed(context, k.id)) { note = "${k.label} control is ready. Now pick the picture to follow."; layoutPicker.launch("image/*") }
+                                                else note = "${k.label} control did not install: ${r.exceptionOrNull()?.message}"
+                                            }
+                                        }
+                                    })
                             }
                         }
                     }

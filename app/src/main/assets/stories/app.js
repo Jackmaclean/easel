@@ -1495,6 +1495,7 @@ function openSettings() {
   $('s-face-all').checked = !!p.face_all;
   $('s-per-person').checked = p.per_person !== false;
   $('s-depth-motion').checked = p.depth_motion !== false;
+  $('s-keep-layout').checked = p.keep_layout !== false;
   $('s-hero-pics').value = p.hero_pics || 'auto';
   $('s-same-place').checked = p.same_place !== false;
   $('s-same-place-k').value = p.same_place_strength ?? 0.7;
@@ -1641,6 +1642,7 @@ function saveSettings() {
     hero_pics: $('s-hero-pics').value,
     per_person: $('s-per-person').checked,
     depth_motion: $('s-depth-motion').checked,
+    keep_layout: $('s-keep-layout').checked,
     face_all: $('s-face-all').checked, cast_evolve: $('s-cast-evolve').checked, scene_edit: $('s-scene-edit').checked, fast_decode: $('s-fast-decode').checked,
     sdxl_face: $('s-sdxl-face').checked, same_place: $('s-same-place').checked, same_place_strength: Math.max(0.3, Math.min(0.95, parseFloat($('s-same-place-k').value) || 0.7)), cast_insert: $('s-cast-insert').checked, cast_blend: Math.max(0, Math.min(0.8, parseFloat($('s-cast-blend').value) || 0)), cast_blend_mode: $('s-cast-mode').value,
     safety_mode: $('s-safety-mode').value,

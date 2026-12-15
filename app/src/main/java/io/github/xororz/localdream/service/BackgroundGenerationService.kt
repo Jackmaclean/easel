@@ -36,6 +36,7 @@ class BackgroundGenerationService : Service() {
     @Volatile private var fastLcm = false  // Easel: Fast mode adds the LCM LoRA
     @Volatile private var controlDir: String? = null  // Easel: ControlNet folder (control picture in control.png)
     @Volatile private var controlScale = 1.0f
+    @Volatile private var controlEnd = 1.0f
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + Job())
     private val notificationManager by lazy { getSystemService(NOTIFICATION_SERVICE) as NotificationManager }
@@ -160,6 +161,7 @@ class BackgroundGenerationService : Service() {
         fastLcm = intent.getBooleanExtra("fast", false)
         controlDir = intent.getStringExtra("control_dir")
         controlScale = intent.getFloatExtra("control_scale", 1.0f)
+        controlEnd = intent.getFloatExtra("control_end", 1.0f)
         val useOpenCL = intent.getBooleanExtra("use_opencl", false)
         val scheduler = intent.getStringExtra("scheduler") ?: "dpm"
         val aspectRatio = intent.getStringExtra("aspect_ratio") ?: "1:1"
@@ -385,6 +387,7 @@ class BackgroundGenerationService : Service() {
                         put("control_image", android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP))
                         put("control_dir", dir)
                         put("control_scale", controlScale.toDouble())
+                        put("control_end", controlEnd.toDouble())
                     }
                 }
                 referenceImages?.let { put("reference_images", it) }

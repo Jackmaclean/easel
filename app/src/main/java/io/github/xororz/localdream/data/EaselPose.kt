@@ -34,14 +34,23 @@ object EaselPose {
     /** Downloads the adapter (316 MB) and builds its weight file. The download is removed afterwards. */
     fun install(c: Context, progress: (String) -> Unit) {
         if (installed(c)) { progress("Pose control is already installed"); return }
-        val d = dir(c); d.mkdirs()
+        installAdapter(c, URL, dir(c), "pose control", progress)
+    }
+
+    /**
+     * 1.107: every TencentARC SDXL T2I-Adapter (pose, sketch, lineart, canny, depth) has the same design: the same 38
+     * tensors, the same sizes. So one graph (t2i_pose.mnn) and one table serve all of them; only the weights differ.
+     * The graph keeps its name in every folder, because the engine looks for "t2i_pose.mnn".
+     */
+    fun installAdapter(c: Context, url: String, d: File, label: String, progress: (String) -> Unit) {
+        d.mkdirs()
         val st = File(d, "adapter.safetensors")
         if (st.length() < 316_000_000L) {
             val tmp = File(d, "adapter.safetensors.part")
-            EaselImport.download(URL, tmp) { mb -> progress("Downloading pose control: $mb MB of 316") }
+            EaselImport.download(url, tmp) { mb -> progress("Downloading $label: $mb MB of 316") }
             tmp.renameTo(st)
         }
-        progress("Building pose control…")
+        progress("Building $label…")
         // the weight file is the tensors of the download, in the order of the table
         RandomAccessFile(st, "r").use { raf ->
             val lb = ByteArray(8); raf.readFully(lb)
@@ -61,13 +70,15 @@ object EaselPose {
                     while (left > 0) { val k = raf.read(buf, 0, minOf(buf.size.toLong(), left).toInt()); if (k <= 0) throw IllegalStateException("short read"); os.write(buf, 0, k); left -= k }
                 }
             }
-            if (out.length() != WEIGHT_BYTES) { out.delete(); throw IllegalStateException("pose control came out the wrong size") }
+            if (out.length() != WEIGHT_BYTES) { out.delete(); throw IllegalStateException("$label came out the wrong size") }
             out.renameTo(File(d, "t2i_pose.mnn.weight"))
         }
         c.assets.open("sdxl/t2i_pose.mnn").use { i -> File(d, "t2i_pose.mnn").outputStream().use { i.copyTo(it) } }
         st.delete()
-        progress("Pose control ready")
+        progress("${label.replaceFirstChar { it.uppercase() }} ready")
     }
+
+    const val ADAPTER_BYTES = WEIGHT_BYTES
 
     data class Person(val box: FloatArray, val score: Float, val kp: Array<FloatArray>)
 
@@ -129,7 +140,7 @@ object EaselPose {
      * Everything a 1024x1024 repaint needs for pose control, or null with [why] set. [picture] is the picture the
      * repaint starts from, at the size of the repaint.
      */
-    class Control(val image: Bitmap, val dir: String, val scale: Float)
+    class Control(val image: Bitmap, val dir: String, val scale: Float, val end: Float = 1f)
     @Volatile var why: String = ""
     fun control(c: Context, backend: String, modelId: String, picture: Bitmap): Control? {
         why = ""

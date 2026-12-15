@@ -386,7 +386,20 @@ class RelayBridgeService : Service() {
         var usedControlMode: String? = null
         // ControlNet: the source picture becomes the control picture (and only that, unless asked)
         val ctrlType = p.optString("control_type").takeIf { it.isNotBlank() }
-        val ctrlPng = if (ctrlType != null && init != null) {
+        // 1.107: SDXL layout control (T2I-Adapter): sketch_xl, lineart_xl, canny_xl, depth_xl. Needs a square 1024 picture.
+        val A = io.github.xororz.localdream.data.EaselAdapters
+        val xlCtrl = if (ctrlType != null && ctrlType in A.ids) {
+            if (!sdxl) throw RuntimeException("Control '$ctrlType' works only with SDXL models")
+            if (init == null) throw RuntimeException("Control '$ctrlType' needs a source picture (init_image_b64, init_job_id or init_svg)")
+            if (!A.installed(this, ctrlType)) throw RuntimeException("Control '$ctrlType' is not installed. Run install_control with types [\"$ctrlType\"] first")
+            if (width != 1024 || height != 1024) throw RuntimeException("Control '$ctrlType' needs width 1024 and height 1024")
+            A.control(this, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, ctrlType, init,
+                p.optDouble("control_scale", Double.NaN).takeIf { !it.isNaN() }?.toFloat(),
+                p.optDouble("control_end", Double.NaN).takeIf { !it.isNaN() }?.toFloat())
+                ?: throw RuntimeException("Control '$ctrlType' failed: ${A.why}")
+        } else null
+        if (xlCtrl != null) usedControlMode = ctrlType
+        val ctrlPng = if (xlCtrl != null) null else if (ctrlType != null && init != null) {
             if (!io.github.xororz.localdream.data.EaselControl.installed(this, ctrlType)) throw RuntimeException("Control '$ctrlType' is not installed in Easel (Control chip > Install)")
             io.github.xororz.localdream.data.EaselControl.ensureUnetCn(this, model)
             // A drawn line guide (init_svg, little dark ink) goes in as lines directly; edge-finding a
@@ -403,7 +416,7 @@ class RelayBridgeService : Service() {
                 else io.github.xororz.localdream.data.EaselControl.controlFrom(ctrlType, init),
             )
         } else null
-        val initForGen = if (ctrlPng != null && !p.optBoolean("control_also_img2img", false)) null else init
+        val initForGen = if ((ctrlPng != null || xlCtrl != null) && !p.optBoolean("control_also_img2img", false)) null else init
         setState("Job $id: loading $model")
         EaselImport.heavy.withLock {
             if (sdxl) ensureModel(model, 1024, 1024, status) else ensureModel(model, width, height, status)
@@ -423,6 +436,10 @@ class RelayBridgeService : Service() {
                 initForGen?.let { put("image", EaselTools.pngB64(it)) }
                 (mask?.let { EaselTools.pngB64(it) } ?: p.optString("mask_b64").takeIf { it.isNotEmpty() }?.substringAfter("base64,"))
                     ?.let { if (initForGen != null) put("mask", it) }
+                if (xlCtrl != null) {
+                    put("control_image", io.github.xororz.localdream.data.EaselPose.b64(xlCtrl.image)).put("control_dir", xlCtrl.dir)
+                        .put("control_scale", xlCtrl.scale.toDouble()).put("control_end", xlCtrl.end.toDouble())
+                }
                 if (ctrlPng != null) {
                     put("control_image", ctrlPng)
                     put("control_dir", io.github.xororz.localdream.data.EaselControl.dir(this@RelayBridgeService, ctrlType!!).absolutePath)
@@ -943,7 +960,24 @@ class RelayBridgeService : Service() {
             return null to JSONObject().put("pose_xl", "installed (${mb} MB on phone, ${(System.currentTimeMillis() - t0) / 1000} s)")
                 .put("installed", io.github.xororz.localdream.data.EaselPose.installed(this))
         }
-        if (wanted.isEmpty()) throw IllegalArgumentException("give types, e.g. [\"lineart\", \"scribble\"]. Known: ${all.joinToString { it.id }}")
+        // 1.107: SDXL layout controls (sketch_xl, lineart_xl, canny_xl, depth_xl), 316 MB each
+        val A = io.github.xororz.localdream.data.EaselAdapters
+        if (wanted.isNotEmpty() && wanted.all { it in A.ids || it == "pose_xl" }) {
+            val out = JSONObject()
+            for (w in wanted) {
+                val t0 = System.currentTimeMillis()
+                try {
+                    EaselImport.heavy.withLock {
+                        val say: (String) -> Unit = { line -> setState("Job $id: $line"); runCatching { post("$relay/progress/$id", JSONObject().put("status", line)) } }
+                        if (w == "pose_xl") io.github.xororz.localdream.data.EaselPose.install(this, say) else A.install(this, w, say)
+                    }
+                    val ok = if (w == "pose_xl") io.github.xororz.localdream.data.EaselPose.installed(this) else A.installed(this, w)
+                    out.put(w, if (ok) "installed (${(System.currentTimeMillis() - t0) / 1000} s)" else "not installed")
+                } catch (e: Exception) { out.put(w, "failed: ${e.message}") }
+            }
+            return null to out
+        }
+        if (wanted.isEmpty()) throw IllegalArgumentException("give types, e.g. [\"lineart\", \"scribble\"]. Known: ${all.joinToString { it.id }}, pose_xl, ${A.ids.joinToString()}")
         val out = JSONObject()
         for (w in wanted) {
             val t = all.firstOrNull { it.id == w } ?: run { out.put(w, "unknown type (known: ${all.joinToString { it.id }})"); null } ?: continue
