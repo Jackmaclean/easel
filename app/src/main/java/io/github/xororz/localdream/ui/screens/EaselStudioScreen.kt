@@ -805,12 +805,15 @@ fun EaselStudioScreen(
         if (EaselStyles.active(context)?.let { EaselStyles.get(context, it) }?.has("steps") == true) { generate(count); return }
         val models = repo.models.filter { it.isDownloaded && it.runOnCpu && !EaselModels.isInpaint(context, it.id) && it.id !in EaselModels.hidden(context) }
             .map { it.id to it.name }
-        val plan = io.github.xororz.localdream.data.EaselCards.plan(context, prompt, models, modelId, LoraLibrary.names(context), steps, cfg, scheduler)
+        // 2.3: LoRAs you ticked yourself stay in the plan (Auto's own earlier picks do not carry over to a new prompt)
+        val ticked = if (homePrefs.getBoolean("loras_by_user", false)) LoraLibrary.selection(context) else emptyMap()
+        val plan = io.github.xororz.localdream.data.EaselCards.plan(context, prompt, models, modelId, LoraLibrary.names(context), steps, cfg, scheduler, ticked)
         if (plan == null) { generate(count); return }
         autoPlan = plan to count
     }
     fun applyPlan(plan: io.github.xororz.localdream.data.EaselCards.Plan, count: Int) {
         LoraLibrary.saveSelection(context, plan.loras.toMap())
+        homePrefs.edit().putBoolean("loras_by_user", false).apply()
         loraCount = plan.loras.size
         if (plan.modelId == modelId) {
             steps = plan.steps; cfg = plan.cfg; scheduler = plan.scheduler; faceFix = plan.faceFix
@@ -2539,6 +2542,7 @@ pictureForeign = true
                                         val m = LinkedHashMap<String, Float>()
                                         for (i in 0 until a.length()) a.optJSONObject(i)?.let { o -> m[o.optString("name")] = o.optDouble("weight", 0.8).toFloat() }
                                         LoraLibrary.saveSelection(context, m); loraCount = m.size
+                                        homePrefs.edit().putBoolean("loras_by_user", true).apply()
                                     }
                                     val target = st.optString("model").takeIf { id -> id.isNotBlank() && repo.models.any { it.id == id && it.isDownloaded } } ?: modelId
                                     val w = st.optInt("width", 0); val h = st.optInt("height", 0)

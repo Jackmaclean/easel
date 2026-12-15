@@ -153,7 +153,7 @@ fun EaselAutoPlanDialog(
         title = { Text("Auto plan", color = CInk, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
-                plan.why.filter { !it.startsWith("Model:") && !it.startsWith("LoRAs:") && !it.startsWith("No LoRA") }.forEach { Text("• $it", color = CSoft, fontSize = 13.sp) }
+                plan.why.filter { !it.startsWith("Model:") && !it.startsWith("LoRAs:") && !it.startsWith("No LoRA") && !it.startsWith("Your LoRA") }.forEach { Text("• $it", color = CSoft, fontSize = 13.sp) }
                 // model
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -162,10 +162,18 @@ fun EaselAutoPlanDialog(
                     }
                     TextButton(onClick = { pickModel = !pickModel }) { Text(if (pickModel) "Close" else "Change", color = CTeal) }
                 }
+                // 2.3: models ranked for this prompt, each with what it is best at
                 if (pickModel) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White).padding(6.dp)) {
-                    models.forEach { (id, name) ->
-                        Text((if (id == modelId) "✓ " else "   ") + name, color = CInk, fontSize = 14.sp,
-                            modifier = Modifier.fillMaxWidth().clickable { modelId = id; pickModel = false }.padding(vertical = 8.dp, horizontal = 6.dp))
+                    val order = plan.modelScores.map { it.first }
+                    val top = order.firstOrNull()
+                    models.sortedBy { (id, _) -> order.indexOf(id).let { if (it < 0) 999 else it } }.forEach { (id, name) ->
+                        val card = EaselCards.model(context, id)
+                        Column(Modifier.fillMaxWidth().clickable { modelId = id; pickModel = false }.padding(vertical = 8.dp, horizontal = 6.dp)) {
+                            Text((if (id == modelId) "✓ " else "") + name + if (id == top) "  ★ best fit for this prompt" else "",
+                                color = CInk, fontSize = 14.sp, fontWeight = if (id == modelId) FontWeight.SemiBold else FontWeight.Normal)
+                            Text("Best for: " + (card.cats.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: "not set (edit its card in Models)"),
+                                color = CSoft, fontSize = 12.sp)
+                        }
                     }
                 }
                 // LoRAs
@@ -173,7 +181,10 @@ fun EaselAutoPlanDialog(
                 if (loras.isEmpty()) Text("None", color = CInk, fontSize = 14.sp)
                 loras.forEachIndexed { i, (n, w) ->
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Text("$n  ${"%.2f".format(w)}", color = CInk, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                        Column(Modifier.weight(1f)) {
+                            Text("$n  ${"%.2f".format(w)}" + if (n in plan.yours) "  (your pick)" else "  (suggested)", color = CInk, fontSize = 14.sp)
+                            EaselCards.misfit(n, modelId)?.let { Text("⚠ $it", color = Color(0xFFC2410C), fontSize = 12.sp) }
+                        }
                         TextButton(onClick = { loras.removeAt(i) }) { Text("✕", color = CSoft) }
                     }
                 }

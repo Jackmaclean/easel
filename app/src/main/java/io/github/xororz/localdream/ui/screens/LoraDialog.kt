@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -60,6 +62,7 @@ fun LoraDialog(onDismiss: () -> Unit, modelId: String? = null, isSdxl: Boolean =
     fun update(sel: Map<String, Float>) {
         selection = sel
         LoraLibrary.saveSelection(context, sel)
+        context.getSharedPreferences("easel_home", android.content.Context.MODE_PRIVATE).edit().putBoolean("loras_by_user", true).apply()   // 2.3
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -79,11 +82,102 @@ fun LoraDialog(onDismiss: () -> Unit, modelId: String? = null, isSdxl: Boolean =
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Style & LoRAs") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // 2.3: a full-screen LoRA page: search, filters, what each LoRA is for and whether it fits the model.
+    var query by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf("all") }
+    var showMore by remember { mutableStateOf(false) }
+    val cards = remember(names) { names.associateWith { io.github.xororz.localdream.data.EaselCards.lora(context, it) } }
+    val subjects = remember(cards) { cards.values.flatMap { it.cats }.distinct().sorted() }
+    val shown = names.filter { n ->
+        val card = cards[n]
+        val q = query.trim().lowercase()
+        (q.isEmpty() || n.lowercase().contains(q) || card?.notes?.lowercase()?.contains(q) == true || card?.triggers?.lowercase()?.contains(q) == true ||
+            card?.cats?.any { it.contains(q) } == true) &&
+            when (filter) {
+                "all" -> true
+                "ticked" -> selection.containsKey(n)
+                "fits" -> modelId == null || io.github.xororz.localdream.data.EaselCards.misfit(n, modelId) == null
+                "fam:sdxl", "fam:pony", "fam:illustrious" -> io.github.xororz.localdream.data.EaselCards.loraFamily(n) == filter.removePrefix("fam:")
+                "untagged" -> card?.cats.isNullOrEmpty()
+                else -> card?.cats?.contains(filter) == true
+            }
+    }.sortedWith(compareBy({ !selection.containsKey(it) }, { it.lowercase() }))
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("LoRAs", style = MaterialTheme.typography.headlineSmall)
+                        Text("${selection.size} ticked of ${names.size}" + (modelId?.let { " · model: $it" } ?: ""),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (selection.isNotEmpty()) TextButton(onClick = { update(emptyMap()) }) { Text("Untick all") }
+                    androidx.compose.material3.Button(onClick = onDismiss) { Text("Done") }
+                }
+                OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true, label = { Text("Search name, subject, trigger or note") },
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val chips = buildList {
+                        add("all" to "All"); add("ticked" to "Ticked (${selection.size})")
+                        if (modelId != null) add("fits" to "Fits this model")
+                        add("fam:sdxl" to "SDXL"); add("fam:pony" to "Pony"); add("fam:illustrious" to "Illustrious")
+                        subjects.forEach { add(it to it.replaceFirstChar { c -> c.uppercase() }) }
+                        add("untagged" to "No card")
+                    }
+                    chips.forEach { (k, label) -> androidx.compose.material3.FilterChip(selected = filter == k, onClick = { filter = k }, label = { Text(label) }) }
+                }
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (shown.isEmpty()) item { Text(if (names.isEmpty()) "No LoRAs yet. Add a .safetensors LoRA file (More, below)." else "No LoRA matches.", modifier = Modifier.padding(12.dp)) }
+                    items(shown.size, key = { shown[it] }) { idx ->
+                        val name = shown[idx]
+                        val card = cards[name]
+                        val on = selection.containsKey(name)
+                        val w = selection[name] ?: (card?.weight ?: 0.8f)
+                        val fam = io.github.xororz.localdream.data.EaselCards.loraFamily(name)
+                        val bad = modelId?.let { io.github.xororz.localdream.data.EaselCards.misfit(name, it) }
+                        androidx.compose.material3.Card(
+                            onClick = { update(if (on) selection - name else selection + (name to w)) },
+                            colors = androidx.compose.material3.CardDefaults.cardColors(
+                                containerColor = if (on) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(checked = on, onCheckedChange = { c -> update(if (c) selection + (name to w) else selection - name) })
+                                    Column(Modifier.weight(1f)) {
+                                        Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(fam.replaceFirstChar { it.uppercase() } + (card?.cats?.takeIf { it.isNotEmpty() }?.let { " · good for: " + it.joinToString(", ") } ?: " · no card yet"),
+                                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    IconButton(onClick = {
+                                        LoraLibrary.delete(context, name)
+                                        names = LoraLibrary.names(context)
+                                        selection = LoraLibrary.selection(context)
+                                    }) { Icon(Icons.Default.Delete, contentDescription = "delete $name") }
+                                }
+                                card?.notes?.takeIf { it.isNotBlank() && !it.startsWith("Unknown LoRA") }?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                                card?.triggers?.takeIf { it.isNotBlank() && it != "[]" }?.let {
+                                    Text("Trigger words: " + it.trim('[', ']').replace("\"", ""), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (bad != null) Text("⚠ Not for this model: $bad", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                if (on) Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Strength", style = MaterialTheme.typography.bodySmall)
+                                    Slider(value = w, onValueChange = { v -> update(selection + (name to (Math.round(v * 20) / 20f))) },
+                                        valueRange = -1f..2f, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
+                                    Text(String.format(Locale.US, "%.2f", w))
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        TextButton(onClick = { showMore = !showMore }, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (showMore) "Hide: styles, bake, enhance, add a LoRA file ▴" else "More: styles, bake, enhance, add a LoRA file ▾")
+                        }
+                    }
+                    if (showMore) item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 24.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Enhance prompt", style = MaterialTheme.typography.titleSmall)
@@ -208,63 +302,15 @@ fun LoraDialog(onDismiss: () -> Unit, modelId: String? = null, isSdxl: Boolean =
                     }
                     bakeStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                 }
-                HorizontalDivider()
-                Text("LoRAs", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "Tick LoRAs to use. SDXL, Pony and Illustrious LoRAs work with your SDXL models; old SD 1.5 LoRAs are skipped. " +
-                        "Changing the set takes a few seconds before the next image.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Column(
-                    modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
-                ) {
-                    if (names.isEmpty()) {
-                        Text("No LoRAs yet. Add a .safetensors LoRA file.", modifier = Modifier.padding(8.dp))
-                    }
-                    names.forEach { name ->
-                        val on = selection.containsKey(name)
-                        val w = selection[name] ?: 0.8f
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(
-                                checked = on,
-                                onCheckedChange = { c -> update(if (c) selection + (name to w) else selection - name) },
-                            )
-                            Text(
-                                name,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            IconButton(onClick = {
-                                LoraLibrary.delete(context, name)
-                                names = LoraLibrary.names(context)
-                                selection = LoraLibrary.selection(context)
-                            }) { Icon(Icons.Default.Delete, contentDescription = "delete $name") }
-                        }
-                        if (on) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Slider(
-                                    value = w,
-                                    onValueChange = { v ->
-                                        update(selection + (name to (Math.round(v * 20) / 20f)))
-                                    },
-                                    valueRange = -1f..2f,
-                                    modifier = Modifier.weight(1f).padding(start = 12.dp),
-                                )
-                                Text(String.format(Locale.US, "%.2f", w), modifier = Modifier.padding(start = 8.dp))
-                            }
-                        }
-                        HorizontalDivider()
-                    }
-                }
                 OutlinedButton(
                     onClick = { picker.launch(arrayOf("*/*")) },
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(if (busy) "Copying…" else "Add LoRA file") }
+                        }
+                    }
+                }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
-    )
+        }
+    }
 }

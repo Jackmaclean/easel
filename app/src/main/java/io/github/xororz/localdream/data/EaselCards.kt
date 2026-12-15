@@ -179,6 +179,25 @@ object EaselCards {
         "texture" to listOf("texture", "seamless", "tileable"),
     )
 
+    // ---------------------------------------------------------------- 2.3: which LoRAs fit which model
+
+    /** Family of a model: pony, illustrious or sdxl. */
+    fun modelFamily(id: String): String { val n = id.lowercase(); return when {
+        "pony" in n -> "pony"; "illustrious" in n || n.startsWith("wai") || "noob" in n -> "illustrious"; else -> "sdxl" } }
+    /** Family of a LoRA by its name: pony, illustrious or sdxl (plain SDXL LoRAs work on every SDXL model). */
+    fun loraFamily(name: String): String { val n = name.lowercase(); return when {
+        "pony" in n -> "pony"; "illustrious" in n || "noob" in n -> "illustrious"; else -> "sdxl" } }
+    private val SPEED = Regex("lightning|turbo|hyper|dmd|lcm", RegexOption.IGNORE_CASE)
+    /** Why a LoRA does not fit a model, or null when it fits. */
+    fun misfit(lora: String, model: String): String? {
+        val lf = loraFamily(lora); val mf = modelFamily(model)
+        if (SPEED.containsMatchIn(lora) && SPEED.containsMatchIn(model)) return "the model is already a fast model; a speed LoRA on it gives burnt pictures"
+        if (lf != "sdxl" && lf != mf) return "made for ${lf.replaceFirstChar { it.uppercase() }} models; on this model it does little or looks wrong"
+        return null
+    }
+    /** A LoRA that only improves quality (detail, hands, faces): its card names no subject. */
+    fun isImprover(card: Card) = card.cats.isNotEmpty() && card.cats.all { it in setOf("detail", "hands") }
+
     fun read(prompt: String, extra: Map<String, List<String>> = emptyMap()): Map<String, Int> {
         val t = " " + prompt.lowercase() + " "
         val out = HashMap<String, Int>()
@@ -203,6 +222,8 @@ object EaselCards {
         val why: List<String>,
         val subjects: List<String> = emptyList(),
         val tall: Boolean = false,   // full-body people: paint a tall picture so the face gets more pixels
+        val yours: Set<String> = emptySet(),            // 2.3: the LoRAs you ticked yourself
+        val modelScores: List<Pair<String, Float>> = emptyList(),   // 2.3: every model's fit for this prompt, best first
     )
 
     /**
@@ -210,7 +231,7 @@ object EaselCards {
      * kept when nothing fits better. [loras]: installed LoRA names.
      */
     fun plan(c: Context, prompt: String, models: List<Pair<String, String>>, current: String,
-             loras: List<String>, steps0: Int, cfg0: Float, sch0: String): Plan? {
+             loras: List<String>, steps0: Int, cfg0: Float, sch0: String, ticked: Map<String, Float> = emptyMap()): Plan? {
         if (models.isEmpty()) return null
         val want = read(prompt, customSubjects(c)).toMutableMap()
         val styles = setOf("photo", "anime", "painting", "semi-real", "pixel", "ghibli")
@@ -241,22 +262,36 @@ object EaselCards {
         val card = model(c, best.first)
         why.add("Model: ${best.second}" + (card.notes.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""))
 
-        // LoRAs: up to 3, each must match a subject in the prompt; detail LoRA for photo / landscape / fantasy
+        // LoRAs. 2.3: the LoRAs you ticked come first and stay (a misfit gets a warning, it is not removed). Then up to
+        // 3 suggestions in all, each one fitting the model's family, and each about a subject of the prompt, named by its
+        // own trigger words, or a pure improver (detail / hands only). A concept LoRA is never added as "detail".
         val picks = ArrayList<Pair<String, Float>>()
         val trig = ArrayList<String>()
+        val pl = prompt.lowercase()
+        for ((n, w) in ticked) if (n in loras) {
+            picks.add(n to w)
+            lora(c, n).triggers.split(',').map { it.trim().trim('[', ']', '"') }.filter { it.isNotEmpty() && !pl.contains(it.lowercase()) }.forEach { trig.add(it) }
+            misfit(n, best.first)?.let { why.add("Your LoRA $n: $it") }
+        }
         val learnedL = loras.associateWith { EaselLearn.score(c, "lora", want.keys, it) }
-        val loraCards = loras.map { lora(c, it) }.filter { (it.cats.isNotEmpty() || (learnedL[it.id] ?: 0f) >= 1f) && (learnedL[it.id] ?: 0f) > -1f }
+        fun triggerHit(l: Card) = l.triggers.split(',').map { it.trim().trim('[', ']', '"').lowercase() }.any { it.length >= 4 && Regex("(^|[^a-z])" + Regex.escape(it) + "([^a-z]|$)").containsMatchIn(pl) }
+        val loraCards = loras.map { lora(c, it) }.filter {
+            it.id !in ticked && misfit(it.id, best.first) == null &&
+                (it.cats.isNotEmpty() || triggerHit(it) || (learnedL[it.id] ?: 0f) >= 1f) && (learnedL[it.id] ?: 0f) > -1f
+        }
         val people = "people" in want || "portrait" in want
         fun rank(l: Card): Int = when {
+            triggerHit(l) -> 0                                                          // the prompt names it
             l.cats.any { it in want && it !in setOf("detail", "hands") } -> 0          // about the subject
             "hands" in l.cats && people && "anime" !in want -> 1                       // people: better hands
-            "detail" in l.cats -> 2
+            isImprover(l) -> 2
             else -> 3
         }
         for (lc in loraCards.sortedWith(compareBy<Card>({ rank(it) }, { l -> -l.cats.sumOf { want[it] ?: 0 } }))) {
-            if (picks.size >= 3) break
-            val match = lc.cats.any { it in want } || (learnedL[lc.id] ?: 0f) >= 1f || ("hands" in lc.cats && people && "anime" !in want && "ui" !in want) ||
-                ("detail" in lc.cats && want.keys.any { it in setOf("photo", "landscape", "fantasy", "portrait", "architecture") })
+            if (picks.size >= maxOf(3, ticked.size)) break
+            val match = triggerHit(lc) || lc.cats.any { it in want && it !in setOf("detail", "hands") } || (learnedL[lc.id] ?: 0f) >= 1f ||
+                (isImprover(lc) && "hands" in lc.cats && people && "anime" !in want && "ui" !in want) ||
+                (isImprover(lc) && "detail" in lc.cats && want.keys.any { it in setOf("photo", "landscape", "fantasy", "portrait", "architecture") })
             if (!match) continue
             if (picks.any { lora(c, it.first).cats == lc.cats }) continue  // one per kind
             picks.add(lc.id to lc.weight)
@@ -274,7 +309,8 @@ object EaselCards {
         if (tall) why.add("Full body: tall picture (512×768) so the face gets more pixels")
         if (implied != null) why.add("No look named, so realistic (add painting, anime or 2.5D to change it)")
         if (EaselLearn.count(c) > 0) why.add("Uses what Easel learned from your corrections")
-        return Plan(best.first, best.second, picks, steps, cfg, sch, face || tall, trig, why, want.keys.toList(), tall)
+        return Plan(best.first, best.second, picks, steps, cfg, sch, face || tall, trig, why, want.keys.toList(), tall,
+            yours = ticked.keys.filter { it in loras }.toSet(), modelScores = scored.sortedByDescending { it.third }.map { it.first to it.third })
     }
 
     /** The pick for an EDIT. [look]: the look of the picture ("photo", "painting", "anime", "pixel") or null when not known.
