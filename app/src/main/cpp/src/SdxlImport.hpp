@@ -14,6 +14,8 @@
 #include <cstring>
 #include <filesystem>
 #include <chrono>
+#include <fcntl.h>
+#include <unistd.h>
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -543,12 +545,19 @@ inline std::string loraPatch(const std::string &model_dir, const std::vector<lor
 
   // compute the set: several slots at a time (each worker has its own file readers)
   const std::string cacheTmp = cacheFile + ".tmp";
-  std::ofstream cw(cacheTmp, std::ios::binary | std::ios::trunc);
+  // Easel 1.113: the saved-set cache is a plain append; a big buffer makes it a few large writes
+  std::vector<char> cwBuf(16u << 20);
+  std::ofstream cw;
+  cw.rdbuf()->pubsetbuf(cwBuf.data(), (std::streamsize)cwBuf.size());
+  cw.open(cacheTmp, std::ios::binary | std::ios::trunc);
   { uint64_t zero = 0; cw.write(MAGIC, 8); cw.write((const char *)&zero, 8); }
+  wf.flush();
+  const int wfd = ::open(work.c_str(), O_RDWR);
+  if (wfd < 0) throw std::runtime_error("cannot open the LoRA working copy");
   std::atomic<size_t> next{0}, done{0};
   std::mutex mu; std::string failure;
   // Easel 1.111: time per phase (summed over threads), printed at the end, to find where a merge spends its time
-  std::atomic<long long> tRead{0}, tDeq{0}, tLora{0}, tMath{0}, tQuant{0}, tWrite{0};
+  std::atomic<long long> tRead{0}, tDeq{0}, tLora{0}, tMath{0}, tQuant{0}, tWrite{0}, tWork{0};
   auto nowNs = []() { return (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
   const long long tStart = nowNs();
   unsigned nThreads = std::thread::hardware_concurrency(); if (nThreads == 0) nThreads = 4;
@@ -606,13 +615,26 @@ inline std::string loraPatch(const std::string &model_dir, const std::vector<lor
         quantize(w, s.bits, s.ch, buf, alpha, s.sym);
         tQuant += nowNs() - tq;
         if (buf.size() != s.wb || alpha.size() * 4 != s.ab) throw std::runtime_error("LoRA repack size mismatch");
+        // Easel 1.113: each thread writes its layer straight to its own place in the working file (pwrite, no lock).
+        // Before, every layer went through one lock with a seek between two files: 3.5 GB at about 38 MB/s measured.
+        {
+          const long long tp = nowNs();
+          auto pw = [&](const void *d, size_t n, long long at) {
+            const char *pd = (const char *)d;
+            while (n > 0) {
+              ssize_t k = ::pwrite(wfd, pd, n, (off_t)at);
+              if (k <= 0) throw std::runtime_error("LoRA working copy write failed");
+              pd += k; n -= (size_t)k; at += k;
+            }
+          };
+          pw(buf.data(), buf.size(), s.off);
+          pw(alpha.data(), s.ab, s.off + (long long)s.wb);
+          tWork += nowNs() - tp;
+        }
         const long long tw = nowNs();
         std::lock_guard<std::mutex> lk(mu);
         struct AddOnExit { std::atomic<long long> &a; long long t0; long long (*f)(); ~AddOnExit() { a += f() - t0; } };
         AddOnExit addW{tWrite, tw, +[]() { return (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }};
-        wf.clear(); wf.seekp(s.off);
-        wf.write(buf.data(), buf.size());
-        wf.write((const char *)alpha.data(), s.ab);
         long long off = s.off; uint64_t len = s.wb + s.ab;
         cw.write((const char *)&off, 8); cw.write((const char *)&len, 8);
         cw.write(buf.data(), buf.size()); cw.write((const char *)alpha.data(), s.ab);
@@ -623,13 +645,14 @@ inline std::string loraPatch(const std::string &model_dir, const std::vector<lor
   std::vector<std::thread> pool;
   for (unsigned t = 0; t < nThreads; ++t) pool.emplace_back(worker);
   for (auto &t : pool) t.join();
+  ::close(wfd);
   wf.close();
   if (!failure.empty()) { cw.close(); fs::remove(cacheTmp); throw std::runtime_error(failure); }
   {
     auto sec = [](long long ns) { char b[32]; std::snprintf(b, sizeof b, "%.1f", ns / 1e9); return std::string(b); };
     std::cout << "LoRA timing (s, summed over " << nThreads << " threads): read " << sec(tRead) << ", dequant " << sec(tDeq)
               << ", lora files " << sec(tLora) << ", math " << sec(tMath) << ", quant " << sec(tQuant)
-              << ", write+wait " << sec(tWrite) << "; wall " << sec(nowNs() - tStart) << std::endl;
+              << ", write work file " << sec(tWork) << ", cache write+wait " << sec(tWrite) << "; wall " << sec(nowNs() - tStart) << std::endl;
   }
   std::sort(now.begin(), now.end());
   { uint64_t count = now.size(); cw.seekp(8); cw.write((const char *)&count, 8); }
