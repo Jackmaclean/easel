@@ -51,12 +51,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val SInk = Color(0xFF1A1410)
-private val SSoft = Color(0xFF6B5E50)
-private val SPaper = Color(0xFFF7F4EE)
+private val SInk = Color(0xFF121826)
+private val SSoft = Color(0xFF64748B)
+private val SPaper = Color(0xFFF6F8FC)
 private val SCard = Color(0xFFFFFFFF)
-private val SAccent = Color(0xFF145F74)
-private val SBar = Color(0xFFB9832B)
+private val SAccent = Color(0xFF1D3FBF)
+private val SBar = Color(0xFFF5B83D)
 private val SDanger = Color(0xFFB3261E)
 
 /** Storage: what Easel keeps on the phone, with sizes and delete buttons. Light theme. */
@@ -146,7 +146,7 @@ fun EaselStorageDialog(onClose: () -> Unit) {
                             Text(grp.title, fontSize = 13.sp, color = SInk, modifier = Modifier.weight(0.42f))
                             LinearProgressIndicator(
                                 progress = { grp.bytes.toFloat() / maxG },
-                                color = SBar, trackColor = Color(0xFFEDE4D3),
+                                color = SBar, trackColor = Color(0xFFEEF2FB),
                                 modifier = Modifier.weight(0.38f).height(6.dp).clip(RoundedCornerShape(3.dp)),
                             )
                             Text(EaselStorage.mb(grp.bytes), fontSize = 12.sp, color = SSoft, modifier = Modifier.weight(0.2f).padding(start = 8.dp))

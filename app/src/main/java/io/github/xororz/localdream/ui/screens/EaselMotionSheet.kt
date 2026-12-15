@@ -101,7 +101,7 @@ fun EaselMotionDialog(modelId: String, prompt0: String, negative: String, pictur
     var keep by remember { mutableFloatStateOf(0.25f) }
     var size by remember { mutableIntStateOf(384) }
     var gpu by remember { mutableStateOf(true) }
-    val ink = Color(0xFF1A1410); val soft = Color(0xFF4A3F35); val teal = Color(0xFF145F74)
+    val ink = Color(0xFF121826); val soft = Color(0xFF4B5565); val teal = Color(0xFF1D3FBF)
 
     AlertDialog(
         onDismissRequest = onClose,

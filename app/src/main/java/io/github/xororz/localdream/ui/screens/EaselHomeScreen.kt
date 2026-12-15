@@ -84,15 +84,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 // Easel palette (from the approved mockups).
-private val Cream = Color(0xFFFAF4EA)
-private val Ink = Color(0xFF1A1410)
-private val InkSoft = Color(0xFF4A3F35)
-private val Line = Color(0xFFD6C8B3)
-private val Teal = Color(0xFF145F74)
-private val TealDark = Color(0xFF0E4A5B)
-private val TealTint = Color(0xFFE3F0F3)
+private val Cream = Color(0xFFF6F8FC)
+private val Ink = Color(0xFF121826)
+private val InkSoft = Color(0xFF4B5565)
+private val Line = Color(0xFFE2E8F0)
+private val Teal = Color(0xFF1D3FBF)
+private val TealDark = Color(0xFF142E8F)
+private val TealTint = Color(0xFFE8EEFF)
 private val Card = Color(0xFFFFFFFF)
-private val Chip = Color(0xFFF1E8DA)
+private val Chip = Color(0xFFEEF2FB)
 private val OkTint = Color(0xFFE2F1E8)
 private val Ok = Color(0xFF2E7D4F)
 private val OkText = Color(0xFF1B5E3A)
@@ -260,10 +260,20 @@ fun EaselHomeScreen(navController: NavController) {
 
 @Composable
 private fun Header(title: String, trailing: @Composable () -> Unit = {}) {
+    // 1.112 "Bright studio": a banner painted by Easel (navy, coral and gold swirls) behind the title, fading to white
+    Box(Modifier.fillMaxWidth().height(92.dp)) {
+        Image(
+            painter = painterResource(R.drawable.easel_banner), contentDescription = null,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize(),
+        )
+        Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(
+            0f to Color(0xFFFFFFFF), 0.55f to Color(0xF2FFFFFF), 1f to Color(0x33FFFFFF))))
+        Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
+            0.7f to Color(0x00F6F8FC), 1f to Color(0xFFF6F8FC))))
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
+        modifier = Modifier.fillMaxWidth().align(Alignment.Center).padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
     ) {
         Image(
             painter = painterResource(R.drawable.ic_launcher_foreground),
@@ -272,6 +282,7 @@ private fun Header(title: String, trailing: @Composable () -> Unit = {}) {
         )
         Text(title, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
         trailing()
+    }
     }
 }
 
@@ -285,7 +296,7 @@ private fun ClaudeDot(onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
-        Box(Modifier.size(9.dp).clip(CircleShape).background(if (online) Ok else Color(0xFFB9A992)))
+        Box(Modifier.size(9.dp).clip(CircleShape).background(if (online) Ok else Color(0xFF94A3B8)))
         Text("Claude", fontSize = 12.sp, color = if (online) OkText else InkSoft)
     }
 }
@@ -549,7 +560,7 @@ private fun LibraryTab(navController: NavController, goCreate: () -> Unit) {
         }
         Row(
             modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFFF1E8DA)).padding(4.dp),
+                .background(Color(0xFFEEF2FB)).padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             listOf("Models", "LoRAs", "Styles", "Add-ons").forEachIndexed { i, label ->
@@ -633,7 +644,7 @@ private fun LibraryTab(navController: NavController, goCreate: () -> Unit) {
             }
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, Color(0xFFD6C8B3), RoundedCornerShape(14.dp)).padding(14.dp),
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(14.dp)).padding(14.dp),
             ) {
                 Text("Watch folder: ${watch ?: "not set"}", fontWeight = FontWeight.SemiBold, color = Ink)
                 Text("Put .safetensors models and LoRAs anywhere in it. Easel tells them apart and imports them by itself.", fontSize = 12.sp, color = InkSoft)
@@ -656,7 +667,7 @@ private fun ImportPanel(compact: Boolean = false) {
     }
     Column(
         verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFFFF4DD)).padding(14.dp),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFFFF1EC)).padding(14.dp),
     ) {
         val active = items.count { it.state != "failed" }
         Text(

@@ -157,13 +157,14 @@ object EaselHome {
      * long world text of a story stays read in slot 0 and the next turn reads only the new part. With one slot, every
      * short job between two turns pushed the world text out, and each turn read about 3000 tokens again.
      */
-    fun chat(c: Context, system: String, user: String, maxTokens: Int, timeoutSec: Long, greedy: Boolean, sampling: JSONObject?, slot: Int = 1): String? {
+    fun chat(c: Context, system: String, user: String, maxTokens: Int, timeoutSec: Long, greedy: Boolean, sampling: JSONObject?, slot: Int = 1,
+             onText: ((String) -> Unit)? = null): String? {
         if (!enabled(c)) return null
         return try {
             val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", system))
                 .put(JSONObject().put("role", "user").put("content", user))
             val req = JSONObject().put("model", model(c).ifEmpty { "local" }).put("messages", msgs)
-                .put("max_tokens", maxTokens).put("stream", false)
+                .put("max_tokens", maxTokens).put("stream", onText != null)   // 1.112: a story turn streams, so the text shows while written
                 // 1.91: no hidden "thinking" text before the answer (Qwen3 thinks by default; that costs time and tokens)
                 .put("chat_template_kwargs", JSONObject().put("enable_thinking", false))
                 .put("cache_prompt", true)
@@ -186,6 +187,23 @@ object EaselHome {
             conn.setRequestProperty("Content-Type", "application/json")
             conn.outputStream.use { it.write(req.toString().toByteArray()) }
             val code = conn.responseCode
+            if (code in 200..299 && onText != null) {
+                // server-sent events: "data: {choices:[{delta:{content}}]}" lines, then "data: [DONE]"
+                val acc = StringBuilder(); var last = 0L
+                conn.inputStream.bufferedReader().useLines { lines ->
+                    for (l in lines) {
+                        if (!l.startsWith("data:")) continue
+                        val d = l.removePrefix("data:").trim()
+                        if (d == "[DONE]") break
+                        val piece = runCatching { JSONObject(d).getJSONArray("choices").getJSONObject(0).optJSONObject("delta")?.optString("content", "") }.getOrNull().orEmpty()
+                        if (piece.isEmpty()) continue
+                        acc.append(piece)
+                        val now = System.currentTimeMillis()
+                        if (now - last > 250) { last = now; runCatching { onText(acc.toString()) } }
+                    }
+                }
+                return acc.toString().replace(Regex("<think>.*?</think>", RegexOption.DOT_MATCHES_ALL), "").trim().ifEmpty { null }
+            }
             val body = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
             if (code !in 200..299) { Log.w(TAG, "server answered $code: ${body.take(200)}"); return null }
             val text = JSONObject(body).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "")

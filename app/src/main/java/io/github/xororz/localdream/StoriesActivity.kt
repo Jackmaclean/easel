@@ -44,7 +44,8 @@ class StoriesActivity : ComponentActivity() {
         // Android 15+ draws apps under the status and navigation bars: keep the page between them,
         // and above the keyboard.
         val root = android.widget.FrameLayout(this)
-        root.setBackgroundColor(android.graphics.Color.WHITE)
+        root.setBackgroundColor(0xFF0B1026.toInt())   // 1.112: Stories is dark (Cosmic); no white flash or white bars
+        web.setBackgroundColor(0xFF0B1026.toInt())
         root.addView(web, android.widget.FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
@@ -55,8 +56,8 @@ class StoriesActivity : ComponentActivity() {
             androidx.core.view.WindowInsetsCompat.CONSUMED
         }
         androidx.core.view.WindowCompat.getInsetsController(window, root).apply {
-            isAppearanceLightStatusBars = true      // dark icons on the light bar
-            isAppearanceLightNavigationBars = true
+            isAppearanceLightStatusBars = false     // 1.112: light icons on the dark (Cosmic) bar
+            isAppearanceLightNavigationBars = false
         }
         web.settings.apply {
             javaScriptEnabled = true
@@ -142,6 +143,7 @@ class StoriesActivity : ComponentActivity() {
                             name.endsWith(".css") -> "text/css"
                             name.endsWith(".js") -> "application/javascript"
                             name.endsWith(".svg") -> "image/svg+xml"
+                            name.endsWith(".jpg") -> "image/jpeg"   // 1.112: the cosmic background
                             else -> "application/octet-stream"
                         }
                         WebResourceResponse(mime, "utf-8", assets.open("stories/$name"))
@@ -186,7 +188,7 @@ class StoriesActivity : ComponentActivity() {
         @JavascriptInterface fun status(): String = EaselStoryEngine.status(this@StoriesActivity).toString()
 
         @JavascriptInterface fun turn(id: String, json: String) =
-            work(id) { EaselStoryEngine.turn(this@StoriesActivity, JSONObject(json)) }
+            work(id) { p -> EaselStoryEngine.turn(this@StoriesActivity, JSONObject(json), p) }
 
         @JavascriptInterface fun paint(id: String, json: String) =
             work(id) { p -> EaselStoryEngine.paint(this@StoriesActivity, JSONObject(json), p) }

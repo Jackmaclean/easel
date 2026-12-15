@@ -277,7 +277,9 @@ function mock(kind, id, p) {
   setTimeout(() => {
     if (kind === 'turn') {
       const n = (p.history || []).length;
-      done({
+      // 1.112: the mock streams too, so the live text can be tested
+      if (window.__streamTest) { ['You step', 'You step inside. The bell', 'You step inside. The bell rings once.'].forEach((x, i) => setTimeout(() => easelProgress(id, 'TEXT:' + x), 100 + 300 * i)); }
+      setTimeout(() => done({
         narrative: p.opening ? `Rain taps the windows of ${p.world.title}. You stand in the doorway, keys in hand.\n\nBehind the counter, Dylan looks up and smiles too quickly.`
           : `You ${String(p.action).toLowerCase()}. It goes better than you hoped, but not the way you planned.\n\nSomewhere upstairs, a floorboard creaks.`,
         choices: ['Ask Dylan what he is hiding', 'Check the storeroom', 'Make a pot of coffee'],
@@ -286,7 +288,7 @@ function mock(kind, id, p) {
         picture: 'cozy seaside cafe interior, Dylan behind the counter, rain on windows, warm lamp light',
         new_cast: n === 0 ? { Dylan: 'young man, messy blond hair, overalls' } : {}, changed: n === 1 ? { Dylan: 'young man, messy blond hair, steel plate armor' } : {},
         track: n ? { Money: String(120 - n * 5) } : {}, events: n === 3 ? [1] : [],
-      });
+      }), window.__streamTest ? 1300 : 0);
     } else if (kind === 'paint') {
       const steps = ['Starting the picture engine', 'Loading revAnimated', 'Painting 1/8', 'Painting 3/8', 'Painting 5/8', 'Painting 8/8', 'Fixing a face', 'Face 4/8'];
       steps.forEach((m, i) => setTimeout(() => easelProgress(id, m), 150 * i));
@@ -294,7 +296,7 @@ function mock(kind, id, p) {
       if (p.edit) window.__lastEdit = p.edit;
       if (p.keep_shape) window.__evolve = p;
       if (p.scene_edit) window.__sceneEdit = p;
-    } else if (kind === 'summarize') done({ summary: 'You took over the café and met Dylan.' });
+    } else if (kind === 'summarize') done({ summary: 'You took over the café and met Dylan.', memory: '- Dylan has a key' });
     else if (kind === 'worldGen') done({ premise: p.idea + ' (expanded)', background: 'Long ago...', hero: 'Mara', look: 'old woman, grey braid', objective: 'Find the truth', skills: 'Wits = 6\nStrength = 3', track: 'Health = 10\nOil = 5', characters: 'Edda = young woman, red hair; assistant', events: 'When the lamp goes out -> a ship crashes', writing: 'Moody', style: 'dark' });
     else if (kind === 'keysSave') done({ civitai: !!p.civitai });
     else if (kind === 'homePermission') done({ granted: true });
@@ -357,7 +359,7 @@ function renderStatus() {
   if (!s.llm) parts.push(`<b>Get the story AI first.</b> It writes the story and tells Easel what to paint.
     <div class="row"><button class="pill-btn" id="dl-big">Big one (5.1 GB, best)</button><button class="soft-btn" id="dl-smart">Smart (2.4 GB)</button><button class="soft-btn" id="dl-fast">Fast (875 MB)</button></div>`);
   if (s.models === 0) parts.push(`<b>No picture models.</b> Install one in Easel first.<div class="row"><button class="soft-btn" id="open-easel">Open Easel</button></div>`);
-  box.innerHTML = parts.join('<hr style="border:none;border-top:1px solid #efd7a8;margin:10px 0">');
+  box.innerHTML = parts.join('<hr style="border:none;border-top:1px solid #2a3263;margin:10px 0">');
   box.classList.toggle('hidden', !parts.length);
   const dl = smart => async () => {
     box.innerHTML = '<div style="display:flex;gap:10px;align-items:center"><div class="spinner"></div><span id="dl-msg">Starting the download…</span></div>';
@@ -880,11 +882,15 @@ async function runTurn({ opening = false, action = '', note = '', regenTurnId = 
   setBusy(true, 'The storyteller is writing');
   renderChat();
   try {
+    // 1.112: 8 turns of history and the story memory; the text shows while it is written (home server)
     const r = await nativeCall('turn', {
       world: worldForNative(before), state: { cast: before.cast, track: before.track, hero_look: before.heroLook, place: before.place },
-      summary: g.summary, history: history.slice(-4), action, note, opening, llm: state.prefs.llm,
+      summary: g.summary, memory: g.memory || '', history: history.slice(-8), action, note, opening, llm: state.prefs.llm,
       story_settings: state.prefs.story || {},
+    }, msg => {
+      if (typeof msg === 'string' && msg.startsWith('TEXT:')) { turn.live = msg.slice(5); showLive(turn); }
     });
+    delete turn.live;
     if (r.by && r.by.indexOf('not detected') >= 0) toast('Home server not detected. The story AI on the phone wrote this turn.');
     else if (r.by && r.by.indexOf('too busy') >= 0) toast('The home server is too busy. The story AI on the phone wrote this turn.');
     const st = clone(before);
@@ -919,6 +925,7 @@ async function runTurn({ opening = false, action = '', note = '', regenTurnId = 
     if (ver.pic) queueTurnPic(turn.id);
     maybeSummarize(g);
   } catch (e) {
+    delete turn.live;
     turn.status = 'error'; turn.error = e.message;
     if (!turn.versions.length && !regenTurnId) { /* keep the failed turn so “Try again” can redo it */ }
   }
@@ -938,14 +945,28 @@ function wantPicture(g, idx, ver, placeChanged, newChar) {
 }
 
 // Summary AI: on turn 8 and every 6 turns after; the last 4 turns stay word for word.
+// 1.112: live text of a turn being written: only that turn's element is redrawn
+function showLive(t) {
+  const el = document.getElementById("turn-" + t.id);
+  if (!el) { renderChat(); return; }
+  const box = el.querySelector('.story-card.live .text');
+  if (box) { box.innerHTML = paras(t.live) + '<span class="caret"></span>'; }
+  else { const i = state.game.turns.indexOf(t); const n = turnEl(t, i, i === state.game.turns.length - 1); el.replaceWith(n); }
+  const feed = $('feed'); if (feed && feed.scrollHeight - feed.scrollTop - feed.clientHeight < 260) feed.scrollTop = feed.scrollHeight;
+}
+
 function maybeSummarize(g) {
   const n = g.turns.filter(t => cur(t)).length;
-  if (n < 8 || (n - 8) % 6 !== 0) return;
-  const upto = n - 4;
+  // 1.112: with the home server the summary (and the story memory) runs every 4 turns from turn 6
+  const home = !!(statusCache && statusCache.home && statusCache.home.enabled);
+  if (home ? (n < 6 || (n - 6) % 4 !== 0) : (n < 8 || (n - 8) % 6 !== 0)) return;
+  const upto = home ? n - 2 : n - 4;
   const turns = g.turns.slice(g.summaryUpTo || 0, upto).map(t => ({ action: t.action || '', narrative: (cur(t) || {}).narrative || '' }));
   if (!turns.length) return;
-  state.summaryJob = nativeCall('summarize', { summary: g.summary || '', turns, llm: state.prefs.llm }).then(r => {
-    g.summary = r.summary; g.summaryUpTo = upto; saveGame(g);
+  state.summaryJob = nativeCall('summarize', { summary: g.summary || '', memory: g.memory || '', turns, llm: state.prefs.llm }).then(r => {
+    g.summary = r.summary; g.summaryUpTo = upto;
+    if (typeof r.memory === 'string' && r.memory.trim()) g.memory = r.memory.trim();
+    saveGame(g);
   }).catch(() => {}).finally(() => { state.summaryJob = null; });
 }
 
@@ -1091,6 +1112,8 @@ function queueTurnPic(turnId, redo = false, init = null) {
   }
   const cp = castPicFor(Object.assign({}, w, { castPics: Object.assign({}, w.castPics || {}, g.castPics || {}) }), ver.focus);
   if (cp && !(init && init.edit)) { payload.cast_pic = cp.file; payload.cast_creature = !!cp.creature; }
+  // 1.112: same faces: each character's reference face (its portrait first, else the first clear face Stories kept)
+  payload.faces = faceRefsFor(g);
   state.world = prevWorld;
   picRunning.add(turnId);
   paintJob(payload, (msg, pct) => { if (t.versions[vIndex] === ver) { ver.pic = { status: 'painting', msg, pct, file: oldFile }; renderPic(t); } },
@@ -1100,6 +1123,7 @@ function queueTurnPic(turnId, redo = false, init = null) {
       ver.pic = { status: 'done', file: r.file, model: r.model_name || r.model, seed: r.seed, seconds: r.seconds, prompt: r.prompt,
         negative: r.negative, steps: r.steps, cfg: r.cfg, scheduler: r.scheduler, loras: r.loras, people: r.people || [], timing: r.timing || '', shows: r.shows || [], depth: r.depth || '' };
       if (!w.model && r.model && !w.imageModel) updateWorld(w.id, { model: r.model });   // one model per world keeps the look
+      if (r.face_refs) { g.faceRefs = g.faceRefs || {}; Object.entries(r.face_refs).forEach(([n, f]) => { if (!g.faceRefs[n]) g.faceRefs[n] = f; }); }
     })
     .catch(e => { ver.pic = { status: 'error', msg: e.message, file: oldFile }; })
     .finally(() => {
@@ -1161,12 +1185,20 @@ async function paintPortrait(name) {
 }
 
 // delete picture files nothing points to any more
+// 1.112: name (as the picture engine names people: "hero" for the player) -> reference face file
+function faceRefsFor(g) {
+  const out = Object.assign({}, g.faceRefs || {});
+  Object.entries(g.portraits || {}).forEach(([k, f]) => { if (f) out[k === '__hero' ? 'hero' : k] = f; });
+  return out;
+}
+
 function gcPics() {
   if (!NATIVE) return;
   const used = new Set();
   allWorlds().forEach(w => { w.cover && used.add(w.cover); Object.values(w.castPics || {}).forEach(c => c && c.file && used.add(c.file)); });
   allGames().forEach(g => {
     Object.values(g.portraits || {}).forEach(f => used.add(f));
+    Object.values(g.faceRefs || {}).forEach(f => used.add(f));
     Object.values(g.castPics || {}).forEach(c => c && c.file && used.add(c.file));
     g.turns.forEach(t => (t.versions || []).forEach(v => { if (v.pic && v.pic.file) used.add(v.pic.file); if (v.pic && v.pic.depth) used.add(v.pic.depth); }));
   });
@@ -1218,7 +1250,9 @@ function turnEl(t, i, isLast) {
     if (v && t.status === 'done') html += `<div class="result ${v.result}">${RESULT_TEXT[v.result] || ''}</div>`;
     html += `</div>`;
   }
-  if (t.status === 'writing') {
+  if (t.status === 'writing' && t.live) {
+    html += `<div class="msg"><div class="story-card live"><div class="text">${paras(t.live)}<span class="caret"></span></div></div></div>`;
+  } else if (t.status === 'writing') {
     html += `<div class="msg"><div class="typing"><i></i><i></i><i></i><em>${esc(state.busyText || 'The storyteller is writing')}…</em></div></div>`;
   } else if (t.status === 'error' && !v) {
     html += `<div class="msg"><div class="err-card">The storyteller had a problem: ${esc(t.error)}<div style="margin-top:8px"><button class="soft-btn retry">Try again</button></div></div></div>`;
@@ -1229,7 +1263,7 @@ function turnEl(t, i, isLast) {
       ${v.place ? `<div class="place">📍 ${esc(v.place)}</div>` : ''}
       <div class="text">${paras(v.narrative)}</div>
       ${(v.changes.length || v.events.length) ? `<div class="changes">${v.changes.map(c => `<span>${esc(c)}</span>`).join('')}${v.events.map(e => `<span class="event">⚡ ${esc(e.split('->').pop().trim())}</span>`).join('')}</div>` : ''}
-      ${v.end ? `<div class="secret" style="background:${v.end === 'WIN' ? '#e9f4ec;color:#3f7d4f' : '#f8e9e5;color:#a3442f'}"><b>${v.end === 'WIN' ? '🏆 Victory!' : '💀 Defeat'}</b> ${esc((v.end === 'WIN' ? state.world.victoryText : state.world.defeatText) || (v.end === 'WIN' ? 'You won this story. You can keep playing if you like.' : 'Your adventure ends here. Go back a turn, or keep playing.'))}</div>` : ''}
+      ${v.end ? `<div class="secret" style="background:${v.end === 'WIN' ? '#123524;color:#4ade80' : '#3b1418;color:#f87171'}"><b>${v.end === 'WIN' ? '🏆 Victory!' : '💀 Defeat'}</b> ${esc((v.end === 'WIN' ? state.world.victoryText : state.world.defeatText) || (v.end === 'WIN' ? 'You won this story. You can keep playing if you like.' : 'Your adventure ends here. Go back a turn, or keep playing.'))}</div>` : ''}
       ${state.prefs.storyteller && v.secret ? `<div class="secret">🤫 ${esc(v.secret)}</div>` : ''}
       <div class="card-foot">
         ${isLast && n > 1 ? `<button class="prev">‹</button><span class="ver">${t.v + 1}/${n}</span><button class="next">›</button>` : ''}
@@ -1426,7 +1460,8 @@ function renderSheet() {
     const has = (w.castPics || {})[key];
     return `<button data-castpic="${esc(key)}">📷 ${has ? 'New picture' : 'My picture'}</button>` +
       (g.portraits && g.portraits[key] && !has ? `<button data-castport="${esc(key)}">⤴ Use portrait</button>` : '') +
-      (has ? `<button data-castdel="${esc(key)}">✕ Picture</button>` : '');
+      (has ? `<button data-castdel="${esc(key)}">✕ Picture</button>` : '') +
+      ((g.faceRefs || {})[key === '__hero' ? 'hero' : key] ? `<button data-forgetface="${esc(key)}" title="Pictures keep this face; forget it to get a new one">↺ New face</button>` : '');
   };
   const skills = Object.entries(parseKV(w.skills));
   const track = Object.entries(st.track || {});
@@ -1444,9 +1479,19 @@ function renderSheet() {
     <div class="acts"><button data-portrait="${esc(k)}">🎨 Portrait</button>${castBtns(k)}${sto ? `<button data-edit-look="${esc(k)}">✎ Looks</button>` : ''}</div></div></div>`).join('') : '<p class="muted">No one yet.</p>'}</div>`;
   if (evs.length) h += `<div class="sec"><h4>Events</h4>${evs.map(e => `<p>${st.fired.includes(e.n) ? '✓' : '○'} ${sto || st.fired.includes(e.n) ? esc(e.text) : '<span class="muted">A hidden event</span>'}</p>`).join('')}</div>`;
   if (g.summary) h += `<div class="sec"><h4>Story so far</h4><p>${esc(g.summary)}</p></div>`;
+  // 1.112: the story memory: key facts the storyteller keeps true; filled by the summary step, editable here
+  h += `<div class="sec"><h4>Story memory</h4><p class="muted">Facts the storyteller must keep true (one per line). Stories updates this every few turns; you can change it any time.</p>
+    <textarea id="memory-edit" rows="6" placeholder="- Mara owes you a favour&#10;- You carry the silver key">${esc(g.memory || '')}</textarea>
+    <div class="acts"><button id="memory-save">Save memory</button></div></div>`;
   if (sto && lastV && lastV.secret) h += `<div class="sec"><h4>Secret info</h4><p>${esc(lastV.secret)}</p></div>`;
   $('sheet-body').innerHTML = h;
   $('sheet-body').querySelectorAll('[data-portrait]').forEach(b => { b.onclick = () => paintPortrait(b.dataset.portrait); });
+  if ($('memory-save')) $('memory-save').onclick = () => { g.memory = $('memory-edit').value.trim(); saveGame(g); toast('Story memory saved'); };
+  $('sheet-body').querySelectorAll('[data-forgetface]').forEach(b => { b.onclick = () => {
+    const k = b.dataset.forgetface === '__hero' ? 'hero' : b.dataset.forgetface;
+    if (g.faceRefs) delete g.faceRefs[k];
+    saveGame(g); gcPics(); renderSheet(); toast('The next picture gives a new face');
+  }; });
   $('sheet-body').querySelectorAll('[data-castpic]').forEach(b => {
     b.onclick = async () => {
       const k = b.dataset.castpic;
@@ -1496,6 +1541,7 @@ function openSettings() {
   $('s-per-person').checked = p.per_person !== false;
   $('s-depth-motion').checked = p.depth_motion !== false;
   $('s-keep-layout').checked = p.keep_layout !== false;
+  $('s-face-lock').checked = p.face_lock !== false;
   $('s-hero-pics').value = p.hero_pics || 'auto';
   $('s-same-place').checked = p.same_place !== false;
   $('s-same-place-k').value = p.same_place_strength ?? 0.7;
@@ -1643,6 +1689,7 @@ function saveSettings() {
     per_person: $('s-per-person').checked,
     depth_motion: $('s-depth-motion').checked,
     keep_layout: $('s-keep-layout').checked,
+    face_lock: $('s-face-lock').checked,
     face_all: $('s-face-all').checked, cast_evolve: $('s-cast-evolve').checked, scene_edit: $('s-scene-edit').checked, fast_decode: $('s-fast-decode').checked,
     sdxl_face: $('s-sdxl-face').checked, same_place: $('s-same-place').checked, same_place_strength: Math.max(0.3, Math.min(0.95, parseFloat($('s-same-place-k').value) || 0.7)), cast_insert: $('s-cast-insert').checked, cast_blend: Math.max(0, Math.min(0.8, parseFloat($('s-cast-blend').value) || 0)), cast_blend_mode: $('s-cast-mode').value,
     safety_mode: $('s-safety-mode').value,
@@ -1679,6 +1726,11 @@ function chatMenu() {
     { icon: '🧠', label: 'Story AI', opt: LLM_NAME[currentLlm()], run: llmMenu },
     { icon: '🎨', label: 'Picture settings', run: pictureMenu },
     { icon: '#', label: 'Go to turn…', run: jumpToTurn },
+    g.turns.length > 1 && !state.busy && { icon: '↶', label: 'Undo the last turn', run: async () => {
+      if (await confirmBox('Remove the last turn (your action and what happened)?', 'Undo')) {
+        const last = g.turns[g.turns.length - 1]; rewindTo(g.turns.length - 2);
+        if (last && last.action) { $('action-input').value = last.action; autoGrow($('action-input')); }
+      } } },
     { icon: '⧉', label: 'Save a copy of this story', run: () => { copyGame(g); toast('Copy saved in Stories'); } },
     { icon: '↺', label: 'Restart (new story in this world)', run: async () => { if (await confirmBox('Start this world again? This story stays in your Stories list.', 'Restart')) startGame(w.id); } },
     { icon: '📄', label: 'Download as PDF', run: printPdf },

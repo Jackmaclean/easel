@@ -26,6 +26,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.shadow
 import io.github.xororz.localdream.R
 import kotlin.math.roundToInt
 
@@ -65,33 +69,43 @@ private fun PlateButton(res: Int, text: String, textColor: Color, enabled: Boole
     }
 }
 
-/** Main action: painted gold plate, dark brown text (high contrast). */
-@Composable
-fun EaselGoldButton(text: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) =
-    PlateButton(R.drawable.easel_btn_gold, text, Color(0xFF2A1806), enabled, onClick, modifier)
+// 1.112 "Bright studio": the painted gold and walnut plates and the wooden frame are replaced by clean modern pieces.
 
-/** Second action: painted walnut plate with gold rim, warm white text. */
 @Composable
-fun EaselWoodButton(text: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) =
-    PlateButton(R.drawable.easel_btn_wood, text, Color(0xFFF7EBD6), enabled, onClick, modifier)
-
-/** Wooden picture frame drawn around the content with nine-slice (corners never stretch). */
-@Composable
-fun Modifier.easelFrame(border: Dp = 16.dp): Modifier {
-    val img = ImageBitmap.imageResource(R.drawable.easel_frame)
-    return this.padding(border).drawWithContent {
-        drawContent()
-        val b = border.toPx().roundToInt()
-        val s = 70 // source slice in px (frame + gold line)
-        val W = size.width.roundToInt() + 2 * b; val H = size.height.roundToInt() + 2 * b
-        val ox = -b; val oy = -b
-        val iw = img.width; val ih = img.height
-        fun p(sx: Int, sy: Int, sw: Int, sh: Int, dx: Int, dy: Int, dw: Int, dh: Int) = drawImage(
-            img, IntOffset(sx, sy), IntSize(sw, sh), IntOffset(ox + dx, oy + dy), IntSize(dw, dh), filterQuality = FilterQuality.High,
-        )
-        p(0, 0, s, s, 0, 0, b, b); p(iw - s, 0, s, s, W - b, 0, b, b)
-        p(0, ih - s, s, s, 0, H - b, b, b); p(iw - s, ih - s, s, s, W - b, H - b, b, b)
-        p(s, 0, iw - 2 * s, s, b, 0, W - 2 * b, b); p(s, ih - s, iw - 2 * s, s, b, H - b, W - 2 * b, b)
-        p(0, s, s, ih - 2 * s, 0, b, b, H - 2 * b); p(iw - s, s, s, ih - 2 * s, W - b, b, b, H - 2 * b)
+private fun StudioButton(text: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier, brush: Brush?, fill: Color, textColor: Color, border: Color?) {
+    Box(
+        modifier
+            .height(48.dp)
+            .alpha(if (enabled) 1f else 0.45f)
+            .shadow(if (brush != null && enabled) 6.dp else 0.dp, RoundedCornerShape(24.dp), ambientColor = Color(0xFF1D3FBF), spotColor = Color(0xFF1D3FBF))
+            .clip(RoundedCornerShape(24.dp))
+            .then(if (brush != null) Modifier.background(brush) else Modifier.background(fill))
+            .then(if (border != null) Modifier.border(1.5.dp, border, RoundedCornerShape(24.dp)) else Modifier)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = textColor, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 }
+
+/** Main action: deep blue to indigo, white text. */
+@Composable
+fun EaselGoldButton(text: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) =
+    StudioButton(text, enabled, onClick, modifier, Brush.horizontalGradient(listOf(Color(0xFF1D3FBF), Color(0xFF4F46E5))), Color(0xFF1D3FBF), Color.White, null)
+
+/** Second action: white with a coral edge and coral text. */
+@Composable
+fun EaselWoodButton(text: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) =
+    StudioButton(text, enabled, onClick, modifier, null, Color.White, Color(0xFFE5533F), Color(0xFFFF8A75))
+
+/** The picture's frame: a white card with a soft shadow and rounded corners. */
+@Composable
+fun Modifier.easelFrame(border: Dp = 16.dp): Modifier =
+    this.padding(border / 2)
+        .shadow(10.dp, RoundedCornerShape(18.dp), ambientColor = Color(0xFF1D3FBF), spotColor = Color(0xFF0F172A))
+        .clip(RoundedCornerShape(18.dp))
+        .background(Color.White)
+        .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(18.dp))
+        .padding(border / 2)

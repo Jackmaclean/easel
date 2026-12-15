@@ -50,9 +50,9 @@ import kotlinx.coroutines.withContext
 /** A finished video to show in the app (set by the video makers). */
 object EaselVideoBus { val show = MutableStateFlow<Uri?>(null) }
 
-private val PInk = Color(0xFF1A1410)
-private val PSoft = Color(0xFF4A3F35)
-private val PTeal = Color(0xFF145F74)
+private val PInk = Color(0xFF121826)
+private val PSoft = Color(0xFF4B5565)
+private val PTeal = Color(0xFF1D3FBF)
 
 /** Plays a video in a loop inside Easel, with Share and Open buttons. */
 @Composable
@@ -132,7 +132,7 @@ fun EaselVideosDialog(onClose: () -> Unit) {
                 else -> LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.heightIn(max = 460.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(list) { v ->
-                        Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(Color(0xFFF1E8DA)).clickable { playing = v.uri },
+                        Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(Color(0xFFEEF2FB)).clickable { playing = v.uri },
                             contentAlignment = Alignment.Center) {
                             if (v.thumb != null) Image(v.thumb.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio(1f))
                             Text("▶", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold,
@@ -162,7 +162,7 @@ fun EaselVideosGrid() {
         else -> LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.padding(8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(list) { v ->
-                Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(Color(0xFFF1E8DA)).clickable { playing = v.uri },
+                Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(Color(0xFFEEF2FB)).clickable { playing = v.uri },
                     contentAlignment = Alignment.Center) {
                     if (v.thumb != null) Image(v.thumb.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio(1f))
                     Text("▶", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold,

@@ -176,7 +176,20 @@ object EaselStoryEngine {
      * writing, events[{n,text}]}, state {cast{}, track{}, place}, summary, history [{action, narrative}],
      * action, note, opening.
      */
-    fun turn(c: Context, req: JSONObject): JSONObject {
+    /** 1.112: the story part of a turn that is still being written (for the live text on the page). */
+    fun liveStory(raw: String): String {
+        val out = StringBuilder()
+        for (line0 in raw.lines()) {
+            val line = line0.trim().trim('*').trim()
+            val key = line.substringBefore(':', "").trim().uppercase()
+            if (key in setOf("CHOICES", "SECRET", "FOCUS", "PICTURE", "NEW", "CHANGED", "TRACK", "EVENT", "END")) break
+            if (key == "RESULT" || key == "PLACE") continue
+            out.append(line0).append('\n')
+        }
+        return out.toString().trim()
+    }
+
+    fun turn(c: Context, req: JSONObject, progress: ((String) -> Unit)? = null): JSONObject {
         if (!EaselLlm.ready(c)) throw IllegalStateException("No story AI: none is installed on the phone and the home server is off.")
         val w = req.getJSONObject("world")
         val st = req.optJSONObject("state") ?: JSONObject()
@@ -215,11 +228,13 @@ object EaselStoryEngine {
                 append("CHARACTERS MET:\n")
                 cast.keys().asSequence().take(12).forEach { append("- ").append(it).append(": ").append(cast.optString(it).take(cap(140, 300))).append('\n') }
             }
-            req.optString("summary").takeIf { it.isNotBlank() }?.let { append("\nEARLIER IN THE STORY: ").append(it.take(cap(1200, 2500))).append('\n') }
+            req.optString("summary").takeIf { it.isNotBlank() }?.let { append("\nEARLIER IN THE STORY: ").append(it.take(cap(1200, 3000))).append('\n') }
+            // 1.112: the story memory (key facts kept by the summary step, and edited by the player): must stay true
+            req.optString("memory").takeIf { it.isNotBlank() }?.let { append("STORY MEMORY (these stay true unless the story changes them):\n").append(it.take(cap(900, 2500))).append('\n') }
             val hist = req.optJSONArray("history") ?: JSONArray()
             if (hist.length() > 0) {
                 append("\nLATEST TURNS (latest last):\n")
-                for (i in maxOf(0, hist.length() - 4) until hist.length()) {
+                for (i in maxOf(0, hist.length() - (if (big) 8 else 4)) until hist.length()) {   // 1.112: 8 turns with the home server
                     val t = hist.getJSONObject(i)
                     t.optString("action").takeIf { it.isNotBlank() }?.let { append("Player: ").append(it).append('\n') }
                     append(t.optString("narrative").take(1200)).append("\n\n")
@@ -243,7 +258,8 @@ object EaselStoryEngine {
         }
         val sampling = JSONObject().put("temperature", 0.8).put("top_k", 40).put("penalty", 1.12)
         val tier = "big"   // 1.94: the phone writes stories only with the big story AI (the user: never the small ones)
-        val raw = EaselLlm.chat(c, sys, user, maxTokens = 560, timeoutSec = limit(c, tier, 360), greedy = false, sampling = sampling, tier = tier, slot = 0)
+        val raw = EaselLlm.chat(c, sys, user, maxTokens = 560, timeoutSec = limit(c, tier, 360), greedy = false, sampling = sampling, tier = tier, slot = 0,
+            onText = progress?.let { p -> { txt: String -> liveStory(txt).takeIf { it.isNotBlank() }?.let { p("TEXT:$it") }; Unit } })
             ?: throw IllegalStateException(when {
                 EaselLlm.lastBy.contains("there but gave no answer") -> "The home server is there but gave no answer. Try again."
                 EaselLlm.lastBy.contains("too busy") -> "The home server is too busy to answer, and there is no story AI on the phone. Get the phone story AI in Settings, or try again later."
@@ -315,10 +331,18 @@ object EaselStoryEngine {
 
     /** Summary AI: folds the older turns into a short summary (Infinite Worlds does this every 6 turns from turn 8). */
     fun summarize(c: Context, req: JSONObject): JSONObject {
-        val sys = "Summarize this interactive story so far in under 150 words, in past tense. Keep names, places, " +
+        // 1.112: with the home server, a longer summary plus a list of key facts (the story memory)
+        val big = EaselHome.enabled(c)
+        val sys = if (big) "Summarize this interactive story so far in under 280 words, in past tense. Keep names, places, " +
+            "promises, enemies, items and open goals. Then list the key facts that must stay true from now on: who knows what, " +
+            "what the player carries, injuries, relationships and how characters feel about the player, promises and debts, " +
+            "what is locked, lost or destroyed. Update the KEY FACTS SO FAR (remove what is no longer true, keep what still is). " +
+            "At most 15 facts, one short line each.\nAnswer in exactly this form:\nSUMMARY: <the summary>\nFACTS:\n- <fact>\n- <fact>"
+            else "Summarize this interactive story so far in under 150 words, in past tense. Keep names, places, " +
             "promises, enemies, items and open goals. Output only the summary."
         val user = buildString {
             req.optString("summary").takeIf { it.isNotBlank() }?.let { append("SUMMARY SO FAR: ").append(it).append("\n\n") }
+            if (big) req.optString("memory").takeIf { it.isNotBlank() }?.let { append("KEY FACTS SO FAR:\n").append(it).append("\n\n") }
             val t = req.optJSONArray("turns") ?: JSONArray()
             for (i in 0 until t.length()) {
                 val o = t.getJSONObject(i)
@@ -327,9 +351,15 @@ object EaselStoryEngine {
             }
         }
         val tier = "big"   // 1.94: the phone writes stories only with the big story AI (the user: never the small ones)
-        val s = EaselLlm.chat(c, sys, user.take(6000), maxTokens = 260, timeoutSec = limit(c, tier, 240), tier = tier)
+        val s = EaselLlm.chat(c, sys, user.take(if (big) 14000 else 6000), maxTokens = if (big) 700 else 260, timeoutSec = limit(c, tier, 240), tier = tier)
             ?: throw IllegalStateException("The summary did not finish.")
-        return JSONObject().put("summary", s.trim())
+        if (big && s.contains("FACTS:")) {
+            val sum = s.substringBefore("FACTS:").replace(Regex("^\\s*SUMMARY:\\s*"), "").trim()
+            val facts = s.substringAfter("FACTS:").lines().map { it.trim() }.filter { it.startsWith("-") || it.startsWith("•") }
+                .map { "- " + it.trimStart('-', '•', ' ') }.take(15).joinToString("\n")
+            return JSONObject().put("summary", sum.ifBlank { s.trim() }).put("memory", facts)
+        }
+        return JSONObject().put("summary", s.trim().removePrefix("SUMMARY:").trim())
     }
 
     /** World Toolkit: fills in a world from a title and a short idea. */
@@ -718,6 +748,8 @@ object EaselStoryEngine {
             .filter { it.isNotBlank() }.joinToString(", ")
         val started = System.currentTimeMillis()
         var peopleBoxes: List<List<Float>> = emptyList()
+        val faceRefsNew = JSONObject()   // 1.112: faces saved from this picture as the reference for later pictures (name -> file)
+        val placed = LinkedHashMap<String, android.graphics.RectF>()   // 1.112: person box of each named character
         var editNote = ""
         val img: Bitmap = EaselEngine.use(EaselEngine.STORIES) {
             progress("Loading ${plan.modelName}")
@@ -902,6 +934,7 @@ object EaselStoryEngine {
                         for (i in 0 until n) {
                             if (cancelled) break
                             val pr = found[i]; val name = order[i]
+                            placed[name] = android.graphics.RectF(pr.box[0], pr.box[1], pr.box[2], pr.box[3])
                             val look = who[name].orEmpty().replace(Regex("^\\s*looks?\\s*[:=]\\s*", RegexOption.IGNORE_CASE), "").split(' ').take(24).joinToString(" ").trimEnd(',', '.')
                             val bw = pr.box[2] - pr.box[0]; val bh = pr.box[3] - pr.box[1]
                             val side = (maxOf(bw, bh) * 1.12f).toInt().coerceIn(96, minOf(img.width, img.height))
@@ -925,6 +958,60 @@ object EaselStoryEngine {
                     }
                 }
             }.onFailure { android.util.Log.w("EaselStory", "per-person pass failed: ${it.message}") }
+            // 1.112: Same faces. A character with a reference face (its portrait, or the first clear face Stories saw of it)
+            // gets that face put in, then a light repaint over it so light and edges match. A character without one gives
+            // this picture's face as its reference. Settings: face_lock (on), face_lock_strength (0.3).
+            val lockedBoxes = ArrayList<android.graphics.Rect>()
+            if (isSdxl && preEdited == null && !cancelled && set.optBoolean("face_lock", true)) runCatching {
+                val refs = req.optJSONObject("faces") ?: JSONObject()
+                if (placed.isEmpty()) {
+                    val (who, _) = pickPeople(w, tags, req.optString("focus"))
+                    if (who.size == 1) {
+                        val big = withContext(Dispatchers.IO) { io.github.xororz.localdream.data.EaselPose.find(c, backend, img) }
+                            .filter { (it.box[3] - it.box[1]) > img.height * 0.25f }.maxByOrNull { (it.box[2] - it.box[0]) * (it.box[3] - it.box[1]) }
+                        if (big != null) placed[who.keys.first()] = android.graphics.RectF(big.box[0], big.box[1], big.box[2], big.box[3])
+                    }
+                }
+                if (placed.isNotEmpty()) {
+                    val faces = EaselTools.findFaces(img, 6)
+                    val key0 = w.optString("style")
+                    val ov0 = set.optJSONObject("styles")?.optJSONObject(key0) ?: w.optJSONObject("style_overrides")?.optJSONObject(key0)
+                    val (ft, fn) = facePrompt(prompt, ov0?.optString("words")?.takeIf { ov0.has("words") } ?: STYLES[key0] ?: "", negative)
+                    val oval = EaselTools.ovalMask(width, height, 0.55f, 0.97f)
+                    for ((who, pb) in placed.entries.take(2)) {
+                        if (cancelled) break
+                        val f = faces.filter { it.cx in pb.left..pb.right && it.cy in pb.top..(pb.top + pb.height() * 0.6f) }.maxByOrNull { it.eyes } ?: continue
+                        val box = EaselTools.faceBoxAspect(f, img.width, img.height)
+                        if (box.width() < 64) continue
+                        val refFile = refs.optString(who)
+                        val ref = refFile.takeIf { it.isNotBlank() }?.let { android.graphics.BitmapFactory.decodeFile(File(picsDir(c), File(it).name).absolutePath) }
+                        if (ref == null) {
+                            // no reference yet: keep this face (a little wider than the box) for the next pictures
+                            if (box.width() >= 96) runCatching {
+                                val fb = EaselTools.faceBox(f, img.width, img.height)
+                                val fname = req.optString("file").replace(Regex("[^A-Za-z0-9_-]"), "_") + "_face_" + who.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".png"
+                                FileOutputStream(File(picsDir(c), fname)).use { EaselTools.crop(img, fb).compress(Bitmap.CompressFormat.PNG, 100, it) }
+                                faceRefsNew.put(who, fname)
+                            }
+                            continue
+                        }
+                        val rf = EaselTools.findFaces(ref, 2).maxByOrNull { it.eyes } ?: continue
+                        progress("Keeping " + (if (who == "hero") "your character's" else "$who's") + " face")
+                        // the reference face, cut to the same shape as the target box, put in with colours matched
+                        val rb = EaselTools.faceBoxAspect(rf, ref.width, ref.height)
+                        img = EaselTools.pasteFace(img, EaselTools.crop(ref, rb), box)
+                        // light repaint so the face sits in the picture (light, edges, style)
+                        val cropB = EaselTools.crop(img, box)
+                        val up = Bitmap.createScaledBitmap(if (maxOf(cropB.width, cropB.height) >= width * 0.6f) cropB
+                            else runCatching { EaselTools.upscale(c, backend, cropB) }.getOrNull() ?: cropB, width, height, true)
+                        val fixed = EaselTools.decodeB64(gen(request(ft, seed).put("negative_prompt", fn).put("image", EaselTools.pngB64(up))
+                            .put("mask", EaselTools.pngB64(oval)).put("soft_inpaint", true)
+                            .put("denoise_strength", set.optDouble("face_lock_strength", 0.3).coerceIn(0.1, 0.7)), "Face").getString("image"))
+                        img = EaselTools.pasteFace(img, fixed, box)
+                        lockedBoxes.add(box)
+                    }
+                }
+            }.onFailure { android.util.Log.w("EaselStory", "face lock skipped: ${it.message}") }
             // Face fix, same as Easel's Create screen: find faces (or, when a face is too broken to be found,
             // the heads of people), sharpen the crop with the upscaler, and repaint only an oval over the face
             // with a face-only prompt. SDXL draws faces well at 1024 and a second SDXL pass costs minutes: skipped there.
@@ -945,6 +1032,7 @@ object EaselStoryEngine {
                     .filter { it.width() <= img.width * 0.7f }
                     .ifEmpty { headBoxes(c, img, width, height) }
                     .filter { !isSdxl || set.optBoolean("face_all", false) || it.width() <= img.width * 0.3f }
+                    .filter { b -> lockedBoxes.none { android.graphics.Rect.intersects(it, b) } }
                     .let { if (isSdxl) it.take(1) else it }
                 for (box in boxes) {
                     if (cancelled) break
@@ -1048,6 +1136,7 @@ object EaselStoryEngine {
                 pickPeople(w, tags, req.optString("focus")).first.keys.map { if (it == "hero") heroName ?: "You" else it }
             }.getOrElse { emptyList() }))
             .put("note", editNote)
+            .put("face_refs", faceRefsNew)
     }
 
     /** 1.96: depth map of a picture (gray PNG, near = bright) saved in the pictures folder; returns its file name. */

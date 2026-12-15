@@ -81,7 +81,7 @@ import kotlinx.coroutines.launch
 /** One brush stroke in image pixels. */
 private class FixStroke(val radius: Float) { val points = mutableStateListOf<Offset>() }
 
-private val FTeal = Color(0xFF145F74)
+private val FTeal = Color(0xFF1D3FBF)
 
 /**
  * Fix a spot: rub over the bad area, say what should be there, repaint.
@@ -187,15 +187,15 @@ fun EaselFixDialog(
         }
 
         Column(
-            Modifier.fillMaxSize().background(Color(0xFFF1E8DA)).statusBarsPadding().navigationBarsPadding().imePadding(),
+            Modifier.fillMaxSize().background(Color(0xFFEEF2FB)).statusBarsPadding().navigationBarsPadding().imePadding(),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
-                IconButton(onClick = onClose, enabled = !busy) { Icon(Icons.Default.Close, "Close", tint = Color(0xFF1A1410)) }
-                Text(if (keepMode) "Keep these parts" else "Fix a spot", color = Color(0xFF1A1410), fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                IconButton(onClick = onClose, enabled = !busy) { Icon(Icons.Default.Close, "Close", tint = Color(0xFF121826)) }
+                Text(if (keepMode) "Keep these parts" else "Fix a spot", color = Color(0xFF121826), fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 TextButton(onClick = { if (strokes.isNotEmpty()) strokes.removeAt(strokes.lastIndex) }, enabled = strokes.isNotEmpty() && !busy) {
-                    Icon(Icons.AutoMirrored.Filled.Undo, null, tint = Color(0xFF1A1410)); Spacer(Modifier.width(4.dp)); Text("Stroke", color = Color(0xFF1A1410))
+                    Icon(Icons.AutoMirrored.Filled.Undo, null, tint = Color(0xFF121826)); Spacer(Modifier.width(4.dp)); Text("Stroke", color = Color(0xFF121826))
                 }
-                TextButton(onClick = { strokes.clear(); existing = null; taps.clear(); samMask = null }, enabled = (strokes.isNotEmpty() || existing != null || samMask != null) && !busy) { Text("Clear", color = Color(0xFF1A1410)) }
+                TextButton(onClick = { strokes.clear(); existing = null; taps.clear(); samMask = null }, enabled = (strokes.isNotEmpty() || existing != null || samMask != null) && !busy) { Text("Clear", color = Color(0xFF121826)) }
             }
 
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState(), enabled = true)) {
@@ -279,16 +279,16 @@ fun EaselFixDialog(
 
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Zoom ${(zoom * 100).roundToInt()}%", color = Color(0xFF1A1410), fontSize = 14.sp)
-                        OutlinedButton(onClick = { zoomAt(zoom / 1.5f) }, enabled = zoom > 1f) { Text("−", color = Color(0xFF1A1410)) }
-                        OutlinedButton(onClick = { zoomAt(zoom * 1.5f) }, enabled = zoom < 6f) { Text("+", color = Color(0xFF1A1410)) }
-                        TextButton(onClick = { zoom = 1f; pan = Offset.Zero }, enabled = zoom > 1f) { Text("Fit", color = Color(0xFF145F74)) }
+                        Text("Zoom ${(zoom * 100).roundToInt()}%", color = Color(0xFF121826), fontSize = 14.sp)
+                        OutlinedButton(onClick = { zoomAt(zoom / 1.5f) }, enabled = zoom > 1f) { Text("−", color = Color(0xFF121826)) }
+                        OutlinedButton(onClick = { zoomAt(zoom * 1.5f) }, enabled = zoom < 6f) { Text("+", color = Color(0xFF121826)) }
+                        TextButton(onClick = { zoom = 1f; pan = Offset.Zero }, enabled = zoom > 1f) { Text("Fit", color = Color(0xFF1D3FBF)) }
                     }
-                    Text("Pinch with two fingers to zoom in. Move with two fingers. One finger paints or taps.", color = Color(0xFF4A3F35), fontSize = 12.sp)
+                    Text("Pinch with two fingers to zoom in. Move with two fingers. One finger paints or taps.", color = Color(0xFF4B5565), fontSize = 12.sp)
                     Text(
                         message ?: if (keepMode) "Paint the parts that must stay exactly as they are: a person, the background, a sign. Everything else gets repainted."
                         else "Rub over the bad part: a hand, eyes, an extra finger, a strange object. Cover it fully, with a little margin.",
-                        color = Color(0xFF4A3F35), fontSize = 13.sp,
+                        color = Color(0xFF4B5565), fontSize = 13.sp,
                     )
                     if (onTapSelect != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = tapMode, onClick = { tapMode = true }, label = { Text("Tap to select") })
@@ -297,10 +297,10 @@ fun EaselFixDialog(
                     }
                     if (tapMode && onTapSelect != null) Text(
                         selectMsg ?: if (selecting) "Selecting…" else if (taps.isEmpty()) "Tap a person or object. Tap more spots to add to it, or switch to Taking away to remove parts." else "Selected. Tap more to adjust, or use Brush to touch up.",
-                        color = Color(0xFF145F74), fontSize = 13.sp,
+                        color = Color(0xFF1D3FBF), fontSize = 13.sp,
                     )
                     if (!tapMode || onTapSelect == null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Brush", color = Color(0xFF1A1410), fontSize = 14.sp)
+                        Text("Brush", color = Color(0xFF121826), fontSize = 14.sp)
                         listOf("Small", "Medium", "Large").forEachIndexed { i, l ->
                             FilterChip(selected = brush == i, onClick = { brush = i }, label = { Text(l) })
                         }
@@ -311,18 +311,18 @@ fun EaselFixDialog(
                         label = { Text("What should be here? (blank = your prompt)") },
                         placeholder = { Text("hand holding a cup, five fingers") },
                         colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color(0xFF1A1410), unfocusedTextColor = Color(0xFF1A1410),
-                            focusedLabelColor = Color(0xFF145F74), unfocusedLabelColor = Color(0xFF4A3F35),
-                            unfocusedBorderColor = Color(0xFFB9A992), focusedBorderColor = Color(0xFF145F74),
-                            unfocusedPlaceholderColor = Color(0xFF6B5E50), focusedPlaceholderColor = Color(0xFF6B5E50),
+                            focusedTextColor = Color(0xFF121826), unfocusedTextColor = Color(0xFF121826),
+                            focusedLabelColor = Color(0xFF1D3FBF), unfocusedLabelColor = Color(0xFF4B5565),
+                            unfocusedBorderColor = Color(0xFF94A3B8), focusedBorderColor = Color(0xFF1D3FBF),
+                            unfocusedPlaceholderColor = Color(0xFF64748B), focusedPlaceholderColor = Color(0xFF64748B),
                         ),
                     )
                     if (!keepMode) Column {
                         Row {
-                            Text("How much to change", color = Color(0xFF1A1410), fontSize = 14.sp, modifier = Modifier.weight(1f))
+                            Text("How much to change", color = Color(0xFF121826), fontSize = 14.sp, modifier = Modifier.weight(1f))
                             Text(
                                 when { strength < 0.6f -> "A little"; strength < 0.85f -> "Medium"; else -> "Redraw" },
-                                color = Color(0xFF145F74), fontSize = 14.sp,
+                                color = Color(0xFF1D3FBF), fontSize = 14.sp,
                             )
                         }
                         Slider(value = strength, onValueChange = { strength = it }, valueRange = 0.4f..1f)
@@ -333,7 +333,7 @@ fun EaselFixDialog(
             // ---- actions
             val hasMarks = strokes.isNotEmpty() || samMask != null || existing != null
             if (!keepMode) Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth().background(Color(0xFFFFFFFF)).padding(horizontal = 8.dp)) {
-                val on = Color(0xFF145F74); val off = Color(0x664A3F35)
+                val on = Color(0xFF1D3FBF); val off = Color(0x664A3F35)
                 TextButton(onClick = onUndo, enabled = canUndo && !busy) { Text("↶ Undo", color = if (canUndo && !busy) on else off, fontWeight = FontWeight.SemiBold) }
                 TextButton(onClick = onRedo, enabled = canRedo && !busy) { Text("↷ Redo", color = if (canRedo && !busy) on else off, fontWeight = FontWeight.SemiBold) }
                 TextButton(onClick = onRetry, enabled = canRetry && !busy) { Text("Try again", color = if (canRetry && !busy) on else off, fontWeight = FontWeight.SemiBold) }
@@ -343,7 +343,7 @@ fun EaselFixDialog(
                     onClick = { onRemove(buildMask()); strokes.clear(); taps.clear(); samMask = null; existing = null },
                     enabled = hasMarks && !busy,
                     modifier = Modifier.height(48.dp),
-                ) { Text("Remove", color = if (hasMarks && !busy) Color(0xFF1A1410) else Color(0x664A3F35)) }
+                ) { Text("Remove", color = if (hasMarks && !busy) Color(0xFF121826) else Color(0x664A3F35)) }
                 Button(
                     onClick = { onRepaint(buildMask(), text.trim(), strength); strokes.clear(); taps.clear(); samMask = null; if (!keepMode) existing = null },
                     enabled = (hasMarks || keepMode) && !busy,

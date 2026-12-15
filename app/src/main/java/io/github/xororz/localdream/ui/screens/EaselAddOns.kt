@@ -66,7 +66,7 @@ private fun installingName(status: String?, busy: Boolean): String? =
 @Composable
 fun EaselAddOns() {
     val context = LocalContext.current
-    val ink = Color(0xFF1A1410); val soft = Color(0xFF4A3F35); val teal = Color(0xFF145F74)
+    val ink = Color(0xFF121826); val soft = Color(0xFF4B5565); val teal = Color(0xFF1D3FBF)
     val busy by EaselAddOnJob.busy.collectAsState()
     val status by EaselAddOnJob.status.collectAsState()
     val tick by EaselAddOnJob.tick.collectAsState()
@@ -79,7 +79,7 @@ fun EaselAddOns() {
     fun row(title: String, desc: String, size: String, installed: Boolean, installing: Boolean, line: String?, enabled: Boolean, onInstall: () -> Unit) {
         Column(
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (installing) Color(0xFFE3F0F3) else Color.White).padding(12.dp),
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (installing) Color(0xFFE8EEFF) else Color.White).padding(12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -87,7 +87,7 @@ fun EaselAddOns() {
                     Text(desc, color = soft, fontSize = 12.sp)
                     Text(
                         when { installed -> "✓ Installed"; installing -> "Installing…"; else -> "Needs download ($size)" },
-                        color = if (installed) Color(0xFF2E7D32) else if (installing) teal else Color(0xFF8A5A00), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                        color = if (installed) Color(0xFF2E7D32) else if (installing) teal else Color(0xFFC2410C), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                     )
                 }
                 if (!installed && !installing) TextButton(onClick = {

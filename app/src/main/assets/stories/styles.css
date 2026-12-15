@@ -1,20 +1,23 @@
 :root {
-  --bg: #f7f4ee;
-  --card: #ffffff;
-  --ink: #23201b;
-  --muted: #7b7366;
-  --line: #e7e0d3;
-  --accent: #b9832b;
-  --accent-dark: #93661c;
-  --accent-soft: #f7ecd6;
-  --me: #fdf0d8;
-  --me-line: #efd7a8;
-  --blue: #3c6a8a;
-  --ok: #3f7d4f;
-  --bad: #a3442f;
+  /* 1.112 "Cosmic": deep navy and violet, star field, cyan accents (Stories is dark; Easel stays light) */
+  color-scheme: dark;
+  --bg: #0b1026;
+  --card: #151b3d;
+  --ink: #e6e9ff;
+  --muted: #9aa3d0;
+  --line: #2a3263;
+  --accent: #22d3ee;
+  --accent-dark: #67e8f9;
+  --accent-soft: #16294a;
+  --me: #2a1f5c;
+  --me-line: #4b3a9c;
+  --blue: #8fb3ff;
+  --ok: #4ade80;
+  --bad: #f87171;
+  --violet: #a78bfa;
   --serif: Georgia, "Noto Serif", "Times New Roman", serif;
   --sans: system-ui, -apple-system, Roboto, "Segoe UI", sans-serif;
-  --shadow: 0 1px 3px rgba(60, 45, 20, .08), 0 2px 10px rgba(60, 45, 20, .05);
+  --shadow: 0 1px 3px rgba(0, 0, 0, .35), 0 4px 18px rgba(20, 10, 60, .35);
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: var(--sans); overflow: hidden; }
@@ -284,3 +287,29 @@ body.has-painting .home-main, body.has-painting .feed { padding-top: 62px; }
 
 /* 1.92: who or what the story picture shows */
 .pic-cap { font-size: 13px; color: #7a6a52; padding: 6px 4px 0; }
+
+/* 1.112: live text while the storyteller writes */
+.story-card.live .text { opacity: .92; }
+.caret { display: inline-block; width: 8px; height: 1em; margin-left: 2px; vertical-align: -2px; background: currentColor; animation: caretBlink 1s steps(2) infinite; }
+@keyframes caretBlink { 50% { opacity: 0; } }
+#memory-edit { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; border-radius: 10px; }
+
+/* ---- 1.112 Cosmic theme: star field background and dark versions of the fixed light colours ---- */
+html, body { background: #070b1d url("cosmos.jpg") center / cover fixed; }
+.screen { background: linear-gradient(180deg, rgba(8, 12, 32, .72), rgba(8, 12, 32, .86)), url("cosmos.jpg") center / cover; }
+.topbar, .chatbar { background: rgba(21, 27, 61, .92); backdrop-filter: blur(8px); }
+.pill-btn, .round-btn.send, .fab { color: #04121f; background: linear-gradient(135deg, #22d3ee, #818cf8); }
+.pill-btn:disabled, .round-btn.send:disabled { background: #2a3263; color: #6b74a8; }
+.fab { box-shadow: 0 4px 18px rgba(34, 211, 238, .35); }
+.avatar, .world-tile .cover, .ws-cover { background: linear-gradient(135deg, #3b2a85, #0e7490); }
+.story-card .secret, .story-card .changes span.event, .director { background: #1b2550; color: var(--blue); }
+.round-btn.ghost.on { background: #233063; }
+.toast { background: #e6e9ff; color: #0b1026; }
+.castrow .avatar { background: #1b2550; }
+.pic-cap { color: var(--muted); }
+input, textarea, select { background: #0f1533; color: var(--ink); border: 1px solid var(--line); }
+input::placeholder, textarea::placeholder { color: #6b74a8; }
+.story-card { background: rgba(21, 27, 61, .94); border-color: var(--line); }
+.bubble-me { background: var(--me); border-color: var(--me-line); color: var(--ink); }
+.brand { color: var(--accent-dark); text-shadow: 0 0 12px rgba(34, 211, 238, .35); }
+a { color: var(--accent-dark); }

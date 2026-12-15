@@ -174,13 +174,13 @@ private data class WordPlan(
     val img: Bitmap, val edit: io.github.xororz.localdream.data.EaselWords.Edit, val mask: Bitmap, val text: String,
 )
 
-private val SCream = Color(0xFFFAF4EA)
-private val SInk = Color(0xFF1A1410)
-private val SInkSoft = Color(0xFF4A3F35)
-private val SLine = Color(0xFFD6C8B3)
-private val STeal = Color(0xFF145F74)
+private val SCream = Color(0xFFF6F8FC)
+private val SInk = Color(0xFF121826)
+private val SInkSoft = Color(0xFF4B5565)
+private val SLine = Color(0xFFE2E8F0)
+private val STeal = Color(0xFF1D3FBF)
 private val SCard = Color(0xFFFFFFFF)
-private val SWood = Color(0xFFF1E8DA)
+private val SWood = Color(0xFFEEF2FB)
 
 private data class StudioSize(val label: String, val w: Int, val h: Int)
 private val SIZES = listOf(
@@ -1539,7 +1539,7 @@ pictureForeign = true
                             Text(t.name + if (ok) "  ✓" else "", fontWeight = FontWeight.SemiBold, color = SInk)
                             Text(t.what, fontSize = 12.sp, color = SInkSoft)
                             val now = controlInstalling && controlStatus?.contains(t.name) == true
-                            if (!ok) Text(if (now) "Installing…" else "Needs download (~720 MB)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (now) STeal else Color(0xFF8A5A00))
+                            if (!ok) Text(if (now) "Installing…" else "Needs download (~720 MB)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (now) STeal else Color(0xFFC2410C))
                             if (now) {
                                 val f = easelInstallFraction(controlStatus)
                                 if (f != null) LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth(), color = STeal)
@@ -1730,7 +1730,7 @@ pictureForeign = true
                         kitResults.forEach { (name, bmp) ->
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.size(if (name in setOf("Button", "Banner", "Bar")) 150.dp else 96.dp, 96.dp)
-                                    .clip(RoundedCornerShape(10.dp)).background(Color(0xFFE9DFD0)).clickable { viewing = bmp }) {
+                                    .clip(RoundedCornerShape(10.dp)).background(Color(0xFFEEF2FB)).clickable { viewing = bmp }) {
                                     Image(bmp.asImageBitmap(), name, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(4.dp))
                                     if (name == "Button" || name == "Banner") Text(label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp,
                                         style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.Black, androidx.compose.ui.geometry.Offset(0f, 2f), 4f)))
@@ -1890,7 +1890,7 @@ pictureForeign = true
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(if (plan.byModel) "Planned by the language helper. Check the words; you can change them." else "Planned by the rule reader.", fontSize = 12.sp, color = SInkSoft)
-                    if (plan.note.isNotBlank()) Text(plan.note, fontSize = 12.sp, color = Color(0xFF8A5A00))
+                    if (plan.note.isNotBlank()) Text(plan.note, fontSize = 12.sp, color = Color(0xFFC2410C))
                     edits.forEachIndexed { i, st ->
                         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1988,7 +1988,7 @@ pictureForeign = true
                         placeholder = { Text(if (e.asksFill) "plain t-shirt, bare shoulders, short hair…" else "red dress") },
                         colors = easelFieldColors(), modifier = Modifier.fillMaxWidth(),
                     )
-                    if (inpaintModels.isEmpty() && !isXl) Text("No inpainting model installed, so the edges may change a little. Import one (for example Realistic Vision Inpainting) for cleaner edits.", fontSize = 12.sp, color = Color(0xFF8A5A00))
+                    if (inpaintModels.isEmpty() && !isXl) Text("No inpainting model installed, so the edges may change a little. Import one (for example Realistic Vision Inpainting) for cleaner edits.", fontSize = 12.sp, color = Color(0xFFC2410C))
                 }
             },
             confirmButton = {
@@ -2041,7 +2041,7 @@ pictureForeign = true
                 if (isXl) repo.models.filter { it.isDownloaded && it.id != modelId && !EaselModels.isInpaint(context, it.id) && runCatching { EaselModels.isSdxl(context, it.id) }.getOrDefault(false) }
                     .forEach { m -> opt(m.id, m.name, "Always use this model for edits") }
                 inpaintModels.forEach { m -> opt(m.id, m.name, "Inpainting model") }
-                if (inpaintModels.isEmpty() && !isXl) Text("Import an inpainting model in Models (for example Realistic Vision V6 Inpainting).", fontSize = 12.sp, color = Color(0xFF8A5A00))
+                if (inpaintModels.isEmpty() && !isXl) Text("Import an inpainting model in Models (for example Realistic Vision V6 Inpainting).", fontSize = 12.sp, color = Color(0xFFC2410C))
             }
         }
     }
@@ -2104,7 +2104,7 @@ pictureForeign = true
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.fillMaxWidth().easelFrame(14.dp).aspectRatio(size.w / size.h.toFloat())
-                    .background(Color(0xFFF1E8DA)),
+                    .background(Color(0xFFEEF2FB)),
             ) {
                 val shown = if (running) (preview ?: result) else (result ?: if (mode != EaselMode.CREATE) source else null)
                 if (shown != null) {
@@ -2251,7 +2251,7 @@ pictureForeign = true
                             }
                         }
                         if (inpaintModels.isEmpty() && !isXl) Text("No inpainting model installed. Repairs work, but the area around them can change. Import one (for example Realistic Vision V6 Inpainting) in Models for clean edits.",
-                            fontSize = 12.sp, color = Color(0xFF8A5A00))
+                            fontSize = 12.sp, color = Color(0xFFC2410C))
                     }
                     EaselMode.VIDEO -> {}
                 }
@@ -2621,7 +2621,7 @@ internal fun easelFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedTextColor = SInk, unfocusedTextColor = SInk, disabledTextColor = SInkSoft,
     focusedPlaceholderColor = SInkSoft, unfocusedPlaceholderColor = SInkSoft,
     focusedLabelColor = STeal, unfocusedLabelColor = SInkSoft,
-    focusedBorderColor = STeal, unfocusedBorderColor = Color(0xFFB9A992),
+    focusedBorderColor = STeal, unfocusedBorderColor = Color(0xFF94A3B8),
     cursorColor = STeal,
 )
 
@@ -2637,12 +2637,12 @@ fun EaselToolGrid(tools: List<EaselTool>) {
                 row.forEach { t ->
                     Column(
                         Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
-                            .background(if (t.selected) Color(0xFFE3F0F3) else Color.White)
-                            .border(if (t.selected) 2.dp else 1.dp, if (t.selected) Color(0xFF145F74) else Color(0xFFD6C8B3), RoundedCornerShape(14.dp))
+                            .background(if (t.selected) Color(0xFFE8EEFF) else Color.White)
+                            .border(if (t.selected) 2.dp else 1.dp, if (t.selected) Color(0xFF1D3FBF) else Color(0xFFE2E8F0), RoundedCornerShape(14.dp))
                             .clickable(enabled = t.enabled) { t.onClick() }.padding(12.dp),
                     ) {
-                        Text(t.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = if (t.enabled) Color(0xFF1A1410) else Color(0x661A1410))
-                        Text(t.desc, fontSize = 12.sp, lineHeight = 15.sp, color = if (t.enabled) Color(0xFF4A3F35) else Color(0x554A3F35))
+                        Text(t.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = if (t.enabled) Color(0xFF121826) else Color(0x661A1410))
+                        Text(t.desc, fontSize = 12.sp, lineHeight = 15.sp, color = if (t.enabled) Color(0xFF4B5565) else Color(0x554A3F35))
                     }
                 }
                 if (row.size == 1) Spacer(Modifier.weight(1f))

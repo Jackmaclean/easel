@@ -40,10 +40,10 @@ import androidx.compose.ui.unit.sp
 import io.github.xororz.localdream.data.EaselCards
 import kotlin.math.roundToInt
 
-private val CInk = Color(0xFF1A1410)
-private val CSoft = Color(0xFF4A3F35)
-private val CTeal = Color(0xFF145F74)
-private val CCream = Color(0xFFFAF4EA)
+private val CInk = Color(0xFF121826)
+private val CSoft = Color(0xFF4B5565)
+private val CTeal = Color(0xFF1D3FBF)
+private val CCream = Color(0xFFF6F8FC)
 
 /** Edit the Auto card of one model or LoRA. */
 @OptIn(ExperimentalLayoutApi::class)

@@ -158,7 +158,7 @@ object EaselLlm {
     fun isEngineNoise(line: String) = NOISE.containsMatchIn(line)
 
     fun chat(c: Context, system: String, user: String, maxTokens: Int = 200, timeoutSec: Long = 180, greedy: Boolean = true,
-             sampling: JSONObject? = null, tier: String? = null, slot: Int = 1): String? {
+             sampling: JSONObject? = null, tier: String? = null, slot: Int = 1, onText: ((String) -> Unit)? = null): String? {
         if (user.isBlank()) return null
         // 1.56: the home server (the user's computer) first; the phone's own model is the fallback
         // 1.83: the home server is the default. The phone's own model is used only when the home server is not detected.
@@ -169,7 +169,7 @@ object EaselLlm {
         if (EaselHome.enabled(c)) {
             if (EaselHome.busy()) why = "home server too busy, skipped for ${EaselHome.busyMinutesLeft()} more minutes"
             else if (EaselHome.detect(c)) {
-                EaselHome.chat(c, system, user, maxTokens, timeoutSec, greedy, sampling, slot)?.let { lastBy = "home server"; return it }
+                EaselHome.chat(c, system, user, maxTokens, timeoutSec, greedy, sampling, slot, onText)?.let { lastBy = "home server"; return it }
                 if (!EaselHome.busy()) { lastBy = "nobody (the home server is there but gave no answer)"; return null }
                 why = "home server too busy, skipped for ${EaselHome.busyMinutesLeft()} minutes"
             } else why = "home server not detected"

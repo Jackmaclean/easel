@@ -82,7 +82,7 @@ fun EaselMixDialog(onClose: () -> Unit) {
     val running by EaselMixJob.running.collectAsState()
     val status by EaselMixJob.status.collectAsState()
     val progress by EaselMixJob.progress.collectAsState()
-    val ink = Color(0xFF1A1410); val soft = Color(0xFF4A3F35); val teal = Color(0xFF145F74)
+    val ink = Color(0xFF121826); val soft = Color(0xFF4B5565); val teal = Color(0xFF1D3FBF)
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && picked.size < 3) {

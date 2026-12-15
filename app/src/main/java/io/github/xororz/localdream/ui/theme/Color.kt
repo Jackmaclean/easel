@@ -3,19 +3,19 @@ package io.github.xororz.localdream.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // ---------------- Light ----------------
-val LightPrimary = Color(0xFF5A4FCF)
+val LightPrimary = Color(0xFF1D3FBF)
 val LightOnPrimary = Color(0xFFFFFFFF)
-val LightPrimaryContainer = Color(0xFFE4DEFF)
-val LightOnPrimaryContainer = Color(0xFF16005C)
+val LightPrimaryContainer = Color(0xFFDCE4FF)
+val LightOnPrimaryContainer = Color(0xFF0A1B5C)
 
-val LightSecondary = Color(0xFF5F5C71)
+val LightSecondary = Color(0xFFE5533F)
 val LightOnSecondary = Color(0xFFFFFFFF)
-val LightSecondaryContainer = Color(0xFFE5DFF9)
-val LightOnSecondaryContainer = Color(0xFF1B1830)
+val LightSecondaryContainer = Color(0xFFFFE3DC)
+val LightOnSecondaryContainer = Color(0xFF4A120A)
 
-val LightTertiary = Color(0xFF7C5263)
+val LightTertiary = Color(0xFFB7791F)
 val LightOnTertiary = Color(0xFFFFFFFF)
-val LightTertiaryContainer = Color(0xFFFFD8E5)
+val LightTertiaryContainer = Color(0xFFFFF0CC)
 val LightOnTertiaryContainer = Color(0xFF301120)
 
 val LightError = Color(0xFFBA1A1A)
@@ -23,27 +23,27 @@ val LightOnError = Color(0xFFFFFFFF)
 val LightErrorContainer = Color(0xFFFFDAD6)
 val LightOnErrorContainer = Color(0xFF410002)
 
-val LightBackground = Color(0xFFFBF8FF)
-val LightOnBackground = Color(0xFF1C1B22)
-val LightSurface = Color(0xFFFBF8FF)
-val LightOnSurface = Color(0xFF1C1B22)
-val LightSurfaceVariant = Color(0xFFE4E0EC)
-val LightOnSurfaceVariant = Color(0xFF46464F)
+val LightBackground = Color(0xFFF6F8FC)
+val LightOnBackground = Color(0xFF121826)
+val LightSurface = Color(0xFFFFFFFF)
+val LightOnSurface = Color(0xFF121826)
+val LightSurfaceVariant = Color(0xFFE8EDF6)
+val LightOnSurfaceVariant = Color(0xFF4B5565)
 val LightSurfaceTint = LightPrimary
 val LightInverseSurface = Color(0xFF313038)
 val LightInverseOnSurface = Color(0xFFF3EFF8)
 val LightInversePrimary = Color(0xFFC5BFFF)
 
 val LightSurfaceDim = Color(0xFFDCD9E1)
-val LightSurfaceBright = Color(0xFFFBF8FF)
+val LightSurfaceBright = Color(0xFFFFFFFF)
 val LightSurfaceContainerLowest = Color(0xFFFFFFFF)
-val LightSurfaceContainerLow = Color(0xFFF5F2FB)
-val LightSurfaceContainer = Color(0xFFF0EDF6)
-val LightSurfaceContainerHigh = Color(0xFFEAE7F1)
-val LightSurfaceContainerHighest = Color(0xFFE5E2EB)
+val LightSurfaceContainerLow = Color(0xFFF7F9FD)
+val LightSurfaceContainer = Color(0xFFF1F4FA)
+val LightSurfaceContainerHigh = Color(0xFFEBEFF7)
+val LightSurfaceContainerHighest = Color(0xFFE5EAF3)
 
 val LightOutline = Color(0xFF777680)
-val LightOutlineVariant = Color(0xFFC7C5D0)
+val LightOutlineVariant = Color(0xFFD5DCE8)
 val LightScrim = Color(0xFF000000)
 
 // ---------------- Dark ----------------
