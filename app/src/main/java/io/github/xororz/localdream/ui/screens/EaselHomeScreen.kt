@@ -802,9 +802,8 @@ private fun ClaudeTab(navController: NavController) {
             }
         }
         // 1.105: the pictures Claude and Grok made (this strip was written in an earlier version but never placed on a screen)
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp).fillMaxWidth().background(Color(0xFFFFFFFF), androidx.compose.foundation.shape.RoundedCornerShape(14.dp)).padding(14.dp)) {
-            RecentStrip()
-        }
+        Text("Pictures from Claude and Grok are in Gallery, folder \"From Claude and Grok\". Tap one there to see it big and zoom. Use the save button there to put it on your phone.",
+            fontSize = 12.sp, color = InkSoft, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
         run {
             val hp = remember { context.getSharedPreferences("easel_home", android.content.Context.MODE_PRIVATE) }
             var autoInstall by remember { mutableStateOf(hp.getBoolean("claude_install_auto", true)) }

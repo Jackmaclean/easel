@@ -6,6 +6,9 @@ import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
@@ -144,6 +147,31 @@ fun HistoryScreen(navController: NavController, embedded: Boolean = false) {
                 .fillMaxSize()
                 .padding(paddingValues),
         ) {
+            // 1.106: Gallery folders. "From Claude and Grok" holds the connector pictures.
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { io.github.xororz.localdream.service.EaselTools.importOldAiPictures(context) }
+                }
+            }
+            val aiId = HistoryManager.AI_FOLDER
+            val folder = when (historyFilter.modelIds) {
+                null -> 0
+                setOf(aiId) -> 2
+                else -> if (aiId !in historyFilter.modelIds!! && historyFilter.modelIds!!.toSet() == (knownModelIds.toSet() - aiId)) 1 else -1
+            }
+            androidx.compose.foundation.layout.Row(
+                Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+            ) {
+                androidx.compose.material3.FilterChip(selected = folder == 0, onClick = { historyFilter = historyFilter.copy(modelIds = null) },
+                    label = { Text("All pictures") })
+                androidx.compose.material3.FilterChip(selected = folder == 1, onClick = {
+                    val mine = knownModelIds.toSet() - aiId
+                    historyFilter = historyFilter.copy(modelIds = mine.ifEmpty { setOf("\u0000none") })
+                }, label = { Text("Made by me") })
+                androidx.compose.material3.FilterChip(selected = folder == 2, onClick = { historyFilter = historyFilter.copy(modelIds = setOf(aiId)) },
+                    label = { Text("From Claude and Grok") })
+            }
             ModelRunHistoryPage(
                 historyFilter = historyFilter,
                 currentModelId = null,

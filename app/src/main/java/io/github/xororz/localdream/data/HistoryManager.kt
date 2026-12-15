@@ -67,6 +67,11 @@ private const val SQLITE_IN_CHUNK = 900
 
 class HistoryManager(private val context: Context) {
 
+    companion object {
+        /** 1.106: Gallery folder for pictures made by Claude or Grok through the connector. */
+        const val AI_FOLDER = "From Claude and Grok"
+    }
+
     private val db = AppDatabase.get(context)
     private val dao = db.historyDao()
     private val filesDir: File = context.filesDir
@@ -85,9 +90,12 @@ class HistoryManager(private val context: Context) {
         params: GenerationParameters,
         mode: GenerationMode,
         upscalerId: String? = null,
+        at: Long? = null,
     ): HistoryItem? = withContext(Dispatchers.IO) {
         try {
-            val timestamp = System.currentTimeMillis()
+            var timestamp = at ?: System.currentTimeMillis()
+            // 1.106: two saves in the same millisecond must not overwrite one file
+            while (File(getHistoryDir(modelId), "$timestamp.png").exists() || File(getHistoryDir(modelId), "$timestamp.jpg").exists()) timestamp++
             val historyDir = getHistoryDir(modelId)
 
             // Upscaled and ultrafixed opaque images are 4x-class resolutions;

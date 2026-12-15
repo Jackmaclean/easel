@@ -922,10 +922,50 @@ object EaselTools {
     // 1.103: in the app's own files (not the cache Android may clear), since connector pictures are no longer copied to Pictures
     fun cacheDir(context: Context) = File(context.filesDir, "easel_results").apply { mkdirs() }
 
-    fun cacheResult(context: Context, id: String, bmp: Bitmap) {
+    fun cacheResult(context: Context, id: String, bmp: Bitmap, p: org.json.JSONObject? = null, seed: Long? = null) {
         File(cacheDir(context), "$id.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        // 1.106: every connector picture also goes into Easel's Gallery, folder "From Claude and Grok"
+        runCatching { toAiFolder(context, bmp, p, seed, null) }
+        runCatching { context.getSharedPreferences("easel_home", Context.MODE_PRIVATE).edit().putStringSet("ai_imported", (context.getSharedPreferences("easel_home", Context.MODE_PRIVATE).getStringSet("ai_imported", emptySet()) ?: emptySet()) + "$id.png").apply() }
         // Keep the newest 60 results (and their guides).
         cacheDir(context).listFiles()?.sortedByDescending { it.lastModified() }?.drop(120)?.forEach { it.delete() }
+    }
+
+    /** Saves one connector picture into the Gallery folder [HistoryManager.AI_FOLDER]. */
+    fun toAiFolder(context: Context, bmp: Bitmap, p: org.json.JSONObject?, seed: Long?, at: Long?) {
+        val model = p?.optString("model").orEmpty()
+        val prompt = p?.optString("prompt").orEmpty().ifBlank { p?.optString("description").orEmpty() }
+        val mode = if (p?.has("init_image_b64") == true || p?.has("init_job_id") == true) io.github.xororz.localdream.data.GenerationMode.IMG2IMG
+            else io.github.xororz.localdream.data.GenerationMode.TXT2IMG
+        val params = io.github.xororz.localdream.ui.screens.GenerationParameters(
+            steps = p?.optInt("steps", 0) ?: 0, cfg = (p?.optDouble("cfg", 0.0) ?: 0.0).toFloat(), seed = seed,
+            prompt = if (model.isNotBlank()) "[$model] $prompt" else prompt,
+            negativePrompt = p?.optString("negative_prompt").orEmpty(), generationTime = null,
+            width = bmp.width, height = bmp.height, runOnCpu = true,
+            scheduler = p?.optString("scheduler").orEmpty().ifBlank { "-" }, mode = mode,
+        )
+        kotlinx.coroutines.runBlocking {
+            io.github.xororz.localdream.data.HistoryManager(context).saveGeneratedImage(
+                io.github.xororz.localdream.data.HistoryManager.AI_FOLDER, bmp, params, mode, at = at)
+        }
+    }
+
+    /** One time: puts connector pictures made before 1.106 into the Gallery folder. */
+    fun importOldAiPictures(context: Context): Int {
+        val sp = context.getSharedPreferences("easel_home", Context.MODE_PRIVATE)
+        val done = (sp.getStringSet("ai_imported", emptySet()) ?: emptySet()).toMutableSet()
+        val files = listOf(cacheDir(context), File(context.cacheDir, "easel_results"))
+            .flatMap { it.listFiles()?.toList() ?: emptyList() }
+            .filter { it.name.endsWith(".png") && it.name !in done }
+            .sortedBy { it.lastModified() }
+        var n = 0
+        for (f in files) {
+            val b = android.graphics.BitmapFactory.decodeFile(f.absolutePath)
+            if (b != null) { runCatching { toAiFolder(context, b, null, null, f.lastModified()); n++ }; b.recycle() }
+            done += f.name
+        }
+        sp.edit().putStringSet("ai_imported", done).apply()
+        return n
     }
 
     /** Remembers the guide drawing a result was made from, so later cut-outs can use its outline. */

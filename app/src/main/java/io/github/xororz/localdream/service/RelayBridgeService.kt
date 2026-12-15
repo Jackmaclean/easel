@@ -438,7 +438,7 @@ class RelayBridgeService : Service() {
             images.add(img)
             seeds.add(r.optLong("seed", seed))
             val name = "easel_${id}_${i + 1}"
-            EaselTools.cacheResult(this, if (batch == 1) id else "${id}_${i + 1}", img)
+            EaselTools.cacheResult(this, if (batch == 1) id else "${id}_${i + 1}", img, p, r.optLong("seed", seed))
             p.optString("init_svg").takeIf { it.isNotBlank() }?.let { EaselTools.cacheGuide(this, if (batch == 1) id else "${id}_${i + 1}", it) }
             if ((init == null || blankInpaint) && i == 0) {
                 io.github.xororz.localdream.data.EaselModels.saveThumb(this, model, img, force = p.optBoolean("set_thumbnail"))
@@ -636,7 +636,7 @@ class RelayBridgeService : Service() {
             val r = EaselStoryEngine.paint(this, req) { m -> if (steps.length() == 0 || steps.optString(steps.length() - 1) != m) steps.put(m); setState("Job $id: $m") }
             val outFile = java.io.File(dir, java.io.File(r.optString("file")).name)
             val out = android.graphics.BitmapFactory.decodeFile(outFile.absolutePath) ?: throw RuntimeException("the edit made no picture")
-            EaselTools.cacheResult(this, id, out)
+            EaselTools.cacheResult(this, id, out, p)
             val saved = galleryCopy(out, "easel_$id")
             outFile.delete()
             val meta = JSONObject().put("width", out.width).put("height", out.height).put("note", r.optString("note"))
