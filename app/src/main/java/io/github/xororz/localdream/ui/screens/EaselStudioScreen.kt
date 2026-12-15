@@ -1039,8 +1039,8 @@ fun EaselStudioScreen(
 
     // ---- Edit with words: find the thing, select only the part asked about, show it, then paint
     /** 1.59: ask the home server's vision model where the thing is (null when there is no vision model or no answer). */
-    suspend fun visionBox(img: Bitmap, raw: String): io.github.xororz.localdream.data.EaselWords.Box? = withContext(Dispatchers.IO) {
-        io.github.xororz.localdream.data.EaselHome.locate(context, img, raw, "")?.let {
+    suspend fun visionBox(img: Bitmap, raw: String, target: String = ""): io.github.xororz.localdream.data.EaselWords.Box? = withContext(Dispatchers.IO) {
+        io.github.xororz.localdream.data.EaselHome.locate(context, img, raw, target)?.let {
             io.github.xororz.localdream.data.EaselWords.Box(it[0] * img.width, it[1] * img.height, it[2] * img.width, it[3] * img.height, 1f, -1)
         }
     }
@@ -1103,8 +1103,19 @@ fun EaselStudioScreen(
         if (askHome && io.github.xororz.localdream.data.EaselHome.enabled(context)) {
             wordsBusy = true; error = null; note = "The home server is reading your instruction…"
             scope.launch {
+                // 2.4: "remove the cast on her arm": a thing taken off a body part. The server is told to find that thing
+                // only (not the person), and the skin under it is painted.
+                val offBody = e.action == io.github.xororz.localdream.data.EaselWords.Action.REPAINT && e.classes.isEmpty() && e.newText.startsWith("bare ") && paint.isNullOrBlank()
+                if (offBody) {
+                    note = "The home server is looking for the ${e.targetWord}…"
+                    val vb = visionBox(img, raw, "the ${e.targetWord}")
+                    if (vb != null) { applyWordEdit(img, e, vb); return@launch }
+                    wordsBusy = false; doWords(img, raw, paint, askHome = false); return@launch
+                }
                 val plan = withContext(Dispatchers.IO) { runCatching { io.github.xororz.localdream.service.EaselEdit.plan(context, raw) }.getOrNull() }
-                val vb = if (plan == null || plan.op == "style") null else { note = "The home server is looking for ${plan.target.ifBlank { "it" }}…"; visionBox(img, raw) }
+                    // the user said remove: the model may not change that into an edit (it gave "edit", paint "arm her")
+                    ?.let { if (Regex("^\\s*(please\\s+)?(remove|erase|delete|get rid of|take out|take away)\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw) && it.op != "remove") it.copy(op = "remove", paint = "") else it }
+                val vb = if (plan == null || plan.op == "style") null else { note = "The home server is looking for ${plan.target.ifBlank { "it" }}…"; visionBox(img, raw, plan.target) }
                 if (vb != null && plan != null) {
                     val act = if (plan.op == "remove") io.github.xororz.localdream.data.EaselWords.Action.REMOVE else io.github.xororz.localdream.data.EaselWords.Action.REPAINT
                     // 1.81: the language model says if this is worn clothing and which part of the body the new clothing covers.

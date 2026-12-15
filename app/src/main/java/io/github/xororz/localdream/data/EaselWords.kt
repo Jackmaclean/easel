@@ -115,6 +115,9 @@ object EaselWords {
     private val OUTER = setOf("jacket", "coat", "hoodie", "cardigan", "blazer", "vest", "sweater", "sweatshirt", "cape", "cloak", "armor", "armour")
     private val HAIR = setOf("hair", "hairstyle", "haircut", "beard")
     private val FACE = setOf("face", "expression", "smile", "eyes")
+    private val POSSESSIVE = setOf("her", "his", "their", "my", "your")
+    val BODY = setOf("arm", "arms", "forearm", "wrist", "hand", "hands", "leg", "legs", "knee", "ankle", "foot", "feet", "face", "cheek", "forehead",
+        "neck", "head", "shoulder", "shoulders", "chest", "back", "belly", "stomach", "finger", "fingers", "thigh", "shin", "nose", "chin", "lip", "lips", "skin")
     private val REMOVE_VERBS = listOf("remove", "delete", "erase", "get rid of", "take out", "take away", "cut out", "eliminate", "hide")
     private val ORD = mapOf("first" to 1, "1st" to 1, "second" to 2, "2nd" to 2, "third" to 3, "3rd" to 3, "fourth" to 4, "4th" to 4, "fifth" to 5, "5th" to 5)
 
@@ -123,9 +126,16 @@ object EaselWords {
         val action = if (REMOVE_VERBS.any { t.contains(" $it ") }) Action.REMOVE else Action.REPAINT
         val words = t.trim().split(' ').map { it.removeSuffix("'s").removeSuffix("s'") }
 
+        // 2.4: "remove the cast on her arm": "her" before a noun only says whose it is; the thing is "cast", on her arm.
+        val bodyPart = Regex(" (?:on|from|off|around) (?:her|his|their|the|my) (?:left |right )?([a-z]+) ").find(t)?.groupValues?.get(1)?.takeIf { it in BODY }
+        val owned = HashSet<Int>()
+        words.forEachIndexed { i, w -> if (w in POSSESSIVE && i + 1 < words.size && words[i + 1] !in setOf("", "and", "please", "a", "an", "the", "some", "to", "into", "look", "be")) owned.add(i) }
+        val ownedOnly = owned.isNotEmpty() && words.indices.none { it !in owned && words[it] in PERSON_WORDS }
         // target object
         var classes = emptySet<Int>(); var targetWord = ""
-        for (w in words) {
+        for ((i, w) in words.withIndex()) {
+            if (i in owned) continue
+            if (bodyPart != null && w == bodyPart) continue
             if (w in PERSON_WORDS) { classes = setOf(0); targetWord = w; break }
             val name = SYNONYMS[w] ?: w
             val idx = COCO.indexOf(name).takeIf { it >= 0 } ?: COCO.indexOf(name.removeSuffix("s"))
@@ -134,6 +144,8 @@ object EaselWords {
         // two-word COCO names ("teddy bear", "potted plant")
         if (classes.isEmpty()) COCO.forEachIndexed { i, n -> if (n.contains(' ') && t.contains(" $n ")) { classes = setOf(i); targetWord = n } }
 
+        // a possessive with no other noun ("make her hair red", "remove her jacket") still means that person
+        val ownerWord = owned.firstOrNull()?.let { words[it] }
         val partWord = words.firstOrNull { it in CLOTHES } ?: words.firstOrNull { it in HAIR } ?: words.firstOrNull { it in FACE } ?: ""
         val part = when (partWord) {
             in CLOTHES -> Part.CLOTHES
@@ -142,7 +154,7 @@ object EaselWords {
             else -> Part.WHOLE
         }
         val garment = when (partWord) { in UPPER -> Garment.UPPER; in LOWER -> Garment.LOWER; in FULL -> Garment.FULL; else -> null }
-        if (classes.isEmpty() && part != Part.WHOLE) { classes = setOf(0); targetWord = "person" }
+        if (classes.isEmpty() && part != Part.WHOLE) { classes = setOf(0); targetWord = ownerWord ?: "person" }
 
         // position
         var pos: String? = null
@@ -165,7 +177,13 @@ object EaselWords {
         // "remove the second from the right": a position with no noun means a person
         if (classes.isEmpty() && pos != null && (pos.startsWith("n:") || pos.startsWith("rn:"))) { classes = setOf(0); targetWord = "person" }
         // not a known object ("the sky"): keep the word so the text still reads right; the UI asks for a tap
-        if (targetWord.isEmpty()) targetWord = Regex(" (?:the|my|his|her|their) ([a-z]+) ").find(t)?.groupValues?.get(1) ?: ""
+        if (targetWord.isEmpty()) targetWord = Regex(" (?:the|my|his|her|their|that|this|a) ([a-z]+) ").find(t)?.groupValues?.get(1)?.takeIf { it != bodyPart } ?: ""
+        // only a possessive and nothing else to find ("remove her"): the person
+        if (targetWord.isEmpty() && ownedOnly && ownerWord != null) { classes = setOf(0); targetWord = ownerWord }
+        // taking a thing off a body part (a cast, a bandage, a tattoo): the skin under it is painted, not the person removed
+        if (action == Action.REMOVE && bodyPart != null && part == Part.WHOLE && targetWord.isNotEmpty() && targetWord !in PERSON_WORDS) {
+            return Edit(Action.REPAINT, emptySet(), targetWord, null, Part.WHOLE, "bare $bodyPart, natural skin", "", null)
+        }
 
         // what to paint
         val stop = setOf("the", "a", "an", "on", "left", "right", "middle", "one", "please", "some")
