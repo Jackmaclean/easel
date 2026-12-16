@@ -77,6 +77,21 @@
             </intent-filter>
         </activity>
 
+        <!-- 2.18: share any picture to Easel: it gets a short ID that Claude or Grok can edit (no link needed) -->
+        <activity
+            android:name=".ShareToEaselActivity"
+            android:exported="true"
+            android:label="Easel: send to Claude/Grok"
+            android:icon="@mipmap/ic_launcher"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".service.BackendService"
             android:enabled="true"

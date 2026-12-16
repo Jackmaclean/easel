@@ -922,6 +922,19 @@ object EaselTools {
     // 1.103: in the app's own files (not the cache Android may clear), since connector pictures are no longer copied to Pictures
     fun cacheDir(context: Context) = File(context.filesDir, "easel_results").apply { mkdirs() }
 
+    /**
+     * 2.18: keeps a picture for Claude and Grok under a short new ID (pic-xxxxxx) and returns it. They use it as
+     * source_job_id. Long side capped at 2048 px. Also put in the Gallery folder like their own pictures.
+     */
+    fun keepForAi(context: Context, src: Bitmap): String {
+        val m = maxOf(src.width, src.height)
+        val bmp = if (m > 2048) Bitmap.createScaledBitmap(src, src.width * 2048 / m, src.height * 2048 / m, true) else src
+        var id: String
+        do { id = "pic-" + java.util.UUID.randomUUID().toString().replace("-", "").take(6) } while (File(cacheDir(context), "$id.png").exists())
+        cacheResult(context, id, bmp, org.json.JSONObject().put("description", "Sent to Claude and Grok as $id"))
+        return id
+    }
+
     fun cacheResult(context: Context, id: String, bmp: Bitmap, p: org.json.JSONObject? = null, seed: Long? = null) {
         File(cacheDir(context), "$id.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         // 1.106: every connector picture also goes into Easel's Gallery, folder "From Claude and Grok"
@@ -943,6 +956,8 @@ object EaselTools {
             negativePrompt = p?.optString("negative_prompt").orEmpty(), generationTime = null,
             width = bmp.width, height = bmp.height, runOnCpu = true,
             scheduler = p?.optString("scheduler").orEmpty().ifBlank { "-" }, mode = mode,
+            loras = p?.optJSONArray("loras")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) }.joinToString(",") { o -> o.optString("name") + ":" + o.optDouble("weight", 0.8) } }.orEmpty(),
+            modelUsed = model,
         )
         kotlinx.coroutines.runBlocking {
             io.github.xororz.localdream.data.HistoryManager(context).saveGeneratedImage(

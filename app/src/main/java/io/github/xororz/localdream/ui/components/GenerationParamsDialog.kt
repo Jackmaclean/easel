@@ -41,6 +41,7 @@ fun GenerationParamsDialog(
     onSendToImg2img: () -> Unit,
     onReproduce: () -> Unit,
     onDismiss: () -> Unit,
+    onSaveStyle: (() -> Unit)? = null,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -168,6 +169,7 @@ fun GenerationParamsDialog(
                     TextButton(onClick = onDismiss) {
                         Text(stringResource(R.string.close))
                     }
+                    if (onSaveStyle != null) TextButton(onClick = onSaveStyle) { Text("Save as style") }
                     if (showReproduceButton) {
                         TextButton(onClick = onReproduce) {
                             Text(stringResource(R.string.reproduce))

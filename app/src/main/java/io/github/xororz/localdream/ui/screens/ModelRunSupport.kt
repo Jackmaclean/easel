@@ -565,4 +565,7 @@ data class GenerationParameters(
     val useOpenCL: Boolean = false,
     val scheduler: String = "dpm",
     val mode: GenerationMode = GenerationMode.UNKNOWN,
+    /** 2.18: LoRAs used ("name:0.8,name2:0.6") and the picture model, kept in a small file next to the picture. */
+    val loras: String = "",
+    val modelUsed: String = "",
 )

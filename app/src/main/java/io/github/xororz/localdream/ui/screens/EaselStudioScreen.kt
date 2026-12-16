@@ -730,6 +730,7 @@ fun EaselStudioScreen(
                     generationTime = null, width = bmp.width, height = bmp.height,
                     runOnCpu = model?.runOnCpu ?: true, denoiseStrength = strength, useOpenCL = true,
                     scheduler = scheduler, mode = mode,
+                    loras = LoraLibrary.selection(context).entries.joinToString(",") { "${it.key}:${it.value}" }, modelUsed = modelId,
                 ),
                 mode = mode,
             )

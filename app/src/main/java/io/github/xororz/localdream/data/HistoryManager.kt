@@ -112,6 +112,10 @@ class HistoryManager(private val context: Context) {
                 }
             }
 
+            // 2.18: LoRAs and the real model, for "Save as style" later (no database change: a small file beside it)
+            if (params.loras.isNotBlank() || params.modelUsed.isNotBlank()) runCatching {
+                File(imageFile.path + ".meta.json").writeText(org.json.JSONObject().put("loras", params.loras).put("model", params.modelUsed.ifBlank { modelId }).toString())
+            }
             val relativePath = "history/$modelId/$timestamp.$ext"
             val entity = HistoryEntity(
                 modelId = modelId,

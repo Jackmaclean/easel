@@ -3,6 +3,7 @@ package io.github.xororz.localdream.ui.screens
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.widget.Toast
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -16,6 +17,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -106,6 +108,8 @@ fun HistoryScreen(navController: NavController, embedded: Boolean = false) {
 
     var previewItem by remember { mutableStateOf<HistoryItem?>(null) }
     var showParamsDialog by remember { mutableStateOf(false) }
+    var styleFrom by remember { mutableStateOf<HistoryItem?>(null) }
+    styleFrom?.let { it0 -> SaveStyleFromPicture(it0) { styleFrom = null } }
     var showShareDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
 
@@ -257,6 +261,19 @@ fun HistoryScreen(navController: NavController, embedded: Boolean = false) {
                     contentDescription = "View parameters",
                     onClick = { showParamsDialog = true },
                 )
+                // 2.18: give this picture an ID Claude or Grok can edit
+                OverlayIconButton(
+                    icon = Icons.Default.Link,
+                    contentDescription = "ID for Claude or Grok",
+                    onClick = {
+                        previewBitmap?.let { b ->
+                            val id = io.github.xororz.localdream.service.EaselTools.keepForAi(context, b)
+                            (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                                .setPrimaryClip(android.content.ClipData.newPlainText("Easel picture ID", id))
+                            android.widget.Toast.makeText(context, "Picture ID $id copied. Paste it to Claude or Grok with what to change.", android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    },
+                )
                 OverlayIconButton(
                     icon = if (item.favorite) {
                         Icons.Default.Favorite
@@ -325,6 +342,7 @@ fun HistoryScreen(navController: NavController, embedded: Boolean = false) {
                 onSendToImg2img = {},
                 onReproduce = {},
                 onDismiss = { showParamsDialog = false },
+                onSaveStyle = { showParamsDialog = false; styleFrom = item },
             )
         }
 
@@ -469,4 +487,68 @@ fun HistoryScreen(navController: NavController, embedded: Boolean = false) {
             onDismiss = { showBatchDeleteDialog = false },
         )
     }
+}
+
+/** 2.18: turn a picture's settings (model, LoRAs, steps, CFG, scheduler, negative, chosen prompt words) into an Easel style. */
+@androidx.compose.runtime.Composable
+private fun SaveStyleFromPicture(item: HistoryItem, onDone: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val meta = androidx.compose.runtime.remember(item) {
+        runCatching { org.json.JSONObject(java.io.File(item.imageFile.path + ".meta.json").readText()) }.getOrNull()
+    }
+    val p = item.params
+    // pictures from Claude/Grok carry "[model] prompt"
+    val tagModel = Regex("^\\[([^\\]]+)\\]\\s*").find(p.prompt)?.groupValues?.get(1)
+    val promptText = p.prompt.replace(Regex("^\\[[^\\]]+\\]\\s*"), "")
+    val model = meta?.optString("model")?.takeIf { it.isNotBlank() && it != io.github.xororz.localdream.data.HistoryManager.AI_FOLDER }
+        ?: tagModel ?: item.modelId.takeIf { it != io.github.xororz.localdream.data.HistoryManager.AI_FOLDER }.orEmpty()
+    val loras = meta?.optString("loras").orEmpty().split(',').mapNotNull { t ->
+        val k = t.lastIndexOf(':'); if (k <= 0) null else t.substring(0, k).trim() to (t.substring(k + 1).toFloatOrNull() ?: 0.8f)
+    }
+    var name by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+    var words by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(promptText) }
+    var useModel by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(model.isNotBlank()) }
+    var useLoras by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(loras.isNotEmpty()) }
+    var useSettings by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(p.steps > 0) }
+    var useNeg by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(p.negativePrompt.isNotBlank()) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDone,
+        title = { androidx.compose.material3.Text("Save as style") },
+        text = {
+            androidx.compose.foundation.layout.Column(
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                modifier = Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()),
+            ) {
+                androidx.compose.material3.OutlinedTextField(value = name, onValueChange = { name = it.take(40) }, singleLine = true,
+                    label = { androidx.compose.material3.Text("Style name") }, modifier = Modifier.fillMaxWidth())
+                @androidx.compose.runtime.Composable fun row(on: Boolean, set: (Boolean) -> Unit, label: String, enabled: Boolean = true) =
+                    androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(checked = on && enabled, onCheckedChange = set, enabled = enabled)
+                        androidx.compose.material3.Text(label, style = MaterialTheme.typography.bodySmall)
+                    }
+                row(useModel, { useModel = it }, if (model.isNotBlank()) "Model: " + io.github.xororz.localdream.data.EaselCards.model(context, model).shown else "Model: not recorded", model.isNotBlank())
+                row(useLoras, { useLoras = it }, if (loras.isNotEmpty()) "LoRAs: " + loras.joinToString(", ") { "${io.github.xororz.localdream.data.EaselCards.lora(context, it.first).shown} ${"%.2f".format(it.second)}" }
+                    else "LoRAs: none recorded (pictures made before 2.18 did not save them)", loras.isNotEmpty())
+                row(useSettings, { useSettings = it }, "Steps ${p.steps}, CFG ${"%.1f".format(p.cfg)}, ${p.scheduler}", p.steps > 0)
+                row(useNeg, { useNeg = it }, "Leave-out words: " + p.negativePrompt.take(60).ifBlank { "none" }, p.negativePrompt.isNotBlank())
+                androidx.compose.material3.Text("Style words: these are added to every prompt. Delete the subject (\"a castle on a cliff\") and keep the look (\"golden hour, painted, detailed\").",
+                    style = MaterialTheme.typography.bodySmall)
+                androidx.compose.material3.OutlinedTextField(value = words, onValueChange = { words = it }, minLines = 3,
+                    label = { androidx.compose.material3.Text("Style words") }, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(enabled = name.isNotBlank(), onClick = {
+                val st = org.json.JSONObject().put("suffix", words.trim()).put("notes", "Saved from a picture in the Gallery")
+                if (useModel && model.isNotBlank()) st.put("model", model)
+                if (useLoras && loras.isNotEmpty()) st.put("loras", org.json.JSONArray(loras.map { org.json.JSONObject().put("name", it.first).put("weight", it.second.toDouble()) }))
+                if (useSettings && p.steps > 0) st.put("steps", p.steps).put("cfg", p.cfg.toDouble()).put("scheduler", p.scheduler.takeIf { it != "-" } ?: "")
+                if (useNeg && p.negativePrompt.isNotBlank()) st.put("negative", p.negativePrompt)
+                io.github.xororz.localdream.data.EaselStyles.save(context, name.trim(), st)
+                android.widget.Toast.makeText(context, "Style \"${name.trim()}\" saved. Pick it in Create › Style or in Stories.", android.widget.Toast.LENGTH_LONG).show()
+                onDone()
+            }) { androidx.compose.material3.Text("Save") }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDone) { androidx.compose.material3.Text("Cancel") } },
+    )
 }
