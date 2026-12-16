@@ -831,7 +831,7 @@ function worldForNative(st) {
     hero: w.hero, hero_look: st.heroLook || w.look || '', skills: parseKV(w.skills),
     writing: w.writing, rules: w.rules, victory: w.victory, defeat: w.defeat, events: parseEvents(w.events).filter(e => !fired.includes(e.n)),
     cast: st.cast || {}, characters: w.characters || '', style: w.style, extra_style: w.extra, negative: w.negative || '', shape: w.shape, fast: w.fast !== false,
-    face: w.face !== false, seed: w.seed || 4242, model: w.model || '', image_model: w.imageModel || '',
+    face: w.face !== false, seed: w.seed || 4242, model: w.model || '', image_model: w.imageModel || '', lock_loras: w.lockLoras || null,
   };
 }
 
@@ -1019,7 +1019,7 @@ function friendlyMsg(msg) {
 }
 function jobFor(key) { return painting.jobs.find(j => j.key === key); }
 
-const PIC_DEFAULTS = { cast_blend_mode: 'edges', same_place: true, same_place_strength: 0.7, sdxl_face: false, cast_insert: true, cast_blend: 0.3, auto_engine: 'sdxl', sdxl_steps: 6, sdxl_cfg: 1, sdxl_scheduler: 'lcm', styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, max_loras: 2, skip_loras: '', safety_mode: 'explicit', safety_negative: null, safety_triggers: '', safety_swap: true, keep_clothed: false };
+const PIC_DEFAULTS = { cast_blend_mode: 'edges', same_place: true, same_place_strength: 0.7, sdxl_face: false, cast_insert: true, cast_blend: 0.3, auto_engine: 'sdxl', sdxl_steps: 6, sdxl_cfg: 1, sdxl_scheduler: 'lcm', styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, lock_loras: true, max_loras: 2, skip_loras: '', safety_mode: 'explicit', safety_negative: null, safety_triggers: '', safety_swap: true, keep_clothed: false };
 function migrate155() {
   // 1.55: no automatic clothing words; a one-time reset of the old default (the choice stays editable in Settings)
   const pp = state.prefs.pics;
@@ -1140,6 +1140,8 @@ function queueTurnPic(turnId, redo = false, init = null) {
       ver.pic = { status: 'done', file: r.file, model: r.model_name || r.model, seed: r.seed, seconds: r.seconds, prompt: r.prompt,
         negative: r.negative, steps: r.steps, cfg: r.cfg, scheduler: r.scheduler, loras: r.loras, people: r.people || [], timing: r.timing || '', shows: r.shows || [], depth: r.depth || '' };
       if (!w.model && r.model && !w.imageModel) updateWorld(w.id, { model: r.model });   // one model per world keeps the look
+      // 2.16: the first picture's LoRA set is kept for the whole story: no new merge on later turns
+      if (r.lora_set && (!w.lockLoras || w.lockLoras.model !== r.model)) updateWorld(w.id, { lockLoras: { model: r.model, loras: r.lora_set } });
       if (r.face_refs) { g.faceRefs = g.faceRefs || {}; Object.entries(r.face_refs).forEach(([n, f]) => { if (!g.faceRefs[n]) g.faceRefs[n] = f; }); }
     })
     .catch(e => { ver.pic = { status: 'error', msg: e.message, file: oldFile }; })
@@ -1584,7 +1586,7 @@ function openSettings() {
   $('s-use-card').checked = p.use_card; $('s-steps').value = p.steps; $('s-cfg').value = p.cfg;
   $('s-scheduler').innerHTML = SCHEDULERS.map(x => `<option${x === p.scheduler ? ' selected' : ''}>${x}</option>`).join('');
   $('s-manual').classList.toggle('hidden', p.use_card);
-  $('s-face').checked = p.face; $('s-loras-auto').checked = p.loras_auto;
+  $('s-face').checked = p.face; $('s-loras-auto').checked = p.loras_auto; $('s-lock-loras').checked = p.lock_loras !== false;
   $('s-sdxl-steps').value = p.sdxl_steps; $('s-sdxl-cfg').value = p.sdxl_cfg;
   $('s-sdxl-scheduler').innerHTML = ['lcm', ...SCHEDULERS].map(x => `<option${x === p.sdxl_scheduler ? ' selected' : ''}>${x}</option>`).join('');
   chipRow('s-max-loras', [['0', 'None'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']], String(p.max_loras));
@@ -1707,7 +1709,7 @@ function saveSettings() {
     fast_steps: Math.round(num('s-fast-steps', 8)), fast_cfg: num('s-fast-cfg', 1.5),
     use_card: $('s-use-card').checked, steps: Math.round(num('s-steps', 20)), cfg: num('s-cfg', 7), scheduler: $('s-scheduler').value,
     sdxl_steps: Math.round(num('s-sdxl-steps', 6)), sdxl_cfg: num('s-sdxl-cfg', 1), sdxl_scheduler: $('s-sdxl-scheduler').value,
-    face: $('s-face').checked, loras_auto: $('s-loras-auto').checked, max_loras: parseInt($('s-max-loras').dataset.value, 10),
+    face: $('s-face').checked, loras_auto: $('s-loras-auto').checked, lock_loras: $('s-lock-loras').checked, max_loras: parseInt($('s-max-loras').dataset.value, 10),
     skip_loras: $('s-skip').value.split('\n').map(x => x.trim()).filter(Boolean).join(', '),
     skip_lora_words: $('s-skip-words').value.trim() === (st.default_skip_lora_words || '') ? null : $('s-skip-words').value.trim(),
     auto_engine: $('s-auto-engine').value,
@@ -1788,13 +1790,14 @@ function pictureMenu() {
   const lab = (arr, v) => (arr.find(x => x[0] === v) || arr[0])[1];
   actionSheet('Pictures for this world', [
     { icon: '🖼', label: 'When to paint', opt: lab(ILLUSTRATE, w.illustrate), run: () => pick('When to paint', ILLUSTRATE, w.illustrate, v => updateWorld(w.id, { illustrate: v })) },
-    { icon: '🎨', label: 'Art style', opt: lab(STYLES, w.style), run: () => pick('Art style (new pictures)', STYLES, w.style, v => updateWorld(w.id, { style: v, model: '' })) },
+    { icon: '🎨', label: 'Art style', opt: lab(STYLES, w.style), run: () => pick('Art style (new pictures)', STYLES, w.style, v => updateWorld(w.id, { style: v, model: '', lockLoras: null })) },
     { icon: '▭', label: 'Shape', opt: lab(SHAPES, w.shape), run: () => pick('Picture shape', SHAPES, w.shape, v => updateWorld(w.id, { shape: v })) },
     { icon: '🧠', label: 'Picture model', opt: w.imageModel || (w.model ? w.model + ' (auto)' : 'Auto'), run: () => {
       const names = engineStatus(true).model_names || [];
       const xl = engineStatus().sdxl_models || [];
-      pick('Picture model', [['', 'Auto (see Settings: Auto picture engine)'], ...names.map(n => [n, xl.includes(n) ? n + ' · SDXL (slower, 1024 px, no LoRAs)' : n])], w.imageModel, v => updateWorld(w.id, { imageModel: v, model: '' }));
+      pick('Picture model', [['', 'Auto (see Settings: Auto picture engine)'], ...names.map(n => [n, xl.includes(n) ? n + ' · SDXL (slower, 1024 px, no LoRAs)' : n])], w.imageModel, v => updateWorld(w.id, { imageModel: v, model: '', lockLoras: null }));
     } },
+    { icon: '🔒', label: 'Story LoRAs', opt: w.lockLoras ? ((w.lockLoras.loras || []).map(l => l.name).join(', ') || 'none') + ' (kept)' : 'next picture picks', run: () => { updateWorld(w.id, { lockLoras: null }); toast('The next picture picks new LoRAs, then they are kept.'); pictureMenu(); } },
     { icon: '🙂', label: 'Fix faces', opt: w.face !== false ? 'On' : 'Off', run: () => { updateWorld(w.id, { face: w.face === false }); pictureMenu(); } },
     { icon: '✎', label: 'Extra style words', opt: w.extra || 'none', run: async () => { const v = await askText('Extra style words for every picture (Custom style uses only these)', w.extra); if (v != null) updateWorld(w.id, { extra: v.trim() }); } },
     { icon: '⊘', label: 'Leave out of pictures', opt: w.negative || 'none', run: async () => { const v = await askText('Things to keep out of every picture', w.negative); if (v != null) updateWorld(w.id, { negative: v.trim() }); } },

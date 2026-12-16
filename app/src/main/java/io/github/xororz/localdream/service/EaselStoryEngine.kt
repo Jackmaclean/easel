@@ -697,7 +697,16 @@ object EaselStoryEngine {
         // trigger words only when every planned LoRA is used (they are not tied to one LoRA)
         if (kept.size == plan.loras.size && plan.triggers.isNotEmpty()) prompt += ", " + plan.triggers.take(3).joinToString(", ")
         val loras = JSONArray()
-        kept.forEach { (n, wt) -> loras.put(JSONObject().put("name", n).put("weight", wt.toDouble())) }
+        // 2.16: same LoRAs all story: the set of the first picture (for this model) is used on every later turn,
+        // so the engine reuses its merged copy instead of merging a new set each turn
+        val lock = if (set.optBoolean("lock_loras", true)) w.optJSONObject("lock_loras")?.takeIf { it.optString("model") == plan.modelId } else null
+        if (lock != null) {
+            val la = lock.optJSONArray("loras") ?: JSONArray()
+            for (i in 0 until la.length()) la.optJSONObject(i)?.let { o -> if (LoraLibrary.resolve(c, o.optString("name")) != null) loras.put(JSONObject().put("name", o.optString("name")).put("weight", o.optDouble("weight", 0.8))) }
+            // the kept LoRAs' own trigger words, not the planner's (it planned for other LoRAs)
+            prompt = prompt0 + (0 until loras.length()).mapNotNull { EaselCards.lora(c, loras.getJSONObject(it).optString("name")).triggers.split(',').firstOrNull()?.trim()?.trim('[', ']', '"')?.takeIf { t -> t.isNotBlank() } }
+                .joinToString("") { ", $it" }
+        } else kept.forEach { (n, wt) -> loras.put(JSONObject().put("name", n).put("weight", wt.toDouble())) }
         var steps = plan.steps; var cfg = plan.cfg; var sch = plan.scheduler
         if (!set.optBoolean("use_card", true)) {
             steps = set.optInt("steps", 20).coerceIn(4, 60)
@@ -1138,6 +1147,7 @@ object EaselStoryEngine {
             .put("why", JSONArray(plan.why)).put("fast", fast).put("negative", negative)
             .put("steps", steps).put("cfg", cfg.toDouble()).put("scheduler", sch)
             .put("loras", JSONArray(loras.let { a -> (0 until a.length()).map { a.getJSONObject(it).optString("name") } }))
+            .put("lora_set", JSONArray((0 until loras.length()).map { loras.getJSONObject(it) }))
             .put("people", JSONArray(peopleBoxes.map { JSONArray(it.map { v -> v.toDouble() }) }))
             .put("shows", JSONArray(runCatching {   // 1.92: who the picture shows, for the caption under it
                 val heroName = w.optString("hero").takeIf { it.length > 2 && it.lowercase() !in setOf("you", "the player") }
