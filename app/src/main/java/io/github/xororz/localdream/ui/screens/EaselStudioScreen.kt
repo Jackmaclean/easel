@@ -863,7 +863,8 @@ fun EaselStudioScreen(
         withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
     }
     fun doFix(base0: Bitmap, mask: Bitmap, text: String, str: Float, protect: Bitmap? = null, tight: Boolean = false, done: String? = null,
-              poseFor: ((android.graphics.Rect, Int, Int) -> Bitmap?)? = null) {
+              poseFor: ((android.graphics.Rect, Int, Int) -> Bitmap?)? = null,
+              person: Bitmap? = null, after: (suspend (Bitmap) -> Unit)? = null) {
         if (running) return
         val T = io.github.xororz.localdream.service.EaselTools
         // a color change starts from the area tinted to the new color, or the old color survives the repaint
@@ -901,7 +902,17 @@ fun EaselStudioScreen(
                 val rect = T.fixRegion(base.width, base.height, b, size.w / size.h.toFloat())
                 val markCrop = Bitmap.createBitmap(mask, rect.left, rect.top, rect.width(), rect.height())
                 // normal models: soft edge, repainted gently (soft inpaint); inpainting models: tight edge
-                val soft = T.featherMask(markCrop, maxOf(2, rect.width() / (if (inpaint) 48 else if (tight) 32 else 20)))
+                var soft = T.featherMask(markCrop, maxOf(2, rect.width() / (if (inpaint) 48 else if (tight) 32 else 20)))
+                // 2.11: outside the person (the bark, the sky) the blend edge stays narrow: no blurred halo
+                if (person != null) {
+                    val pc = Bitmap.createBitmap(if (person.width == base.width) person else Bitmap.createScaledBitmap(person, base.width, base.height, true), rect.left, rect.top, rect.width(), rect.height())
+                    val n = rect.width() * rect.height()
+                    val pp = IntArray(n); pc.getPixels(pp, 0, rect.width(), 0, 0, rect.width(), rect.height())
+                    val sp = IntArray(n); soft.getPixels(sp, 0, rect.width(), 0, 0, rect.width(), rect.height())
+                    val small = T.featherMask(markCrop, 2); val sm = IntArray(n); small.getPixels(sm, 0, rect.width(), 0, 0, rect.width(), rect.height())
+                    val capped = io.github.xororz.localdream.data.EaselMaskOps.capOutside(sp, sm, BooleanArray(n) { (pp[it] shr 16 and 255) > 127 })
+                    soft = Bitmap.createBitmap(capped, rect.width(), rect.height(), Bitmap.Config.ARGB_8888)
+                }
                 val crop = Bitmap.createScaledBitmap(Bitmap.createBitmap(base, rect.left, rect.top, rect.width(), rect.height()), size.w, size.h, true)
                 val engineMask = if (inpaint) T.hardMask(Bitmap.createScaledBitmap(soft, size.w, size.h, true))
                     else Bitmap.createScaledBitmap(soft, size.w, size.h, true)
@@ -943,6 +954,7 @@ fun EaselStudioScreen(
                 record(out, r.second, img2img = true)
                 fixMsg = (done ?: "Fixed. Mark another spot, try again for a different version, or close.") + (pickWhy?.let { "\n$it." } ?: "") + (poseWhy?.let { "\nPose: $it." } ?: "")
                 note = (done ?: "Fixed. Tap Undo if you don't like it.") + (pickWhy?.let { " $it." } ?: "") + (poseWhy?.let { " Pose: $it." } ?: "")
+                if (after != null) { running = false; preview = null; progress = 0f; after(out); return@launch }
             } else { fixMsg = "Repaint failed: ${error ?: "stopped"}"; note = fixMsg }
             running = false; preview = null; progress = 0f
         }
@@ -966,9 +978,39 @@ fun EaselStudioScreen(
                         val mb = T.maskBounds(if (mask.width == base.width) mask else Bitmap.createScaledBitmap(mask, base.width, base.height, true))
                         mb != null && f.cx + f.eyes * 1.8f > mb.left && f.cx - f.eyes * 1.8f < mb.right && f.cy + f.eyes * 2.3f > mb.top && f.cy - f.eyes * 1.9f < mb.bottom
                     }
+                    val doneMsg = "Done: painted what was under it (\"$fill\"). Tap Undo if you don't like it. To erase to the background instead, turn on Advanced › Remove: always erase."
+                    val str = if (editStrength > 0f) editStrength else 0.92f
+                    val face = if (onFace) null else T.faceLock(base)
+                    val person = io.github.xororz.localdream.service.EaselEdit.lastPerson
+                    // 2.11: grow over the thing's thin ends, keep the skin around it exactly, check for leftovers after
+                    val prep = if (person == null) null else withContext(Dispatchers.Default) { runCatching {
+                        val M = io.github.xororz.localdream.data.EaselMaskOps
+                        val w = base.width; val h = base.height
+                        fun bools(b: Bitmap): BooleanArray { val bb = if (b.width == w && b.height == h) b else Bitmap.createScaledBitmap(b, w, h, true); val a = IntArray(w * h); bb.getPixels(a, 0, w, 0, 0, w, h); return BooleanArray(w * h) { (a[it] shr 16 and 255) > 127 } }
+                        fun bmp(m: BooleanArray) = Bitmap.createBitmap(IntArray(w * h) { if (m[it]) android.graphics.Color.WHITE else android.graphics.Color.BLACK }, w, h, Bitmap.Config.ARGB_8888)
+                        val px = IntArray(w * h); base.getPixels(px, 0, w, 0, 0, w, h)
+                        val mk = bools(mask); val pm = bools(person)
+                        val t = M.thingColor(px, mk) ?: return@runCatching null
+                        val grown = M.growLike(px, w, h, mk, pm, t)
+                        val keep = M.keepSkin(px, w, h, grown, pm)
+                        val fl = face?.let { bools(it) }
+                        val protect = bmp(BooleanArray(w * h) { keep[it] || (fl?.get(it) == true) })
+                        Triple(bmp(grown), protect, { out: Bitmap -> val o = IntArray(w * h); out.getPixels(o, 0, w, 0, 0, w, h); M.leftover(px, o, w, h, grown, pm, t)?.let { bmp(it) } })
+                    }.getOrNull() }
                     running = false
-                    doFix(base, mask, fill, if (editStrength > 0f) editStrength else 0.92f, protect = if (onFace) null else T.faceLock(base), tight = true,
-                        done = "Done: painted what was under it (\"$fill\"). Tap Undo if you don't like it. To erase to the background instead, turn on Advanced › Remove: always erase.")
+                    if (prep == null) {
+                        doFix(base, mask, fill, str, protect = face, tight = true, done = doneMsg)
+                    } else {
+                        val (grownBmp, protect, check) = prep
+                        doFix(base, grownBmp, fill, str, protect = protect, tight = true, done = doneMsg, person = person, after = { out ->
+                            val left = withContext(Dispatchers.Default) { runCatching { check(out) }.getOrNull() }
+                            if (left != null) {
+                                note = "A piece of it is still there. Painting that piece once more…"
+                                doFix(out, left, fill, str, protect = protect, tight = true, person = person,
+                                    done = "Done: painted what was under it, and cleaned a leftover piece. Tap Undo if you don't like it.")
+                            }
+                        })
+                    }
                     return@launch
                 }
             }
@@ -1368,6 +1410,12 @@ fun EaselStudioScreen(
             note = "Removing the ${e.label}…"
             doErase(pl.img, pl.mask, pl.under.ifBlank { null }); return
         }
+        // 2.11: a thing taken off a body (a cast, glasses) goes through Remove, which grows over its ends, keeps the skin
+        // around it and checks for leftovers. The words still say what is under it.
+        if (e.classes.isEmpty() && e.part == io.github.xororz.localdream.data.EaselWords.Part.WHOLE && text.endsWith("same pose") && e.newText.endsWith("same pose")) {
+            note = "Removing the ${e.label}…"
+            doErase(pl.img, pl.mask, text.removeSuffix(", same pose")); return
+        }
         val auto = if (text.contains("natural skin")) 0.92f else if (e.part == io.github.xororz.localdream.data.EaselWords.Part.WHOLE) 0.85f else 0.75f
         val str = if (editStrength > 0f) editStrength else auto
         // faces stay exactly as they were, unless the face is what is being changed
@@ -1565,6 +1613,7 @@ fun EaselStudioScreen(
             return false
         }
         if (e.action == WAction.REMOVE && e.part == WPart.WHOLE) doErase(img, mask)
+        else if (e.classes.isEmpty() && e.part == WPart.WHOLE && paintText.endsWith("same pose") && e.newText.endsWith("same pose")) doErase(img, mask, paintText.removeSuffix(", same pose"))
         else doFix(img, mask, paintText, if (editStrength > 0f) editStrength else if (paintText.contains("natural skin")) 0.92f else if (e.part == WPart.WHOLE) 0.85f else 0.75f,
             protect = if (e.part == WPart.FACE) null else T.faceLock(img), tight = true)
         return true

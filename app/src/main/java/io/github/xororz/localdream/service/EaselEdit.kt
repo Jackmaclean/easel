@@ -209,7 +209,11 @@ If almost everything is different (new people, new view), or nothing visible cha
      * under it is painted, in the colors around it. [hint] is the language model's "under" answer, when there was one.
      * Works for anything: no word list. The picture decides (is the area inside a person's outline, and small next to it?).
      */
+    /** 2.11: the outline of the person the last [underFill] found the thing on (full picture size), or null. */
+    @Volatile var lastPerson: Bitmap? = null
+
     fun underFill(c: Context, backend: String, img: Bitmap, mask: Bitmap, hint: String? = null): String? {
+        lastPerson = null
         val h = hint?.trim()?.trim('.', ',')?.lowercase().orEmpty()
         val w = img.width; val ht = img.height
         val m = if (mask.width == w && mask.height == ht) mask else Bitmap.createScaledBitmap(mask, w, ht, true)
@@ -228,7 +232,7 @@ If almost everything is different (new people, new view), or nothing visible cha
                 var both = 0; var pArea = 0
                 for (i in pk.indices) { val inP = (pk[i] shr 16 and 255) > 127; if (inP) { pArea++; if ((mk[i] shr 16 and 255) > 127) both++ } }
                 // mostly inside the person, and only a small part of them (removing the whole person is still an erase)
-                if (both >= mArea * 0.55f && mArea < pArea * 0.35f) { onBody = true; break }
+                if (both >= mArea * 0.55f && mArea < pArea * 0.35f) { onBody = true; lastPerson = pm; break }
             }
         }
         if (h.isNotEmpty() && (onBody || h.contains("skin") || h.contains("face") || h.contains("hair"))) return "$h, same pose"
