@@ -37,7 +37,8 @@ object EaselIntent {
     )
 
     /** 2.14: worn things that are not clothing, and the body area they go on. */
-    val ACCESSORY = linkedMapOf(
+    val ACC_AREAS = listOf("eyes", "face", "head", "ears", "neck", "chin", "wrist", "hands")
+    val ACCESSORY0 = linkedMapOf(
         "sunglasses" to "eyes", "glasses" to "eyes", "spectacles" to "eyes", "goggles" to "eyes", "eyepatch" to "eyes", "monocle" to "eyes", "mask" to "face",
         "hat" to "head", "cap" to "head", "helmet" to "head", "crown" to "head", "tiara" to "head", "beanie" to "head", "headband" to "head", "bandana" to "head",
         "hood" to "head", "halo" to "head", "horns" to "head", "bow" to "head", "wreath" to "head", "veil" to "head",
@@ -46,6 +47,8 @@ object EaselIntent {
         "beard" to "chin", "mustache" to "chin", "moustache" to "chin", "goatee" to "chin", "stubble" to "chin",
         "watch" to "wrist", "bracelet" to "wrist", "bracelets" to "wrist", "wristband" to "wrist", "gloves" to "hands", "glove" to "hands", "ring" to "hands", "rings" to "hands",
     )
+    /** 2.23: editable on the phone and by Claude/Grok ("words-acc-<area>"). */
+    val ACCESSORY: Map<String, String> get() = ACCESSORY0 + ACC_AREAS.flatMap { a -> io.github.xororz.localdream.data.EaselWords.extra["acc-$a"].orEmpty().map { it to a } }
     private val WEAR_VERB = Regex("^ (?:please )?(?:give|put|add|draw|paint|place|make (?:her|him|them|it|the \\w+) wear|dress (?:her|him|them) (?:up )?(?:in|with))\\b| (?:wearing|wears|with) (?:a |an |some )?")
 
     fun read(raw: String): Intent? {

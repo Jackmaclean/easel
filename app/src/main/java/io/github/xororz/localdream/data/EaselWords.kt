@@ -21,6 +21,8 @@ object EaselWords {
         val newText: String,          // what to paint (REPAINT)
         val partWord: String = "",    // the clothing / hair / face word ("jacket", "hair")
         val garment: Garment? = null, // which body area the clothing covers
+        val bodyWord: String = "",    // 2.23: a body part someone owns ("her elbow"): placed from the skeleton
+        val bodySide: String = "",    // "left" / "right" when the words say which one
     ) {
         /** The word to show the user: "jacket" for "remove her jacket", "man" for "remove the man". */
         val label: String get() = partWord.ifBlank { targetWord.ifBlank { "that" } }
@@ -52,18 +54,22 @@ object EaselWords {
             else -> null
         }
     }
-    private val PERSON_WORDS = setOf(
+    private val PERSON_WORDS0 = setOf(
         "person", "people", "man", "men", "woman", "women", "guy", "guys", "girl", "girls", "boy", "boys", "lady", "ladies",
         "kid", "kids", "child", "children", "baby", "him", "her", "his", "hers", "their", "them", "he", "she", "someone", "somebody", "dude", "gentleman",
         "bride", "groom", "friend", "mom", "dad", "mother", "father", "husband", "wife", "teen", "teenager", "player",
     )
-    private val SYNONYMS = mapOf(
+    private val PERSON_WORDS get() = PERSON_WORDS0 + ext("people")
+    private val SYNONYMS0 = mapOf(
         "puppy" to "dog", "doggo" to "dog", "kitten" to "cat", "kitty" to "cat", "auto" to "car", "vehicle" to "car",
         "bike" to "bicycle", "motorbike" to "motorcycle", "plane" to "airplane", "sofa" to "couch", "plant" to "potted plant",
         "table" to "dining table", "television" to "tv", "phone" to "cell phone", "mug" to "cup", "glass" to "wine glass",
         "bag" to "handbag", "purse" to "handbag", "ball" to "sports ball", "teddy" to "teddy bear", "fridge" to "refrigerator",
         "computer" to "laptop", "doughnut" to "donut", "pony" to "horse", "lamb" to "sheep", "calf" to "cow",
     )
+    /** Another name for a thing the finder knows ("puppy=dog"). 2.23: editable ("words-same"). */
+    private val SYNONYMS get() = SYNONYMS0 + pairs("same")
+    private fun pairs(k: String) = ext(k).filter { '=' in it }.associate { it.substringBefore('=').trim() to it.substringAfter('=').trim().replace('-', ' ') }
     private val UPPER0 = setOf("shirt", "jacket", "coat", "top", "sweater", "hoodie", "blouse", "tshirt", "t-shirt", "tee", "vest", "cardigan",
         "blazer", "sweatshirt", "tanktop", "tank-top", "bra", "bralette", "corset", "bustier", "armor", "armour", "cape", "cloak", "mantle", "shawl", "tunic", "jersey",
         "polo", "breastplate", "cuirass", "poncho", "camisole", "cami", "raincoat", "overcoat", "trenchcoat", "parka", "anorak", "windbreaker", "peacoat", "waistcoat",
@@ -114,7 +120,53 @@ object EaselWords {
     }
     /** Built-in words for each area (for the editor). */
     val BUILT_IN: Map<String, Set<String>> get() = mapOf("upper" to UPPER0, "lower" to LOWER0, "full" to FULL0, "two" to TWO0, "feet" to FEET0,
-        "waist" to WAIST0, "hands" to HANDS0, "head" to HEAD0, "neck" to NECK0)
+        "waist" to WAIST0, "hands" to HANDS0, "head" to HEAD0, "neck" to NECK0,
+        "body" to (BODY0 - PLACES.keys + PLACES.map { (k, v) -> if (v.alias != null) "$k=${v.alias}" else k }).toSet(),
+        "worn" to ON_BODY0, "people" to PERSON_WORDS0, "same" to SYNONYMS0.map { "${it.key}=${it.value}" }.toSet(),
+        "hair" to HAIR0, "face" to FACE0, "remove" to REMOVE_VERBS0.toSet()) +
+        io.github.xororz.localdream.data.EaselIntent.ACC_AREAS.associate { a -> "acc-$a" to io.github.xororz.localdream.data.EaselIntent.ACCESSORY0.filterValues { it == a }.keys }
+
+    /** 2.23: where a body part is, from the skeleton (COCO points; 17 = mid shoulders, 18 = mid hips, 19 = mid eyes).
+     *  centre = a + (b - a) * t; radius = r * length(ra..rb). Left-side points; the right side is mirrored. */
+    class Place(val a: Int, val b: Int, val t: Float, val r: Float, val ra: Int, val rb: Int, val center: Boolean = false, val alias: String? = null)
+    private fun pl(a: Int, b: Int, t: Float, r: Float, ra: Int, rb: Int, center: Boolean = false) = Place(a, b, t, r, ra, rb, center)
+    val PLACES: Map<String, Place> = run {
+        val arm = mapOf("shoulder" to pl(5, 5, 0f, .45f, 5, 7), "upper-arm" to pl(5, 7, .5f, .35f, 5, 7), "bicep" to pl(5, 7, .5f, .35f, 5, 7),
+            "tricep" to pl(5, 7, .5f, .35f, 5, 7), "armpit" to pl(5, 7, .15f, .25f, 5, 7), "elbow" to pl(7, 7, 0f, .3f, 5, 7),
+            "forearm" to pl(7, 9, .5f, .32f, 7, 9), "wrist" to pl(9, 9, 0f, .22f, 7, 9), "hand" to pl(7, 9, 1.35f, .45f, 7, 9),
+            "palm" to pl(7, 9, 1.3f, .35f, 7, 9), "finger" to pl(7, 9, 1.55f, .35f, 7, 9), "thumb" to pl(7, 9, 1.45f, .3f, 7, 9),
+            "knuckle" to pl(7, 9, 1.45f, .3f, 7, 9), "fingernail" to pl(7, 9, 1.6f, .25f, 7, 9))
+        val leg = mapOf("hip" to pl(11, 11, 0f, .35f, 11, 13), "thigh" to pl(11, 13, .5f, .38f, 11, 13), "knee" to pl(13, 13, 0f, .26f, 11, 13),
+            "kneecap" to pl(13, 13, 0f, .2f, 11, 13), "calf" to pl(13, 15, .45f, .32f, 13, 15), "shin" to pl(13, 15, .45f, .3f, 13, 15),
+            "ankle" to pl(15, 15, 0f, .2f, 13, 15), "foot" to pl(13, 15, 1.2f, .32f, 13, 15), "heel" to pl(13, 15, 1.08f, .2f, 13, 15),
+            "toe" to pl(13, 15, 1.3f, .22f, 13, 15), "toenail" to pl(13, 15, 1.32f, .15f, 13, 15))
+        val torso = mapOf("collarbone" to pl(17, 18, .06f, .3f, 17, 18, true), "chest" to pl(17, 18, .28f, .38f, 17, 18, true),
+            "back" to pl(17, 18, .4f, .45f, 17, 18, true), "spine" to pl(17, 18, .5f, .3f, 17, 18, true), "ribs" to pl(17, 18, .5f, .38f, 17, 18, true),
+            "belly" to pl(17, 18, .72f, .32f, 17, 18, true), "stomach" to pl(17, 18, .7f, .32f, 17, 18, true), "abs" to pl(17, 18, .65f, .3f, 17, 18, true),
+            "belly-button" to pl(17, 18, .85f, .1f, 17, 18, true), "navel" to pl(17, 18, .85f, .1f, 17, 18, true), "waist" to pl(17, 18, .92f, .4f, 17, 18, true),
+            "butt" to pl(18, 18, 0f, .38f, 17, 18, true), "neck" to pl(0, 17, .7f, .14f, 17, 18, true))
+        val face = mapOf("eye" to pl(1, 1, 0f, .35f, 1, 2), "eyelid" to pl(1, 1, 0f, .3f, 1, 2), "eyelash" to pl(1, 1, 0f, .35f, 1, 2),
+            "eyebrow" to pl(0, 1, 1.6f, .38f, 1, 2), "ear" to pl(3, 3, 0f, .45f, 1, 2), "cheek" to pl(0, 3, .45f, .45f, 1, 2),
+            "nose" to pl(0, 0, 0f, .42f, 1, 2, true), "mouth" to pl(19, 0, 1.9f, .5f, 1, 2, true), "lip" to pl(19, 0, 1.9f, .5f, 1, 2, true),
+            "teeth" to pl(19, 0, 1.9f, .35f, 1, 2, true), "chin" to pl(19, 0, 2.9f, .5f, 1, 2, true), "jaw" to pl(19, 0, 2.6f, .9f, 1, 2, true),
+            "forehead" to pl(0, 19, 2.3f, .85f, 1, 2, true))
+        val base = arm + leg + torso + face
+        val alias = mapOf("bicep" to "upper-arm", "biceps" to "upper-arm", "triceps" to "upper-arm", "knee-cap" to "kneecap", "tummy" to "belly",
+            "lips" to "lip", "eyelashes" to "eyelash", "lashes" to "eyelash", "brow" to "eyebrow", "brows" to "eyebrow", "buttocks" to "butt",
+            "bum" to "butt", "fingers" to "finger", "toes" to "toe", "nails" to "fingernail", "nail" to "fingernail", "jawline" to "jaw",
+            "funny-bone" to "elbow", "sole" to "foot", "instep" to "foot", "temple" to "forehead", "nape" to "neck", "lower-back" to "back",
+            "upper-back" to "back", "shoulder-blade" to "back", "pecs" to "chest", "breastbone" to "chest", "sternum" to "chest", "earlobe" to "ear")
+        base + alias.filterKeys { it !in base }.mapValues { (_, v) -> base.getValue(v).let { p -> Place(p.a, p.b, p.t, p.r, p.ra, p.rb, p.center, v) } }
+    }
+    /** The place of a body word (built in, or added as "word=part"), plurals too. */
+    fun placeOf(word: String): Place? {
+        val w = word.lowercase().trim().replace(' ', '-')
+        for (c in listOf(w, w.removeSuffix("s"), w.removeSuffix("es"))) {
+            PLACES[c]?.let { return it }
+            ext("body").firstOrNull { it.substringBefore('=') == c && '=' in it }?.let { e -> return PLACES[e.substringAfter('=')] }
+        }
+        return null
+    }
     private fun areaOf(k: String): Garment? = when (k) {
         in TWO -> Garment.TWO; in FULL -> Garment.FULL; in UPPER -> Garment.UPPER; in LOWER -> Garment.LOWER; in FEET -> Garment.FEET
         in WAIST -> Garment.WAIST; in HANDS -> Garment.HANDS; in HEAD -> Garment.HEAD; in NECK -> Garment.NECK; else -> null
@@ -177,18 +229,51 @@ object EaselWords {
     private val CLOTHES get() = UPPER + LOWER + FULL + TWO + FEET + WAIST + HANDS + HEAD + NECK
     /** Outer layers: when taken off, something is usually under them. */
     private val OUTER = setOf("jacket", "coat", "hoodie", "cardigan", "blazer", "vest", "sweater", "sweatshirt", "cape", "cloak", "armor", "armour")
-    private val HAIR = setOf("hair", "hairstyle", "haircut", "beard")
-    private val FACE = setOf("face", "expression", "smile", "eyes")
+    private val HAIR0 = setOf("hair", "hairstyle", "haircut", "beard")
+    private val FACE0 = setOf("face", "expression", "smile", "eyes")
+    private val HAIR get() = HAIR0 + ext("hair")
+    private val FACE get() = FACE0 + ext("face")
     private val POSSESSIVE = setOf("her", "his", "their", "my", "your")
-    val BODY = setOf("arm", "arms", "forearm", "wrist", "hand", "hands", "leg", "legs", "knee", "ankle", "foot", "feet", "face", "cheek", "forehead",
-        "neck", "head", "shoulder", "shoulders", "chest", "back", "belly", "stomach", "finger", "fingers", "thigh", "shin", "nose", "chin", "lip", "lips", "skin")
+    private val BODY0 = setOf("arm", "arms", "forearm", "wrist", "hand", "hands", "leg", "legs", "knee", "ankle", "foot", "feet", "face", "cheek", "forehead",
+        "neck", "head", "shoulder", "shoulders", "chest", "back", "belly", "stomach", "finger", "fingers", "thigh", "shin", "nose", "chin", "lip", "lips", "skin") + PLACES.keys
+    /** Body parts. 2.23: editable ("words-body"); an added word may name its place: "funny-bone=elbow". */
+    val BODY: Set<String> get() = BODY0 + ext("body").map { it.substringBefore('=') }
     /** Things worn on the body: taken off, the body under them is painted. */
-    val ON_BODY = setOf("cast", "bandage", "bandages", "brace", "splint", "sling", "wrap", "tattoo", "tattoos", "bruise", "scar", "cut", "wound",
+    private val ON_BODY0 = setOf("cast", "bandage", "bandages", "brace", "splint", "sling", "wrap", "tattoo", "tattoos", "bruise", "scar", "cut", "wound",
         "watch", "bracelet", "glove", "gloves", "ring", "glasses", "sunglasses", "goggles", "mask", "hat", "cap", "helmet", "hood", "necklace", "piercing", "band-aid", "bandaid")
-    private val REMOVE_VERBS = listOf("remove", "delete", "erase", "get rid of", "take out", "take away", "cut out", "eliminate", "hide")
+    val ON_BODY: Set<String> get() = ON_BODY0 + ext("worn")
+    private val REMOVE_VERBS0 = listOf("remove", "delete", "erase", "get rid of", "take out", "take away", "cut out", "eliminate", "hide")
+    private val REMOVE_VERBS get() = REMOVE_VERBS0 + ext("remove")
     private val ORD = mapOf("first" to 1, "1st" to 1, "second" to 2, "2nd" to 2, "third" to 3, "3rd" to 3, "fourth" to 4, "4th" to 4, "fifth" to 5, "5th" to 5)
 
+    /** 2.23: a body part that someone owns: "her elbow", "his left knee", "the man's belly button". Not "the back wall", "chest of drawers". */
+    fun ownedBody(raw: String): Pair<String, String>? {
+        val t = " " + raw.lowercase().replace(Regex("[^a-z0-9' -]"), " ").replace(Regex("\\s+"), " ").trim() + " "
+        val m = Regex(" (?:her|his|their|my|your|its|[a-z]+'s) (?:own )?(?:(left|right) )?([a-z-]+)(?: ([a-z]+))? ")
+        var from = 0
+        while (true) {
+            val r = m.find(t, from) ?: return null
+            val side = r.groupValues[1]; val w1 = r.groupValues[2]; val w2 = r.groupValues[3]
+            val after = t.substring(r.range.last)
+            val two = "$w1-$w2"
+            if (w2.isNotEmpty() && (two in BODY || placeOf(two) != null) && !after.startsWith(" of ")) return two to side
+            if ((w1 in BODY || placeOf(w1) != null) && w2 != "of" && w1 !in CLOTHES) return w1 to side
+            from = r.range.first + 1
+        }
+    }
+
     fun parse(raw: String): Edit {
+        val e = parse0(raw)
+        val (bw, side) = ownedBody(raw) ?: return e
+        if (e.part != Part.WHOLE) return e
+        val first = bw.substringBefore('-')
+        // the body part is the thing to change (not "remove the cast on her arm": there the cast is)
+        if (e.targetWord != first && e.targetWord != bw && e.targetWord !in setOf("left", "right", "") && e.targetWord !in PERSON_WORDS) return e
+        return e.copy(classes = setOf(0), targetWord = bw.replace('-', ' '), bodyWord = bw, bodySide = side,
+            position = if (side.isNotEmpty() && e.position == side) null else e.position)
+    }
+
+    private fun parse0(raw: String): Edit {
         val t = " " + raw.lowercase().replace(Regex("[^a-z0-9' -]"), " ").replace(Regex("\\s+"), " ").trim() + " "
         // "replace the cast" with no "with …" says nothing about the new thing: it is taken out (2.5)
         val bareReplace = Regex("^ (?:please )?(?:replace|swap out) ").containsMatchIn(t) && !Regex(" (?:with|by|for|into|to) ").containsMatchIn(t)
@@ -254,7 +339,8 @@ object EaselWords {
         if (targetWord.isEmpty() && ownedOnly && ownerWord != null) { classes = setOf(0); targetWord = ownerWord }
         // taking a thing off a body part (a cast, a bandage, a tattoo): the skin under it is painted, not the person removed
         // 2.5: also "remove her cast, show her normal arm" (body part later in the text) and "remove her cast" (a thing she wears)
-        val anyBody = bodyPart ?: words.firstOrNull { it in BODY }
+        val anyBody = bodyPart ?: ownedBody(raw)?.first?.replace('-', ' ')
+            ?: words.indices.firstOrNull { i -> words[i] in BODY && words.getOrNull(i + 1) != "of" && (words.getOrNull(i - 1) in POSSESSIVE || words.getOrNull(i - 2) in POSSESSIVE) }?.let { words[it] }
         val worn = targetWord in ON_BODY || ownerWord != null
         if (action == Action.REMOVE && part == Part.WHOLE && targetWord.isNotEmpty() && targetWord !in PERSON_WORDS && classes.isEmpty() &&
             (anyBody != null || worn)) {

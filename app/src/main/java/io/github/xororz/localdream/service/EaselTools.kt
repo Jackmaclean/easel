@@ -393,6 +393,60 @@ object EaselTools {
         return tidyMask(Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888))
     }
 
+    /** 2.23: a body part ("elbow", "eyelash", "belly button") placed from the skeleton, kept inside the person.
+     *  side: "left"/"right" = that side of the picture; both = plural or "both"; else the side seen best. Null = no skeleton. */
+    fun bodyPartMask(context: Context, backend: String, img: Bitmap, person: Bitmap?, b: io.github.xororz.localdream.data.EaselWords.Box, word: String, text: String): Bitmap? {
+        val W = io.github.xororz.localdream.data.EaselWords
+        val pl = W.placeOf(word) ?: return null
+        val P = io.github.xororz.localdream.data.EaselPose
+        val k = P.find(context, backend, img).maxByOrNull { p ->
+            val ix = maxOf(0f, minOf(p.box[2], b.x2) - maxOf(p.box[0], b.x1)); val iy = maxOf(0f, minOf(p.box[3], b.y2) - maxOf(p.box[1], b.y1)); ix * iy
+        }?.kp ?: return null
+        fun pt(i: Int): FloatArray? = when (i) {
+            17 -> mid(k, 5, 6); 18 -> mid(k, 11, 12); 19 -> mid(k, 1, 2)
+            else -> k[i].takeIf { it[2] >= 0.3f }?.let { floatArrayOf(it[0], it[1], it[2]) }
+        }
+        val mirror = intArrayOf(0, 2, 1, 4, 3, 6, 5, 8, 7, 10, 9, 12, 11, 14, 13, 16, 15, 17, 18, 19)
+        fun spot(m: Boolean): Triple<Float, Float, Float>? {
+            fun i(x: Int) = if (m) mirror[x] else x
+            val a = pt(i(pl.a)) ?: return null; val c = pt(i(pl.b)) ?: return null
+            val ra = pt(i(pl.ra)) ?: pt(mirror[i(pl.ra)]) ?: return null; val rb = pt(i(pl.rb)) ?: pt(mirror[i(pl.rb)]) ?: return null
+            val len = Math.hypot((ra[0] - rb[0]).toDouble(), (ra[1] - rb[1]).toDouble()).toFloat().coerceAtLeast(6f)
+            return Triple(a[0] + (c[0] - a[0]) * pl.t, a[1] + (c[1] - a[1]) * pl.t, (pl.r * len).coerceAtLeast(4f))
+        }
+        val t = " ${text.lowercase()} "
+        val plural = Regex(" (both|${Regex.escape(word)}s|${Regex.escape(word)}es) ").containsMatchIn(t) || word.endsWith("s") && W.placeOf(word.removeSuffix("s")) != null
+        val sides = if (pl.center) listOfNotNull(spot(false)) else {
+            val l = spot(false); val r = spot(true)
+            when {
+                plural -> listOfNotNull(l, r)
+                " left " in t -> listOfNotNull(listOfNotNull(l, r).minByOrNull { it.first })
+                " right " in t -> listOfNotNull(listOfNotNull(l, r).maxByOrNull { it.first })
+                else -> listOfNotNull(listOfNotNull(l to (k[pl.a][2] + k[pl.b][2]), r to (k[mirror[pl.a]][2] + k[mirror[pl.b]][2])).filter { it.first != null }.maxByOrNull { it.second }?.first)
+            }
+        }
+        if (sides.isEmpty()) return null
+        val w = img.width; val h = img.height
+        val pp = IntArray(w * h)
+        person?.let { (if (it.width == w && it.height == h) it else Bitmap.createScaledBitmap(it, w, h, true)).getPixels(pp, 0, w, 0, 0, w, h) }
+        val out = IntArray(w * h); var disc = 0; var inside = 0
+        for ((cx, cy, r) in sides) for (y in (cy - r).toInt().coerceIn(0, h) until (cy + r).toInt().coerceIn(0, h)) for (x in (cx - r).toInt().coerceIn(0, w) until (cx + r).toInt().coerceIn(0, w)) {
+            val dx = x - cx; val dy = y - cy; if (dx * dx + dy * dy > r * r) continue
+            val i = y * w + x; if (out[i] != 0) continue
+            disc++; out[i] = 1; if (person != null && (pp[i] shr 16 and 255) > 127) inside++
+        }
+        // keep it inside the person, unless the outline missed this part (then the circle alone)
+        val clip = person != null && inside >= disc * 0.3f
+        for (i in out.indices) out[i] = if (out[i] == 1 && (!clip || (pp[i] shr 16 and 255) > 127)) Color.WHITE else Color.BLACK
+        EditLog.add("body part '$word'" + (pl.alias?.let { " (= $it)" } ?: "") + ": ${sides.size} spot(s) from the skeleton, radius ${sides.first().third.toInt()} px" +
+            (if (clip) ", kept inside the person" else ", person outline missed it: circle only"))
+        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+    }
+    private fun mid(k: Array<FloatArray>, a: Int, b: Int): FloatArray? {
+        val p = k[a].takeIf { it[2] >= 0.3f }; val q = k[b].takeIf { it[2] >= 0.3f }
+        return when { p != null && q != null -> floatArrayOf((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, 1f); p != null -> p; else -> q }
+    }
+
     private fun garmentByFace(context: Context, backend: String, img: Bitmap, person: Bitmap, b: io.github.xororz.localdream.data.EaselWords.Box,
                               g: io.github.xororz.localdream.data.EaselWords.Garment?): Bitmap {
         val W = io.github.xororz.localdream.data.EaselWords

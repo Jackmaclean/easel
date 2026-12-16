@@ -904,35 +904,47 @@ private fun GalleryTab(navController: NavController) {
     Box(Modifier.fillMaxSize()) { HistoryScreen(navController, embedded = true) }
 }
 
-/** 2.22: the clothing words Easel knows, by body area; Geoffrey adds his own (Claude and Grok can too, with set_card). */
+/** 2.22/2.23: every word list Easel's edits use; Geoffrey adds his own (Claude and Grok can too, with set_card). */
 @Composable
 private fun ClothingWordsPanel() {
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
+    val ink = Color(0xFF1F2430); val soft = Color(0xFF5B6475)
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFF5F7FC)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { open = !open }) {
             Column(Modifier.weight(1f)) {
-                Text("Clothing words", fontWeight = FontWeight.SemiBold, color = Color(0xFF1F2430))
-                Text("Which part of the body each worn thing covers. Edits use this to select the right area.", fontSize = 12.sp, color = Color(0xFF5B6475))
+                Text("Word lists", fontWeight = FontWeight.SemiBold, color = ink)
+                Text("The words edits understand: clothing, body parts, worn things, people. Add your own here.", fontSize = 12.sp, color = soft)
             }
-            Text(if (open) "▴" else "▾", color = Color(0xFF1F2430))
+            Text(if (open) "▴" else "▾", color = ink)
         }
         if (open) {
-            val names = mapOf("upper" to "Top (shirt, jacket)", "lower" to "Bottom (pants, skirt)", "full" to "Whole body (dress, suit)", "two" to "Two pieces (bikini, tracksuit)",
-                "feet" to "Feet (shoes, socks)", "waist" to "Waist (belt, sash)", "hands" to "Hands (gloves)", "head" to "Head (hat, helmet)", "neck" to "Neck (scarf, tie)")
-            io.github.xororz.localdream.data.EaselCards.WEAR_AREAS.forEach { a ->
-                var text by remember(a) { mutableStateOf(io.github.xororz.localdream.data.EaselCards.wearWords(context, a).joinToString(", ")) }
-                var showBuilt by remember(a) { mutableStateOf(false) }
-                val built = io.github.xororz.localdream.data.EaselWords.BUILT_IN[a].orEmpty()
-                Text(names[a] ?: a, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Color(0xFF1F2430), modifier = Modifier.padding(top = 6.dp))
-                Text((if (showBuilt) built.sorted().joinToString(", ") { it.replace('-', ' ') } else "${built.size} built in · tap to see"), fontSize = 11.sp,
-                    color = Color(0xFF5B6475), modifier = Modifier.clickable { showBuilt = !showBuilt })
-                androidx.compose.material3.OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("Your words, comma separated") },
-                    modifier = Modifier.fillMaxWidth())
-                androidx.compose.material3.TextButton(onClick = {
-                    io.github.xororz.localdream.data.EaselCards.setWear(context, a, text.split(','))
-                    android.widget.Toast.makeText(context, "Saved.", android.widget.Toast.LENGTH_SHORT).show()
-                }) { Text("Save") }
+            val groups = listOf(
+                "Clothing (which area it covers)" to listOf("upper" to "Top (shirt, jacket)", "lower" to "Bottom (pants, skirt)", "full" to "Whole body (dress, suit)",
+                    "two" to "Two pieces (bikini, tracksuit)", "feet" to "Feet (shoes, socks)", "waist" to "Waist (belt, sash)", "hands" to "Hands (gloves)",
+                    "head" to "Head (hat, helmet)", "neck" to "Neck (scarf, tie)"),
+                "Body" to listOf("body" to "Body parts. To place a new word, write word=part, e.g. funny bone=elbow",
+                    "worn" to "Worn on the body (cast, tattoo): removing one paints skin under it"),
+                "Accessories you can add (which spot)" to io.github.xororz.localdream.data.EaselIntent.ACC_AREAS.map { "acc-$it" to "On the $it" },
+                "Finding things" to listOf("people" to "Words for a person (knight, nurse)", "same" to "Other names: word=thing the finder knows, e.g. puppy=dog",
+                    "hair" to "Hair words", "face" to "Face words", "remove" to "Words that mean remove (can be several words)"),
+            )
+            groups.forEach { (title, lists) ->
+                Text(title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = ink, modifier = Modifier.padding(top = 10.dp))
+                lists.forEach { (a, label) ->
+                    var text by remember(a) { mutableStateOf(io.github.xororz.localdream.data.EaselCards.wearWords(context, a).joinToString(", ")) }
+                    var showBuilt by remember(a) { mutableStateOf(false) }
+                    val built = io.github.xororz.localdream.data.EaselWords.BUILT_IN[a].orEmpty()
+                    Text(label, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = ink, modifier = Modifier.padding(top = 6.dp))
+                    Text((if (showBuilt) built.sorted().joinToString(", ") { it.replace('-', ' ') } else "${built.size} built in · tap to see"), fontSize = 11.sp,
+                        color = soft, modifier = Modifier.clickable { showBuilt = !showBuilt })
+                    androidx.compose.material3.OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("Your words, comma separated") },
+                        modifier = Modifier.fillMaxWidth())
+                    androidx.compose.material3.TextButton(onClick = {
+                        io.github.xororz.localdream.data.EaselCards.setWear(context, a, text.split(','))
+                        android.widget.Toast.makeText(context, "Saved.", android.widget.Toast.LENGTH_SHORT).show()
+                    }) { Text("Save") }
+                }
             }
         }
     }

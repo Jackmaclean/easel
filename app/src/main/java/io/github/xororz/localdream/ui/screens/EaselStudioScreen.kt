@@ -1497,8 +1497,11 @@ fun EaselStudioScreen(
         return withContext(Dispatchers.IO) {
             runCatching {
                 // 2.20: a person is outlined with their skeleton points too (clothes were left out before)
-                val isPerson = 0 in e.classes || e.part != io.github.xororz.localdream.data.EaselWords.Part.WHOLE
+                // 2.23: a body part (elbow, eyelash, belly button) is placed from the skeleton, not from the finder's box
+                val bodyWord = e.bodyWord.takeIf { it.isNotEmpty() && io.github.xororz.localdream.data.EaselWords.placeOf(it) != null }
+                val isPerson = 0 in e.classes || e.part != io.github.xororz.localdream.data.EaselWords.Part.WHOLE || bodyWord != null
                 val whole = if (isPerson) T.segmentPerson(context, backendUrl, img, box) else T.segmentBox(context, backendUrl, img, box)
+                if (bodyWord != null) T.bodyPartMask(context, backendUrl, img, whole, box, bodyWord, "${e.bodySide} ${e.targetWord}")?.let { return@runCatching it }
                 when (e.part) {
                     io.github.xororz.localdream.data.EaselWords.Part.CLOTHES -> T.garmentMask(context, backendUrl, img, whole, box, e.garment)
                     io.github.xororz.localdream.data.EaselWords.Part.WHOLE -> whole
@@ -1514,8 +1517,11 @@ fun EaselStudioScreen(
         val mask = withContext(Dispatchers.IO) {
             runCatching {
                 // 2.20: a person is outlined with their skeleton points too (clothes were left out before)
-                val isPerson = 0 in e.classes || e.part != io.github.xororz.localdream.data.EaselWords.Part.WHOLE
+                // 2.23: a body part (elbow, eyelash, belly button) is placed from the skeleton, not from the finder's box
+                val bodyWord = e.bodyWord.takeIf { it.isNotEmpty() && io.github.xororz.localdream.data.EaselWords.placeOf(it) != null }
+                val isPerson = 0 in e.classes || e.part != io.github.xororz.localdream.data.EaselWords.Part.WHOLE || bodyWord != null
                 val whole = if (isPerson) T.segmentPerson(context, backendUrl, img, box) else T.segmentBox(context, backendUrl, img, box)
+                if (bodyWord != null) T.bodyPartMask(context, backendUrl, img, whole, box, bodyWord, "${e.bodySide} ${e.targetWord}")?.let { return@runCatching it }
                 when (e.part) {
                     io.github.xororz.localdream.data.EaselWords.Part.CLOTHES -> T.garmentMask(context, backendUrl, img, whole, box, e.garment)
                     io.github.xororz.localdream.data.EaselWords.Part.WHOLE -> whole
