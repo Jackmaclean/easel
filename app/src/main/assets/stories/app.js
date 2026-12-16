@@ -831,7 +831,7 @@ function worldForNative(st) {
     hero: w.hero, hero_look: st.heroLook || w.look || '', skills: parseKV(w.skills),
     writing: w.writing, rules: w.rules, victory: w.victory, defeat: w.defeat, events: parseEvents(w.events).filter(e => !fired.includes(e.n)),
     cast: st.cast || {}, characters: w.characters || '', style: w.style, extra_style: w.extra, negative: w.negative || '', shape: w.shape, fast: w.fast !== false,
-    face: w.face !== false, seed: w.seed || 4242, model: w.model || '', image_model: w.imageModel || '', lock_loras: w.lockLoras || null,
+    face: w.face !== false, seed: w.seed || 4242, model: w.model || '', image_model: w.imageModel || '', lock_loras: w.lockLoras || null, easel_style: w.easelStyle || '',
   };
 }
 
@@ -1796,6 +1796,11 @@ function pictureMenu() {
       const names = engineStatus(true).model_names || [];
       const xl = engineStatus().sdxl_models || [];
       pick('Picture model', [['', 'Auto (see Settings: Auto picture engine)'], ...names.map(n => [n, xl.includes(n) ? n + ' · SDXL (slower, 1024 px, no LoRAs)' : n])], w.imageModel, v => updateWorld(w.id, { imageModel: v, model: '', lockLoras: null }));
+    } },
+    { icon: '🖌', label: 'Easel style', opt: w.easelStyle || 'none', run: () => {
+      const names = engineStatus(true).easel_styles || [];
+      if (!names.length) { toast('No saved styles yet. In Easel, open Style and tap "Save these settings as a style".'); return; }
+      pick('Easel style (its words, LoRAs, model and settings)', [['', 'None'], ...names.map(n => [n, n])], w.easelStyle || '', v => updateWorld(w.id, { easelStyle: v, lockLoras: null, model: '' }));
     } },
     { icon: '🔒', label: 'Story LoRAs', opt: w.lockLoras ? ((w.lockLoras.loras || []).map(l => l.name).join(', ') || 'none') + ' (kept)' : 'next picture picks', run: () => { updateWorld(w.id, { lockLoras: null }); toast('The next picture picks new LoRAs, then they are kept.'); pictureMenu(); } },
     { icon: '🙂', label: 'Fix faces', opt: w.face !== false ? 'On' : 'Off', run: () => { updateWorld(w.id, { face: w.face === false }); pictureMenu(); } },

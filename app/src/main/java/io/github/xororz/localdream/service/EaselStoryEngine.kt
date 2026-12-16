@@ -118,6 +118,7 @@ object EaselStoryEngine {
             .put("fast", EaselLlm.fastInstalled(c))
             .put("models", names.size)
             .put("model_names", JSONArray(names))
+            .put("easel_styles", JSONArray(io.github.xororz.localdream.data.EaselStyles.names(c)))
             .put("sdxl_models", JSONArray(names.filter { EaselModels.isSdxl(c, it) }))
             .put("lcm", LoraLibrary.resolve(c, "lcm_lora") != null)
             .put("styles", JSONArray(STYLES.keys.toList()))
@@ -671,7 +672,10 @@ object EaselStoryEngine {
             .filter { it.first.isNotEmpty() && !EaselModels.isInpaint(c, it.first) }
         if (models.isEmpty()) throw IllegalStateException("No picture models are installed in Easel.")
         // One model per story keeps the look steady and saves reload time.
-        val fixed = (w.optString("image_model").takeIf { it.isNotBlank() } ?: w.optString("model"))
+        // 2.17: an Easel style chosen for this story (saved in Easel: prefix, suffix, negative, LoRAs, model, settings)
+        val eStyle = w.optString("easel_style").takeIf { it.isNotBlank() }?.let { io.github.xororz.localdream.data.EaselStyles.get(c, it) }
+        val styleModel = eStyle?.optString("model")?.takeIf { id -> id.isNotBlank() && models.any { it.first == id } }
+        val fixed = (styleModel ?: w.optString("image_model").takeIf { it.isNotBlank() } ?: w.optString("model"))
             .takeIf { id -> models.any { it.first == id } }
         // Auto engine (Stories Settings): sdxl = SDXL models first (better, about 4 min a picture on CPU),
         // sd15 = SD 1.5 only (fast, LoRAs, face fix), any = let the model cards decide.
@@ -707,11 +711,21 @@ object EaselStoryEngine {
             prompt = prompt0 + (0 until loras.length()).mapNotNull { EaselCards.lora(c, loras.getJSONObject(it).optString("name")).triggers.split(',').firstOrNull()?.trim()?.trim('[', ']', '"')?.takeIf { t -> t.isNotBlank() } }
                 .joinToString("") { ", $it" }
         } else kept.forEach { (n, wt) -> loras.put(JSONObject().put("name", n).put("weight", wt.toDouble())) }
+        // the story's Easel style: its own LoRAs win over Auto and over the kept set
+        eStyle?.optJSONArray("loras")?.takeIf { it.length() > 0 }?.let { sl ->
+            while (loras.length() > 0) loras.remove(0)
+            for (i in 0 until sl.length()) sl.optJSONObject(i)?.let { o -> if (LoraLibrary.resolve(c, o.optString("name")) != null) loras.put(JSONObject().put("name", o.optString("name")).put("weight", o.optDouble("weight", 0.8))) }
+            prompt = prompt0
+        }
         var steps = plan.steps; var cfg = plan.cfg; var sch = plan.scheduler
         if (!set.optBoolean("use_card", true)) {
             steps = set.optInt("steps", 20).coerceIn(4, 60)
             cfg = set.optDouble("cfg", 7.0).toFloat().coerceIn(1f, 15f)
             sch = set.optString("scheduler", "dpm_karras").ifBlank { "dpm_karras" }
+        }
+        if (eStyle != null && eStyle.optInt("steps", 0) > 0) {
+            steps = eStyle.optInt("steps"); cfg = eStyle.optDouble("cfg", cfg.toDouble()).toFloat()
+            sch = eStyle.optString("scheduler").ifBlank { sch }
         }
         val isSdxl = EaselModels.isSdxl(c, plan.modelId)
         if (isSdxl) {
@@ -751,9 +765,10 @@ object EaselStoryEngine {
         val baseNeg = set.optString("negative").takeIf { set.has("negative") } ?: NEGATIVE
         val styleOv = set.optJSONObject("styles")?.optJSONObject(w.optString("style"))
         val styleNeg = styleOv?.optString("neg")?.takeIf { styleOv.has("neg") } ?: STYLE_NEG[w.optString("style")] ?: ""
+        if (eStyle != null) prompt = io.github.xororz.localdream.data.EaselStyles.wrap(prompt, eStyle)
         val (safePrompt, guard) = safety(prompt, set)
         prompt = clothed(safePrompt, set)
-        val negative = listOf(if (guard) (set.optString("safety_negative").takeIf { set.has("safety_negative") } ?: SAFETY_NEG) else "", baseNeg.take(600), styleNeg, w.optString("negative").take(300))
+        val negative = listOf(if (guard) (set.optString("safety_negative").takeIf { set.has("safety_negative") } ?: SAFETY_NEG) else "", baseNeg.take(600), styleNeg, w.optString("negative").take(300), eStyle?.optString("negative").orEmpty().take(300))
             .filter { it.isNotBlank() }.joinToString(", ")
         val started = System.currentTimeMillis()
         var peopleBoxes: List<List<Float>> = emptyList()
