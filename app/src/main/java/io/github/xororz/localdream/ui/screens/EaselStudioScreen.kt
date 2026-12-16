@@ -2554,7 +2554,7 @@ pictureForeign = true
                     .padding(vertical = 2.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(model?.name ?: modelId, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = SInk, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Text(remember(modelId) { io.github.xororz.localdream.data.EaselCards.model(context, modelId).shown }, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = SInk, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     if (onPickModel != null) Text("  Change ▾", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = STeal)
                 }
                 val status = when {

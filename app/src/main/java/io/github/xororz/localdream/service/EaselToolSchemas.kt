@@ -127,7 +127,7 @@ object EaselToolSchemas {
  {
   "name": "set_card",
   "description": "Write the Auto card of one model or LoRA on the phone (after installing it, look it up and set this). kind: model or lora. id: model id or LoRA name as phone_status shows. cats: subjects it is good at (existing subjects, or new ones defined in new_subjects). LoRA: weight and triggers (comma separated trigger words; Auto only suggests them). Model: steps, cfg, scheduler (0 / empty = keep the user's). new_subjects: {subject: [prompt words that mean it]} to add subjects Auto can recognise. Set cats to [] to keep Auto from ever picking it.",
-  "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["model", "lora"]}, "id": {"type": "string"}, "cats": {"type": "array", "items": {"type": "string"}}, "weight": {"type": "number"}, "triggers": {"type": "string"}, "steps": {"type": "integer"}, "cfg": {"type": "number"}, "scheduler": {"type": "string"}, "notes": {"type": "string"}, "new_subjects": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}}}, "required": ["kind", "id"]}
+  "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["model", "lora"]}, "id": {"type": "string"}, "cats": {"type": "array", "items": {"type": "string"}}, "weight": {"type": "number"}, "triggers": {"type": "string"}, "steps": {"type": "integer"}, "cfg": {"type": "number"}, "scheduler": {"type": "string"}, "notes": {"type": "string"}, "title": {"type": "string", "description": "Display name shown on the phone (the file name stays the id)"}, "new_subjects": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}}}, "required": ["kind", "id"]}
  },
  {
   "name": "edit_with_words",

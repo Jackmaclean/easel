@@ -31,11 +31,80 @@ object EaselCards {
         val triggers: String = "",
         val notes: String = "",
         val guessed: Boolean = true,    // true = from the file name, not edited yet
+        val title: String = "",         // 2.12: display name (the file name stays the id)
     ) {
+        /** What the screen shows: the card's own name, else the built-in one, else the file name. */
+        val shown: String get() = title.ifBlank { TITLES["$kind:$id"] ?: id }
         fun toJson(): JSONObject = JSONObject().put("id", id).put("kind", kind).put("cats", JSONArray(cats))
             .put("steps", steps).put("cfg", cfg.toDouble()).put("scheduler", scheduler).put("weight", weight.toDouble())
-            .put("triggers", triggers).put("notes", notes).put("guessed", guessed)
+            .put("triggers", triggers).put("notes", notes).put("guessed", guessed).put("title", title)
     }
+
+    /** 2.12: built-in display names (file names stay as ids). A card's own title, set on the phone, wins. */
+    val TITLES: Map<String, String> = mapOf(
+        "model:DreamShaperXL_Lightning" to "Painted fantasy (DreamShaper)",
+        "model:JuggernautRagnarok_DMD2_XL" to "Realistic photo, all-round (Juggernaut)",
+        "model:Lustify_Endgame_DMD2_XL" to "Realistic people, adult (Lustify)",
+        "model:mopMix_LomoXL" to "Film photo of places (mopMix, no LoRAs)",
+        "model:PMaster_Lightning_XL" to "Cinematic scenes (PMaster)",
+        "model:PonyV6_Turbo_XL" to "Pony base: for Pony LoRAs",
+        "model:RealVisXL_V5_Lightning" to "Realistic photo of people (RealVis)",
+        "model:WaiIllustrious_XL" to "Anime and illustration (Wai)",
+        "lora:Majestic-Fantasy-Architecture-V2_ponyXL_LOREVER" to "Fantasy castles and buildings (Pony)",
+        "lora:ahegao_pony" to "Ahegao face (Pony)",
+        "lora:autopsy_v2_pony" to "Autopsy, open body (Pony)",
+        "lora:blood_pony" to "Blood and gore (Pony)",
+        "lora:corpse_v2_pony" to "Dead body v2 (Pony, unchecked)",
+        "lora:corpse_v3_pony" to "Dead body v3 (Pony)",
+        "lora:corpse_v4_pony" to "Dead body v4 (Pony, unchecked)",
+        "lora:creampie_pony" to "Creampie (Pony)",
+        "lora:crying_xl" to "Crying and tears (slider)",
+        "lora:cyber_ui_xl" to "Sci-fi screens and HUD",
+        "lora:decapitation_v2_pony" to "Decapitation (Pony, unchecked)",
+        "lora:detail_tweaker_xl" to "More detail",
+        "lora:detail_xl" to "More detail (seems a copy of the one above)",
+        "lora:detailed_pussy_pony" to "Female genital detail (Pony)",
+        "lora:dmd2_speed_xl" to "Speed: few steps (plain SDXL only)",
+        "lora:dnd_art_xl" to "D&D book art style",
+        "lora:doggystyle_behind_sdxl" to "Sex position: from behind",
+        "lora:epic_fantasy_xl" to "Epic fantasy heroes and armor",
+        "lora:fabric_wrinkles_sdxl" to "Realistic cloth folds",
+        "lora:face_detailer_xl" to "Sharper, detailed faces",
+        "lora:fantasy_monsters_xl" to "Fantasy monsters",
+        "lora:game_assets_xl" to "Game icons with round frames",
+        "lora:ghibli_xl" to "Studio Ghibli look",
+        "lora:hands_xl" to "Better hands (slider)",
+        "lora:hanged_v5_pony" to "Hanging (anime XL, unchecked)",
+        "lora:headshot_pony" to "Headshot wound (Pony, unchecked)",
+        "lora:high_angle_pony" to "Camera from above (Pony)",
+        "lora:horror_gore_sdxl" to "WRONG FILE: SD 1.5 anime character, won't work",
+        "lora:hud_elements_xl" to "HUD rings and gauges",
+        "lora:icons_xl" to "App and game icons",
+        "lora:interiors_xl" to "Room interiors",
+        "lora:isometric_xl" to "Isometric scenes",
+        "lora:labiaplasty_innie_sdxl" to "Female genital shape (photoreal)",
+        "lora:mating_press_pony" to "Sex position: mating press (Pony)",
+        "lora:necro_v4_pony" to "Necro (Pony, unchecked)",
+        "lora:nsfw_pov_all_in_one_mini" to "Adult POV scenes",
+        "lora:nsfw_pov_mini" to "Adult POV scenes (seems a copy)",
+        "lora:orgasm_face_pony" to "Character 'datmai', not an orgasm face (Pony)",
+        "lora:pastel_gore_pony" to "Pastel-colored gore (Pony)",
+        "lora:perfect_ass_slider_pony" to "Hip and butt size (slider, Pony)",
+        "lora:pixel_art_xl" to "Pixel art",
+        "lora:proper_hands_xl" to "Better hands",
+        "lora:real_humans_xl" to "Ordinary real-looking people",
+        "lora:real_penis_pony" to "Male genital detail (Pony)",
+        "lora:rough_sex_pony" to "Rough sex, manga motion lines (Pony)",
+        "lora:rpg_items_xl" to "RPG potions and items",
+        "lora:ruined_orgasm_pony" to "Ruined orgasm (Pony)",
+        "lora:show_pussy_side_pony" to "Explicit pose, lying on side (Pony)",
+        "lora:slimy_fluid_illustrious" to "Slime and goo (Illustrious)",
+        "lora:texture_topdown_xl" to "Top-down game textures",
+        "lora:throat_slitting_pony" to "Throat cut (anime XL, unchecked)",
+        "lora:uncensored_pony" to "Uncensored anatomy (Pony)",
+        "lora:unrestricted_blood_gore" to "WRONG FILE: SD 1.5 gore, won't work",
+        "lora:western_dragons_xl" to "Western dragons",
+    )
 
     private fun file(c: Context) = File(c.filesDir, "easel_cards.json")
     private fun subjectsFile(c: Context) = File(c.filesDir, "easel_subjects.json")
@@ -65,7 +134,7 @@ object EaselCards {
         return Card(
             o.getString("id"), o.optString("kind", "model"), (0 until a.length()).map { a.getString(it) },
             o.optInt("steps", 0), o.optDouble("cfg", 0.0).toFloat(), o.optString("scheduler", ""),
-            o.optDouble("weight", 0.7).toFloat(), o.optString("triggers", ""), o.optString("notes", ""), o.optBoolean("guessed", false),
+            o.optDouble("weight", 0.7).toFloat(), o.optString("triggers", ""), o.optString("notes", ""), o.optBoolean("guessed", false), o.optString("title", ""),
         )
     }
 
@@ -371,6 +440,7 @@ object EaselCards {
             weight = if (p.has("weight")) p.optDouble("weight").toFloat() else old.weight,
             triggers = if (p.has("triggers")) p.optString("triggers") else old.triggers,
             notes = if (p.has("notes")) p.optString("notes") else old.notes,
+            title = if (p.has("title")) p.optString("title").trim().take(60) else old.title,
         )
         save(c, card)
         val unknown = cats.filter { it !in known }

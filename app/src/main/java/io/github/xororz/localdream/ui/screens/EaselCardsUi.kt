@@ -58,6 +58,7 @@ fun EaselCardDialog(kind: String, id: String, title: String, onClose: () -> Unit
     var weight by remember { mutableFloatStateOf(card.weight) }
     var triggers by remember { mutableStateOf(card.triggers) }
     var notes by remember { mutableStateOf(card.notes) }
+    var shownName by remember { mutableStateOf(card.shown) }
     var allCats by remember { mutableStateOf(EaselCards.allCats(context)) }
     var newName by remember { mutableStateOf("") }
     var newWords by remember { mutableStateOf("") }
@@ -103,12 +104,14 @@ fun EaselCardDialog(kind: String, id: String, title: String, onClose: () -> Unit
                         }
                     }
                 }
+                OutlinedTextField(value = shownName, onValueChange = { shownName = it.take(60) }, label = { Text("Name shown in Easel (file stays the same)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") }, modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
             Button(onClick = {
-                EaselCards.save(context, card.copy(cats = allCats.filter { it in cats }, steps = steps, cfg = cfg, scheduler = sch, weight = weight, triggers = triggers.trim(), notes = notes.trim()))
+                EaselCards.save(context, card.copy(cats = allCats.filter { it in cats }, steps = steps, cfg = cfg, scheduler = sch, weight = weight, triggers = triggers.trim(), notes = notes.trim(),
+                    title = if (shownName.trim() == (EaselCards.TITLES["${card.kind}:${card.id}"] ?: card.id)) "" else shownName.trim()))
                 onClose()
             }, colors = ButtonDefaults.buttonColors(containerColor = CTeal)) { Text("Save") }
         },
@@ -159,7 +162,7 @@ fun EaselAutoPlanDialog(
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Model", fontSize = 12.sp, color = CSoft)
-                        Text(modelName + if (modelId != plan.modelId) "  (your pick)" else "", fontWeight = FontWeight.SemiBold, color = CInk)
+                        Text(EaselCards.model(context, modelId).shown + if (modelId != plan.modelId) "  (your pick)" else "", fontWeight = FontWeight.SemiBold, color = CInk)
                     }
                     TextButton(onClick = { pickModel = !pickModel }) { Text(if (pickModel) "Close" else "Change", color = CTeal) }
                 }
@@ -170,7 +173,7 @@ fun EaselAutoPlanDialog(
                     models.sortedBy { (id, _) -> order.indexOf(id).let { if (it < 0) 999 else it } }.forEach { (id, name) ->
                         val card = EaselCards.model(context, id)
                         Column(Modifier.fillMaxWidth().clickable { modelId = id; pickModel = false }.padding(vertical = 8.dp, horizontal = 6.dp)) {
-                            Text((if (id == modelId) "✓ " else "") + name + if (id == top) "  ★ best fit for this prompt" else "",
+                            Text((if (id == modelId) "✓ " else "") + card.shown + if (id == top) "  ★ best fit for this prompt" else "",
                                 color = CInk, fontSize = 14.sp, fontWeight = if (id == modelId) FontWeight.SemiBold else FontWeight.Normal)
                             Text("Best for: " + (card.cats.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: "not set (edit its card in Models)"),
                                 color = CSoft, fontSize = 12.sp)
@@ -183,7 +186,7 @@ fun EaselAutoPlanDialog(
                 loras.forEachIndexed { i, (n, w) ->
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("$n  ${"%.2f".format(w)}" + if (n in plan.yours) "  (your pick)" else "  (suggested)", color = CInk, fontSize = 14.sp)
+                            Text(EaselCards.lora(context, n).shown + "  ${"%.2f".format(w)}" + if (n in plan.yours) "  (your pick)" else "  (suggested)", color = CInk, fontSize = 14.sp)
                             EaselCards.misfit(n, modelId)?.let { Text("⚠ $it", color = Color(0xFFC2410C), fontSize = 12.sp) }
                         }
                         TextButton(onClick = { loras.removeAt(i) }) { Text("✕", color = CSoft) }

@@ -395,7 +395,7 @@ private fun CreateTab(navController: NavController, goLibrary: () -> Unit, openC
                 models.forEach { m ->
                     val thumb = remember(m.id) { io.github.xororz.localdream.data.EaselModels.thumb(context, m.id) }
                     LibraryRow(
-                        m.name,
+                        io.github.xororz.localdream.data.EaselCards.model(context, m.id).shown,
                         if (m.runOnCpu) "GPU / CPU" else "NPU",
                         if (m.id == current.id) null else "Use",
                         thumb = thumb,
@@ -584,7 +584,7 @@ private fun LibraryTab(navController: NavController, goCreate: () -> Unit) {
                         val thumb = remember(m.id, hiddenTick) { io.github.xororz.localdream.data.EaselModels.thumb(context, m.id) }
                         val isHidden = m.id in hidden
                         LibraryRow(
-                            m.name,
+                            remember(m.id, cardTick) { io.github.xororz.localdream.data.EaselCards.model(context, m.id).shown },
                             (if (isHidden) "Hidden · " else "") +
                                 (if (io.github.xororz.localdream.data.EaselModels.isInpaint(context, m.id)) "Inpainting · " else "") +
                                 (if (m.runOnCpu) "GPU / CPU" else "NPU"),
@@ -615,8 +615,8 @@ private fun LibraryTab(navController: NavController, goCreate: () -> Unit) {
                     loras.forEach { f ->
                         val tags = remember(f) { EaselTools.loraCard(f).optJSONArray("top_tags")?.let { a -> (0 until minOf(3, a.length())).joinToString(", ") { a.getString(it) } } }
                         val lc = remember(f, cardTick) { io.github.xororz.localdream.data.EaselCards.lora(context, f.nameWithoutExtension) }
-                        LibraryRow(f.nameWithoutExtension,
-                            (if (lc.cats.isEmpty()) "Auto: no card yet · " else "Auto: " + lc.cats.joinToString(", ") + " · ") + (tags?.ifBlank { null } ?: "${f.length() / 1_000_000} MB"),
+                        LibraryRow(lc.shown,
+                            (if (lc.shown != f.nameWithoutExtension) f.nameWithoutExtension + " · " else "") + (if (lc.cats.isEmpty()) "Auto: no card yet · " else "Auto: " + lc.cats.joinToString(", ") + " · ") + (tags?.ifBlank { null } ?: "${f.length() / 1_000_000} MB"),
                             null, onDelete = {
                             LoraLibrary.delete(context, f.nameWithoutExtension)
                             loras = LoraLibrary.list(context)

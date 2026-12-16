@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
@@ -86,12 +87,14 @@ fun LoraDialog(onDismiss: () -> Unit, modelId: String? = null, isSdxl: Boolean =
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("all") }
     var showMore by remember { mutableStateOf(false) }
-    val cards = remember(names) { names.associateWith { io.github.xororz.localdream.data.EaselCards.lora(context, it) } }
+    var cardsVer by remember { mutableStateOf(0) }
+    var renaming by remember { mutableStateOf<String?>(null) }
+    val cards = remember(names, cardsVer) { names.associateWith { io.github.xororz.localdream.data.EaselCards.lora(context, it) } }
     val subjects = remember(cards) { cards.values.flatMap { it.cats }.distinct().sorted() }
     val shown = names.filter { n ->
         val card = cards[n]
         val q = query.trim().lowercase()
-        (q.isEmpty() || n.lowercase().contains(q) || card?.notes?.lowercase()?.contains(q) == true || card?.triggers?.lowercase()?.contains(q) == true ||
+        (q.isEmpty() || n.lowercase().contains(q) || card?.shown?.lowercase()?.contains(q) == true || card?.notes?.lowercase()?.contains(q) == true || card?.triggers?.lowercase()?.contains(q) == true ||
             card?.cats?.any { it.contains(q) } == true) &&
             when (filter) {
                 "all" -> true
@@ -101,7 +104,28 @@ fun LoraDialog(onDismiss: () -> Unit, modelId: String? = null, isSdxl: Boolean =
                 "untagged" -> card?.cats.isNullOrEmpty()
                 else -> card?.cats?.contains(filter) == true
             }
-    }.sortedWith(compareBy({ !selection.containsKey(it) }, { it.lowercase() }))
+    }.sortedWith(compareBy({ !selection.containsKey(it) }, { (cards[it]?.shown ?: it).lowercase() }))
+    renaming?.let { rn ->
+        val c0 = io.github.xororz.localdream.data.EaselCards.lora(context, rn)
+        var t by remember(rn) { mutableStateOf(c0.shown) }
+        var nt by remember(rn) { mutableStateOf(c0.notes.takeIf { !it.startsWith("Unknown LoRA") }.orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Name and notes") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("File: $rn (stays the same, so saved styles and Claude still find it)", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(value = t, onValueChange = { t = it.take(60) }, label = { Text("Name shown in Easel") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = nt, onValueChange = { nt = it }, label = { Text("What it does") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = { TextButton(onClick = {
+                io.github.xororz.localdream.data.EaselCards.save(context, c0.copy(title = if (t.trim() == (io.github.xororz.localdream.data.EaselCards.TITLES["lora:$rn"] ?: rn)) "" else t.trim(), notes = nt.trim()))
+                cardsVer++; renaming = null
+            }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
+        )
+    }
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -145,10 +169,12 @@ fun LoraDialog(onDismiss: () -> Unit, modelId: String? = null, isSdxl: Boolean =
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Checkbox(checked = on, onCheckedChange = { c -> update(if (c) selection + (name to w) else selection - name) })
                                     Column(Modifier.weight(1f)) {
-                                        Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(card?.shown ?: name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        if ((card?.shown ?: name) != name) Text("File: $name", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(fam.replaceFirstChar { it.uppercase() } + (card?.cats?.takeIf { it.isNotEmpty() }?.let { " · good for: " + it.joinToString(", ") } ?: " · no card yet"),
                                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
+                                    IconButton(onClick = { renaming = name }) { Icon(Icons.Default.Edit, contentDescription = "rename $name") }
                                     IconButton(onClick = {
                                         LoraLibrary.delete(context, name)
                                         names = LoraLibrary.names(context)
