@@ -138,7 +138,7 @@ END: WIN
         val W = io.github.xororz.localdream.data.EaselWords
         assertEquals("LOWER", W.garmentOf("give her panties")?.name); assertEquals("LOWER", W.garmentOf("blue jeans")?.name)
         assertEquals("UPPER", W.garmentOf("a leather jacket")?.name); assertEquals("FULL", W.garmentOf("a red dress")?.name)
-        org.junit.Assert.assertNull(W.garmentOf("a red hat on the table"))
+        assertEquals("HEAD", W.garmentOf("a red hat")?.name); org.junit.Assert.assertNull(W.garmentOf("a red car on the table"))
         // the rule planner (no AI) gives one edit too
         val r = D.rules("Remove her pants, give her panties", true).steps
         assertEquals(1, r.size); assertEquals(EDIT, r[0].tool)
@@ -240,7 +240,7 @@ END: WIN
         val gown = E.fixClothing(E.barePhrase(P("add", "her", "flowing rainbow evening gown, layered fabric, shimmering colors", "whole", true), "give her a flowing rainbow evening gown"), "give her a flowing rainbow evening gown")
         assertEquals("edit", gown.op); assertEquals(true, gown.outfitChange()); assertEquals(G, gown.garment())
         val bikini = P("edit", "her clothes", "chainmail bikini, metallic links, fitted top and bottom, chainmail over bare skin", "bottom", true)
-        assertEquals(G, bikini.garment()); assertEquals(true, bikini.outfitChange())
+        assertEquals(io.github.xororz.localdream.data.EaselWords.Garment.TWO, bikini.garment()); assertEquals(true, bikini.outfitChange())
         val bare = E.barePhrase(P("edit", "rainbow flowing sundress", "rainbow colors, flowing fabric, layered ruffles", "whole", false), "rainbow flowing sundress")
         assertEquals("the clothes", bare.target); assertEquals(true, bare.outfitChange()); assertTrue(bare.paint.contains("sundress"))
         val red = E.barePhrase(P("edit", "her dress", "red dress", "whole", false), "make her dress red")

@@ -122,6 +122,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        runCatching { io.github.xororz.localdream.data.EaselCards.refreshWear(this) }
         // Easel: bring the Claude link back if it was left on.
         try {
             val rp = getSharedPreferences(io.github.xororz.localdream.service.RelayBridgeService.PREFS, MODE_PRIVATE)

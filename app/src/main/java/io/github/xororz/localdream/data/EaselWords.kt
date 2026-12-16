@@ -27,7 +27,8 @@ object EaselWords {
         /** Taking off clothes, hair or a face: the area needs something painted in, so ask what. */
         val asksFill: Boolean get() = action == Action.REMOVE && part != Part.WHOLE
     }
-    enum class Garment { UPPER, LOWER, FULL }
+    /** 2.22: the body area a worn thing covers. TWO = a top and a bottom (bikini, tracksuit): both, not the skin between. */
+    enum class Garment { UPPER, LOWER, FULL, TWO, FEET, WAIST, HANDS, HEAD, NECK }
 
     /** COCO-80 names in model order. */
     val COCO = listOf(
@@ -63,27 +64,81 @@ object EaselWords {
         "bag" to "handbag", "purse" to "handbag", "ball" to "sports ball", "teddy" to "teddy bear", "fridge" to "refrigerator",
         "computer" to "laptop", "doughnut" to "donut", "pony" to "horse", "lamb" to "sheep", "calf" to "cow",
     )
-    private val UPPER = setOf("shirt", "jacket", "coat", "top", "sweater", "hoodie", "blouse", "tshirt", "t-shirt", "vest", "cardigan",
-        "blazer", "sweatshirt", "tanktop", "bra", "corset", "armor", "armour", "cape", "cloak", "tunic", "jersey", "polo", "breastplate", "poncho", "camisole", "raincoat", "overcoat", "waistcoat", "undershirt", "crop-top", "chainmail", "hauberk")
-    private val LOWER = setOf("pants", "jeans", "skirt", "shorts", "trousers", "leggings", "slacks", "sweatpants", "joggers", "tights", "stockings",
-        "kilt", "underwear", "panties", "briefs", "boxers", "thong", "trunks", "greaves", "breeches", "chaps", "miniskirt", "underpants", "loincloth")
-    private val FULL = setOf("dress", "outfit", "clothes", "clothing", "robe", "suit", "uniform", "costume", "gown", "bikini", "swimsuit", "jumpsuit", "kimono",
-        "lingerie", "sundress", "minidress", "nightdress", "ballgown", "tracksuit", "catsuit", "playsuit", "romper", "tuxedo", "pajamas", "pyjamas", "overalls", "nightgown", "toga", "sari", "wetsuit", "spacesuit", "bodysuit", "leotard")
+    private val UPPER0 = setOf("shirt", "jacket", "coat", "top", "sweater", "hoodie", "blouse", "tshirt", "t-shirt", "tee", "vest", "cardigan",
+        "blazer", "sweatshirt", "tanktop", "tank-top", "bra", "bralette", "corset", "bustier", "armor", "armour", "cape", "cloak", "mantle", "shawl", "tunic", "jersey",
+        "polo", "breastplate", "cuirass", "poncho", "camisole", "cami", "raincoat", "overcoat", "trenchcoat", "parka", "anorak", "windbreaker", "peacoat", "waistcoat",
+        "undershirt", "crop-top", "croptop", "chainmail", "hauberk", "brigandine", "gambeson", "doublet", "jerkin", "bodice", "halter", "turtleneck", "pullover",
+        "jumper", "fleece", "puffer", "bomber", "kimono-top", "shrug", "bolero", "tabard", "surcoat", "pauldrons", "sports-bra", "henley", "flannel", "smock")
+    private val LOWER0 = setOf("pants", "jeans", "skirt", "shorts", "trousers", "leggings", "slacks", "sweatpants", "joggers", "tights", "stockings",
+        "kilt", "underwear", "panties", "briefs", "boxers", "thong", "trunks", "greaves", "breeches", "chaps", "miniskirt", "underpants", "loincloth",
+        "culottes", "capris", "chinos", "cargos", "khakis", "bloomers", "hakama", "sarong", "skort", "jeggings", "yoga-pants", "board-shorts", "hotpants",
+        "pantyhose", "petticoat", "maxi-skirt", "midi-skirt", "pencil-skirt", "tutu", "dungarees-bottom", "lederhosen", "cuisses", "tassets", "faulds")
+    private val FULL0 = setOf("dress", "outfit", "clothes", "clothing", "robe", "suit", "uniform", "costume", "gown", "swimsuit", "jumpsuit", "kimono",
+        "lingerie", "sundress", "minidress", "nightdress", "ballgown", "catsuit", "playsuit", "romper", "tuxedo", "nightgown", "toga", "sari", "saree",
+        "wetsuit", "spacesuit", "bodysuit", "leotard", "overalls", "dungarees", "coveralls", "boilersuit", "onesie", "cassock", "habit", "abaya", "kaftan",
+        "caftan", "hanbok", "qipao", "cheongsam", "dirndl", "chemise", "negligee", "teddy", "unitard", "armor-suit", "plate-armor", "spacesuit", "hazmat",
+        "lab-coat", "apron", "smock-dress", "wedding-dress", "evening-gown", "prom-dress", "pinafore")
+    private val TWO0 = setOf("bikini", "two-piece", "tracksuit", "pajamas", "pyjamas", "tankini", "co-ord", "coord", "matching-set", "scrubs", "gi",
+        "karate-gi", "sweatsuit", "loungewear", "swimwear")
+    private val FEET0 = setOf("shoes", "shoe", "boots", "boot", "sneakers", "sneaker", "trainers", "sandals", "sandal", "heels", "high-heels", "stilettos",
+        "pumps", "flats", "loafers", "slippers", "flip-flops", "clogs", "moccasins", "socks", "sock", "booties", "wellies", "galoshes", "sabatons", "cleats",
+        "oxfords", "brogues", "espadrilles", "mules", "wedges", "platforms", "footwear", "geta", "tabi")
+    private val WAIST0 = setOf("belt", "sash", "obi", "cummerbund", "girdle", "waistband", "fanny-pack", "utility-belt", "baldric", "garter")
+    private val HANDS0 = setOf("gloves", "glove", "mittens", "mitten", "gauntlets", "gauntlet", "bracers", "vambraces", "wristbands", "fingerless-gloves")
+    private val HEAD0 = setOf("hat", "cap", "helmet", "crown", "tiara", "beanie", "headband", "bandana", "hood", "beret", "fedora", "sombrero", "turban",
+        "hijab", "headscarf", "veil", "circlet", "diadem", "visor", "bonnet", "top-hat", "cowboy-hat", "baseball-cap", "headdress", "wreath", "headwrap", "durag")
+    private val NECK0 = setOf("scarf", "tie", "necktie", "bowtie", "bow-tie", "necklace", "choker", "collar", "pendant", "cravat", "ascot", "gorget", "neckerchief", "lanyard", "amulet")
 
+    // 2.22: words added on the phone (Models › Clothing words) or by Claude/Grok (set_card new_subjects "wear-feet": [...])
+    @Volatile var extra: Map<String, Set<String>> = emptyMap()
+    private fun ext(k: String) = extra[k].orEmpty()
+    private val UPPER get() = UPPER0 + ext("upper")
+    private val LOWER get() = LOWER0 + ext("lower")
+    private val FULL get() = FULL0 + ext("full")
+    private val TWO get() = TWO0 + ext("two")
+    private val FEET get() = FEET0 + ext("feet")
+    private val WAIST get() = WAIST0 + ext("waist")
+    private val HANDS get() = HANDS0 + ext("hands")
+    private val HEAD get() = HEAD0 + ext("head")
+    private val NECK get() = NECK0 + ext("neck")
+    /** 2.22: area <-> the word the language model and the plan use. */
+    fun wearName(g: Garment?): String = when (g) {
+        Garment.UPPER -> "top"; Garment.LOWER -> "bottom"; Garment.FULL -> "whole"; Garment.TWO -> "two"; Garment.FEET -> "feet"
+        Garment.WAIST -> "waist"; Garment.HANDS -> "hands"; Garment.HEAD -> "head"; Garment.NECK -> "neck"; null -> ""
+    }
+    fun fromWear(w: String): Garment? = when {
+        w.startsWith("top") || w.startsWith("up") -> Garment.UPPER; w.startsWith("bot") || w.startsWith("low") -> Garment.LOWER
+        w.startsWith("whole") || w.startsWith("full") -> Garment.FULL; w.startsWith("two") -> Garment.TWO; w.startsWith("feet") || w.startsWith("foot") -> Garment.FEET
+        w.startsWith("waist") -> Garment.WAIST; w.startsWith("hand") -> Garment.HANDS; w.startsWith("head") -> Garment.HEAD; w.startsWith("neck") -> Garment.NECK
+        else -> null
+    }
+    /** Built-in words for each area (for the editor). */
+    val BUILT_IN: Map<String, Set<String>> get() = mapOf("upper" to UPPER0, "lower" to LOWER0, "full" to FULL0, "two" to TWO0, "feet" to FEET0,
+        "waist" to WAIST0, "hands" to HANDS0, "head" to HEAD0, "neck" to NECK0)
+    private fun areaOf(k: String): Garment? = when (k) {
+        in TWO -> Garment.TWO; in FULL -> Garment.FULL; in UPPER -> Garment.UPPER; in LOWER -> Garment.LOWER; in FEET -> Garment.FEET
+        in WAIST -> Garment.WAIST; in HANDS -> Garment.HANDS; in HEAD -> Garment.HEAD; in NECK -> Garment.NECK; else -> null
+    }
+    private fun known(w: String) = areaOf(w) != null
+    /** Hyphen or space: "high heels" and "high-heels" are the same word. */
+    private fun words(text: String): List<String> {
+        val ws = text.lowercase().split(Regex("[^a-z-]+")).filter { it.isNotEmpty() }
+        return ws.indices.flatMap { i -> listOfNotNull(ws.getOrNull(i + 1)?.let { "${ws[i]}-$it" }, ws[i]) }
+    }
     private fun clothingWord(w: String): String? {
-        if (w in UPPER || w in LOWER || w in FULL) return w
+        if (known(w)) return w
         val one = w.removeSuffix("s")
-        if (one in UPPER || one in LOWER || one in FULL) return one
+        if (known(one)) return one
         return null
     }
     private val GENERIC = setOf("clothes", "clothing", "outfit")
     /** The clothing word in the text ("gown", "tunic"), or null. A plain word like "clothes" is returned only when no other is there. */
     fun garmentNoun(text: String): String? {
         var generic: String? = null
-        for (w in text.lowercase().split(Regex("[^a-z-]+"))) {
+        for (w in words(text)) {
             val k = clothingWord(w) ?: continue
             if (k in GENERIC) { generic = generic ?: k; continue }
-            if (k in UPPER || k in LOWER || k in FULL) return k
+            return k
         }
         return generic
     }
@@ -100,27 +155,26 @@ object EaselWords {
 
     /** The widest body area of the clothing words in the text: whole when any word is a whole-body piece, or when a top and a bottom are both named. */
     fun widestGarment(text: String): Garment? {
-        var up = false; var low = false
-        for (w in text.lowercase().split(Regex("[^a-z-]+"))) {
+        var up = false; var low = false; var other: Garment? = null
+        for (w in words(text)) {
             val k = clothingWord(w) ?: continue
-            if (k in FULL && k !in GENERIC) return Garment.FULL
-            if (k in UPPER) up = true
-            if (k in LOWER) low = true
+            when (val g = areaOf(k)) {
+                Garment.FULL -> if (k !in GENERIC) return Garment.FULL
+                Garment.TWO -> return Garment.TWO
+                Garment.UPPER -> up = true
+                Garment.LOWER -> low = true
+                else -> other = other ?: g
+            }
         }
-        return if (up && low) Garment.FULL else if (up) Garment.UPPER else if (low) Garment.LOWER else null
+        return if (up && low) Garment.FULL else if (up) Garment.UPPER else if (low) Garment.LOWER else other
     }
 
     /** Which body area a piece of clothing named in the text covers (the first clothing word wins), or null. */
     fun garmentOf(text: String): Garment? {
-        for (w in text.lowercase().split(Regex("[^a-z-]+"))) {
-            val k = clothingWord(w) ?: continue
-            if (k in UPPER) return Garment.UPPER
-            if (k in LOWER) return Garment.LOWER
-            if (k in FULL) return Garment.FULL
-        }
+        for (w in words(text)) { val k = clothingWord(w) ?: continue; return areaOf(k) }
         return null
     }
-    private val CLOTHES = UPPER + LOWER + FULL
+    private val CLOTHES get() = UPPER + LOWER + FULL + TWO + FEET + WAIST + HANDS + HEAD + NECK
     /** Outer layers: when taken off, something is usually under them. */
     private val OUTER = setOf("jacket", "coat", "hoodie", "cardigan", "blazer", "vest", "sweater", "sweatshirt", "cape", "cloak", "armor", "armour")
     private val HAIR = setOf("hair", "hairstyle", "haircut", "beard")
@@ -168,7 +222,7 @@ object EaselWords {
             in FACE -> Part.FACE
             else -> Part.WHOLE
         }
-        val garment = when (partWord) { in UPPER -> Garment.UPPER; in LOWER -> Garment.LOWER; in FULL -> Garment.FULL; else -> null }
+        val garment = if (partWord in CLOTHES) areaOf(partWord) else null
         if (classes.isEmpty() && part != Part.WHOLE) { classes = setOf(0); targetWord = ownerWord ?: "person" }
 
         // position

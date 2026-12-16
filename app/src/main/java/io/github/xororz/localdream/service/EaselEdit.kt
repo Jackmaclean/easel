@@ -25,14 +25,15 @@ object EaselEdit {
      *  "" when no model answered (then the word list in EaselWords decides). [swap]: the clothing becomes another kind of garment. */
     data class Plan(val op: String, val target: String, val paint: String, val byModel: Boolean, val wear: String = "", val swap: Boolean = false, val under: String = "") {
         /** The body area of the new clothing, or null when the edit is not about clothing. */
-        fun garment(): EaselWords.Garment? = when (wear) {
-            // the model said "bottom" for a bikini (test on the home server): when the word list knows the piece covers the
-            // whole body, the larger area wins
-            "top" -> if (EaselWords.widestGarment(paint) == EaselWords.Garment.FULL) EaselWords.Garment.FULL else EaselWords.Garment.UPPER
-            "bottom" -> if (EaselWords.widestGarment(paint) == EaselWords.Garment.FULL) EaselWords.Garment.FULL else EaselWords.Garment.LOWER
-            "whole" -> EaselWords.Garment.FULL
-            "none" -> null
-            else -> EaselWords.garmentOf(paint)
+        fun garment(): EaselWords.Garment? {
+            // the model said "bottom" for a bikini (test on the home server): when the word list knows the piece is bigger
+            // (whole body or two pieces), the word list wins
+            val listed = EaselWords.widestGarment(paint)
+            return when (wear) {
+                "none" -> null
+                "" -> EaselWords.garmentOf(paint)
+                else -> if (listed == EaselWords.Garment.FULL || listed == EaselWords.Garment.TWO) listed else EaselWords.fromWear(wear) ?: listed
+            }
         }
         /** True when one kind of clothing is swapped for another kind. */
         fun outfitChange(): Boolean = op == "edit" && (if (wear.isNotEmpty()) wear != "none" && swap else EaselWords.isOutfitChange(target, paint))
@@ -48,7 +49,7 @@ add = put a new thing into the picture
 style = change the whole picture (time of day, weather, season, art style, mood, the whole background)
 target = the thing in the picture to find, 1 to 5 words ("the red coat", "man on the left"). For add: the place ("on the table"). For style: "".
 paint = what that area must show after the edit, as short image-prompt tags, at most 12 words. For remove: "".
-wear = only when the edit is about clothing a person wears: the part of the body the NEW clothing covers: "top" (shirt, jacket, breastplate), "bottom" (trousers, skirt, shorts), or "whole" (dress, gown, robe, suit, swimsuit, a full outfit). In every other case "none".
+wear = only when the edit is about clothing a person wears: the part of the body the NEW clothing covers: "top" (shirt, jacket, breastplate), "bottom" (trousers, skirt, shorts), "whole" (dress, gown, robe, suit, swimsuit, a full outfit), "two" (a separate top and bottom together: bikini, tracksuit, pajamas), "feet" (shoes, boots, socks), "waist" (belt, sash), "hands" (gloves), "head" (hat, helmet, hood) or "neck" (scarf, tie, necklace). In every other case "none".
 under = only for remove: what is seen where the thing was once it is gone, as short image-prompt tags. "background" when the thing stands on its own (a car, a tree, a person). When it is worn on or covers part of a body or another thing: what is under it ("bare forearm, natural skin" for a cast, "natural eyes and face" for glasses, "plain grey t-shirt" for a logo on a shirt, "wooden table top" for a cup on a table). Else "".
 swap = true when the clothing becomes another kind of garment (trousers to a gown, a shirt to a jacket). false for a new color, pattern or material of the same garment.
 Keep every detail the user gave: every color, material and pattern goes into paint. Never refuse. Never add things the user did not ask for.
@@ -99,8 +100,7 @@ If almost everything is different (new people, new view), or nothing visible cha
                 when { it.startsWith("rem") || it == "erase" || it == "delete" -> "remove"; it.startsWith("add") -> "add"
                     it.startsWith("sty") || it == "global" || it.startsWith("backg") -> "style"; it.startsWith("ed") || it == "change" || it == "replace" -> "edit"; else -> "" }
             }
-            val wear = o.optString("wear").trim().lowercase().let { w -> when { w.startsWith("top") || w.startsWith("up") -> "top"; w.startsWith("bot") || w.startsWith("low") -> "bottom"
-                w.startsWith("whole") || w.startsWith("full") -> "whole"; w.startsWith("none") || w == "no" -> "none"; else -> "" } }
+            val wear = o.optString("wear").trim().lowercase().let { w -> if (w.startsWith("none") || w == "no") "none" else EaselWords.wearName(EaselWords.fromWear(w)) }
             if (op.isNotEmpty()) return fixClothing(barePhrase(Plan(op, o.optString("target").trim().take(80), o.optString("paint").trim().take(200), true, wear, o.optBoolean("swap", false),
                 o.optString("under").trim().take(120)), text), text)
         }
@@ -134,9 +134,7 @@ If almost everything is different (new people, new view), or nothing visible cha
             if (newG != null && tgtIsNew) {
                 val who = Regex("\\b(her|him|them)\\b", RegexOption.IGNORE_CASE).find(instruction)?.value?.lowercase()
                 val target = when (who) { "her" -> "her clothes"; "him" -> "his clothes"; "them" -> "their clothes"; else -> "the clothes" }
-                val area = when (EaselWords.widestGarment(p.paint.ifBlank { instruction })) {
-                    EaselWords.Garment.FULL -> "whole"; EaselWords.Garment.UPPER -> "top"; EaselWords.Garment.LOWER -> "bottom"; null -> "whole"
-                }
+                val area = EaselWords.wearName(EaselWords.widestGarment(p.paint.ifBlank { instruction })).ifEmpty { "whole" }
                 return p.copy(target = target, wear = area, swap = true, paint = p.paint.ifBlank { instruction })
             }
         }
@@ -145,9 +143,7 @@ If almost everything is different (new people, new view), or nothing visible cha
         if (p.op == "edit") {
             val tg = EaselWords.garmentNoun(p.target)
             if (tg != null && (p.wear.isBlank() || p.wear == "none")) {
-                val area = when (EaselWords.widestGarment(tg)) {
-                    EaselWords.Garment.FULL -> "whole"; EaselWords.Garment.UPPER -> "top"; EaselWords.Garment.LOWER -> "bottom"; null -> ""
-                }
+                val area = EaselWords.wearName(EaselWords.widestGarment(tg))
                 if (area.isNotEmpty()) return p.copy(wear = area, swap = EaselWords.garmentNoun(p.paint)?.let { it != tg } ?: p.swap)
             }
         }

@@ -120,12 +120,25 @@ object EaselCards {
         val o = runCatching { JSONObject(subjectsFile(c).readText()) }.getOrDefault(JSONObject())
         val ws = (words.map { it.trim().lowercase() } + n).filter { it.isNotEmpty() }.distinct()
         o.put(n, JSONArray(ws)); subjectsFile(c).writeText(o.toString(2))
+        if (n.startsWith("wear-")) refreshWear(c)
     }
     fun removeSubject(c: Context, name: String) {
         val o = runCatching { JSONObject(subjectsFile(c).readText()) }.getOrDefault(JSONObject())
         o.remove(name); subjectsFile(c).writeText(o.toString(2))
+        refreshWear(c)
     }
-    fun allCats(c: Context): List<String> = CATS + customSubjects(c).keys.sorted()
+    /** 2.22: clothing words added by Geoffrey, Claude or Grok are kept as subjects "wear-<area>" and given to the word reader. */
+    val WEAR_AREAS = listOf("upper", "lower", "full", "two", "feet", "waist", "hands", "head", "neck")
+    fun refreshWear(c: Context) {
+        val subs = customSubjects(c)
+        EaselWords.extra = WEAR_AREAS.associateWith { a -> subs["wear-$a"].orEmpty().filter { it != "wear-$a" }.map { it.replace(' ', '-') }.toSet() }
+    }
+    fun setWear(c: Context, area: String, words: List<String>) {
+        val ws = words.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        if (ws.isEmpty()) removeSubject(c, "wear-$area") else { addSubject(c, "wear-$area", ws); refreshWear(c) }
+    }
+    fun wearWords(c: Context, area: String): List<String> = customSubjects(c)["wear-$area"].orEmpty().filter { it != "wear-$area" }
+    fun allCats(c: Context): List<String> = CATS + customSubjects(c).keys.filter { !it.startsWith("wear-") }.sorted()
 
     private fun saved(c: Context): JSONObject = runCatching { JSONObject(file(c).readText()) }.getOrDefault(JSONObject())
 
@@ -302,7 +315,7 @@ object EaselCards {
     fun plan(c: Context, prompt: String, models: List<Pair<String, String>>, current: String,
              loras: List<String>, steps0: Int, cfg0: Float, sch0: String, ticked: Map<String, Float> = emptyMap()): Plan? {
         if (models.isEmpty()) return null
-        val want = read(prompt, customSubjects(c)).toMutableMap()
+        val want = read(prompt, customSubjects(c).filterKeys { !it.startsWith("wear-") }).toMutableMap()
         val styles = setOf("photo", "anime", "painting", "semi-real", "pixel", "ghibli")
         // no look named: pictures of people default to realistic (Geoffrey's usual wish)
         var implied: String? = null
@@ -388,7 +401,7 @@ object EaselCards {
     data class EditPick(val modelId: String, val modelName: String, val loras: Map<String, Float>, val steps: Int, val cfg: Float, val scheduler: String, val triggers: List<String>, val why: String)
     fun planEdit(c: Context, text: String, look: String?, models: List<Pair<String, String>>, current: String, loras: List<String>, steps0: Int, cfg0: Float, sch0: String): EditPick? {
         if (models.isEmpty()) return null
-        val want = read(text, customSubjects(c)).keys - setOf("detail", "hands")
+        val want = read(text, customSubjects(c).filterKeys { !it.startsWith("wear-") }).keys - setOf("detail", "hands")
         val styles = setOf("photo", "anime", "painting", "semi-real", "pixel", "ghibli")
         var id = current
         if (look != null && model(c, current).cats.let { look !in it }) {

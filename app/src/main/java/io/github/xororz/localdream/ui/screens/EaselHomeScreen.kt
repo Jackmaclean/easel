@@ -624,7 +624,7 @@ private fun LibraryTab(navController: NavController, goCreate: () -> Unit) {
                     }
                     OutlinedButton(onClick = { loraPicker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("Add LoRA file") }
                 }
-                3 -> EaselAddOns()
+                3 -> { ClothingWordsPanel(); EaselAddOns() }
                 else -> {
                     if (styles.isEmpty()) Text("No styles yet. Save one in Style & LoRAs, or ask Claude.", color = InkSoft)
                     styles.forEach { s ->
@@ -902,4 +902,38 @@ private fun PermRow(label: String, value: String) {
 private fun GalleryTab(navController: NavController) {
     // pictures only (video was removed in 1.13)
     Box(Modifier.fillMaxSize()) { HistoryScreen(navController, embedded = true) }
+}
+
+/** 2.22: the clothing words Easel knows, by body area; Geoffrey adds his own (Claude and Grok can too, with set_card). */
+@Composable
+private fun ClothingWordsPanel() {
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFF5F7FC)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { open = !open }) {
+            Column(Modifier.weight(1f)) {
+                Text("Clothing words", fontWeight = FontWeight.SemiBold, color = Color(0xFF1F2430))
+                Text("Which part of the body each worn thing covers. Edits use this to select the right area.", fontSize = 12.sp, color = Color(0xFF5B6475))
+            }
+            Text(if (open) "▴" else "▾", color = Color(0xFF1F2430))
+        }
+        if (open) {
+            val names = mapOf("upper" to "Top (shirt, jacket)", "lower" to "Bottom (pants, skirt)", "full" to "Whole body (dress, suit)", "two" to "Two pieces (bikini, tracksuit)",
+                "feet" to "Feet (shoes, socks)", "waist" to "Waist (belt, sash)", "hands" to "Hands (gloves)", "head" to "Head (hat, helmet)", "neck" to "Neck (scarf, tie)")
+            io.github.xororz.localdream.data.EaselCards.WEAR_AREAS.forEach { a ->
+                var text by remember(a) { mutableStateOf(io.github.xororz.localdream.data.EaselCards.wearWords(context, a).joinToString(", ")) }
+                var showBuilt by remember(a) { mutableStateOf(false) }
+                val built = io.github.xororz.localdream.data.EaselWords.BUILT_IN[a].orEmpty()
+                Text(names[a] ?: a, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Color(0xFF1F2430), modifier = Modifier.padding(top = 6.dp))
+                Text((if (showBuilt) built.sorted().joinToString(", ") { it.replace('-', ' ') } else "${built.size} built in · tap to see"), fontSize = 11.sp,
+                    color = Color(0xFF5B6475), modifier = Modifier.clickable { showBuilt = !showBuilt })
+                androidx.compose.material3.OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("Your words, comma separated") },
+                    modifier = Modifier.fillMaxWidth())
+                androidx.compose.material3.TextButton(onClick = {
+                    io.github.xororz.localdream.data.EaselCards.setWear(context, a, text.split(','))
+                    android.widget.Toast.makeText(context, "Saved.", android.widget.Toast.LENGTH_SHORT).show()
+                }) { Text("Save") }
+            }
+        }
+    }
 }

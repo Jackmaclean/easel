@@ -70,6 +70,7 @@ class RelayBridgeService : Service() {
     override fun onCreate() {
         io.github.xororz.localdream.data.EaselKeys.load(this)
         super.onCreate()
+        runCatching { io.github.xororz.localdream.data.EaselCards.refreshWear(this) }
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "Claude link", NotificationManager.IMPORTANCE_LOW),
