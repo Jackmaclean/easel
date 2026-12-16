@@ -86,4 +86,9 @@ class EaselIntentTest {
         assertEquals("tallest", W.parse("make the tallest man wear a hat").position)
         assertEquals("middle", W.parse("remove the dog in the middle").position)
     }
+
+    @Test fun bodyThinner() { val i = r("make her thinner")!!; assertEquals(Kind.BODY, i.kind); assertEquals(0.89f, i.text.toFloat(), 0.001f) }
+    @Test fun bodyBitFatter() { val i = r("make him a bit fatter")!!; assertEquals(Kind.BODY, i.kind); assertEquals(1.06f, i.text.toFloat(), 0.001f) }
+    @Test fun dressLongerNotBody() { val i = r("make her dress bigger"); assertTrue(i == null || i.kind != Kind.BODY) }
+    @Test fun hairThinnerNotBody() { val i = r("make her hair thinner"); assertTrue(i == null || i.kind != Kind.BODY) }
 }

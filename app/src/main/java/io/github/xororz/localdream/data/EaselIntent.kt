@@ -5,7 +5,7 @@ package io.github.xororz.localdream.data
  * people in the background, a new facial expression. Rule based (works offline); read before the normal word reader.
  */
 object EaselIntent {
-    enum class Kind { POSE, SKY, RELIGHT, CROWD, EXPRESSION, WEAR }
+    enum class Kind { POSE, SKY, RELIGHT, CROWD, EXPRESSION, WEAR, BODY }
     /** [pose]: a ready pose id (EaselPose.presets); [group]: "arms", "larm", "rarm", "legs" or "all". WEAR: [group] = body area. */
     data class Intent(val kind: Kind, val text: String = "", val pose: String = "", val group: String = "")
 
@@ -50,6 +50,19 @@ object EaselIntent {
 
     fun read(raw: String): Intent? {
         val t = norm(raw)
+        // 2.15: body shape: warp, do not repaint. text = the width factor; "a bit" / "much" scale it.
+        Regex(" (thinner|slimmer|skinnier|leaner|narrower|slim|slender|skinny|thin|fatter|heavier|bigger|wider|chubbier|curvier|plumper|fuller|larger|fat|chubby|curvy|plump) ").find(t)?.let { m ->
+            if (Regex(" (?:make|have|let) (?:her|him|them|the (?:woman|man|girl|boy|person|lady|guy)) (?:look )?(?:a (?:bit|little) |much |a lot |slightly |way |more |less )*").containsMatchIn(t) &&
+                !Regex(" (?:her|his|their|the) (?:hair|dress|shirt|skirt|coat|jacket|pants|trousers|hat|eyes|lips|face|nose|beard) ").containsMatchIn(t)) {
+                val thin = m.groupValues[1] in setOf("thinner", "slimmer", "skinnier", "leaner", "narrower", "slim", "slender", "skinny", "thin")
+                val amt = when {
+                    Regex(" (?:a (?:bit|little|touch)|slightly|somewhat) ").containsMatchIn(t) -> 0.06f
+                    Regex(" (?:much|a lot|way|very|really|far) ").containsMatchIn(t) -> 0.18f
+                    else -> 0.11f
+                }
+                return Intent(Kind.BODY, text = (if (thin) 1f - amt else 1f + amt).toString(), group = if (thin) "thinner" else "wider")
+            }
+        }
         // a worn thing that is not in the picture yet: put it on the body area, do not search for it
         if (WEAR_VERB.containsMatchIn(t) && !Regex("^ (?:please )?$REMOVE ").containsMatchIn(t) && !Regex(" (?:holding|in (?:her|his|their) hands?) ").containsMatchIn(t)) {
             val words = t.trim().split(' ')

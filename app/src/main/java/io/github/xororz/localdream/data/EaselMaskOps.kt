@@ -180,4 +180,51 @@ object EaselMaskOps {
     /** A filled circle (the hand around a held thing). */
     fun disc(w: Int, h: Int, cx: Float, cy: Float, r: Float): BooleanArray =
         BooleanArray(w * h) { val x = it % w; val y = it / w; (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r }
+
+    /**
+     * 2.15: body shape by warping (like a liquify tool), not repainting: her own pixels, narrower or wider.
+     * Rows from [yStart] down: each row's body span is squeezed (k < 1) or widened (k > 1) about its centre, and the
+     * background just outside is stretched to close the gap, back to no change at 1.7 x the half width.
+     * Spans are smoothed over rows so arms and gaps do not make a jagged edge. Faces above [yStart] are not touched.
+     */
+    fun liquify(px: IntArray, w: Int, h: Int, person: BooleanArray, k: Float, yStart: Int): IntArray {
+        val out = px.copyOf()
+        val cs = FloatArray(h) { Float.NaN }; val hs = FloatArray(h) { Float.NaN }
+        var y0 = -1; var y1 = -1
+        for (y in 0 until h) {
+            var l = -1; var r = -1
+            for (x in 0 until w) if (person[y * w + x]) { if (l < 0) l = x; r = x }
+            if (l >= 0) { cs[y] = (l + r) / 2f; hs[y] = (r - l) / 2f; if (y0 < 0) y0 = y; y1 = y }
+        }
+        if (y0 < 0) return out
+        // smooth the centre and half width over rows (median of a window, then mean)
+        val win = maxOf(3, (y1 - y0) / 25)
+        fun smooth(a: FloatArray): FloatArray = FloatArray(h) { y ->
+            val v = (maxOf(y0, y - win)..minOf(y1, y + win)).map { a[it] }.filter { !it.isNaN() }.sorted()
+            if (v.isEmpty()) Float.NaN else v[v.size / 2]
+        }
+        val sc = smooth(cs); val sh = smooth(hs)
+        val ramp = maxOf(4, (y1 - y0) / 20)
+        for (y in maxOf(y0, yStart) .. y1) {
+            val c = sc[y]; val half = sh[y]
+            if (c.isNaN() || half < 2f) continue
+            // fade in below yStart so the neck does not get a step
+            val t = ((y - yStart).toFloat() / ramp).coerceIn(0f, 1f)
+            val kk = 1f + (k - 1f) * t
+            val r1 = half * kk; val r2 = half * 1.7f
+            val row = y * w
+            for (x in 0 until w) {
+                val d = x - c; val ad = kotlin.math.abs(d)
+                if (ad >= r2) continue
+                // where this output pixel comes from
+                val src = if (ad <= r1) ad / kk else half + (ad - r1) * (r2 - half) / (r2 - r1)
+                val sx = c + if (d < 0) -src else src
+                val x0 = sx.toInt().coerceIn(0, w - 1); val x1 = (x0 + 1).coerceAtMost(w - 1); val f = sx - x0
+                val p0 = px[row + x0]; val p1 = px[row + x1]
+                fun ch(sh2: Int) = (((p0 shr sh2 and 255) * (1 - f) + (p1 shr sh2 and 255) * f) + 0.5f).toInt().coerceIn(0, 255)
+                out[row + x] = (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+            }
+        }
+        return out
+    }
 }

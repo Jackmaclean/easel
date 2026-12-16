@@ -103,4 +103,18 @@ class EaselMaskOpsTest {
         val m = BooleanArray(w * h); for (y in 60..140) for (x in 90..110) { p2[y * w + x] = rgb(200, 30, 30); m[y * w + x] = true }
         assertEquals(0, M.shadow(p2, w, h, m).count { it })
     }
+
+    @Test fun liquifyThinnerAndFatter() {
+        val W2 = 200; val H2 = 120
+        val bg = rgb(20, 120, 20); val body = rgb(200, 50, 50)
+        val p2 = IntArray(W2 * H2) { bg }; val pm = BooleanArray(W2 * H2)
+        for (y in 0 until H2) for (x in 80..119) { p2[y * W2 + x] = body; pm[y * W2 + x] = true }   // 40 px wide
+        fun width(a: IntArray, y: Int) = (0 until W2).count { a[y * W2 + it] shr 16 and 255 > 150 }
+        val thin = M.liquify(p2, W2, H2, pm, 0.8f, 20)
+        assertTrue("thin ${width(thin, 80)}", width(thin, 80) in 30..34)
+        assertEquals(40, width(thin, 5))                                   // above yStart: untouched (face)
+        assertEquals(bg, thin[80 * W2 + 5])                                // far background untouched
+        val fat = M.liquify(p2, W2, H2, pm, 1.2f, 20)
+        assertTrue("fat ${width(fat, 80)}", width(fat, 80) in 46..50)
+    }
 }

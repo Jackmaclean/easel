@@ -1278,6 +1278,49 @@ fun EaselStudioScreen(
         return io.github.xororz.localdream.data.EaselIntent.tilt(g, sm.width, sm.height)
     }
 
+    /** 2.15: body shape by warping her own pixels below the neck (no repaint: face, clothes and pattern stay hers). */
+    fun bodyTool(img: Bitmap, k: Float, raw: String) {
+        if (running || wordsBusy) return
+        val T = io.github.xororz.localdream.service.EaselTools
+        wordsBusy = true; error = null; note = "Finding the person…"
+        scope.launch {
+            try {
+                engineReady()
+                val people = withContext(Dispatchers.IO) { runCatching { T.detect(context, backendUrl, img).filter { it.cls == 0 } }.getOrElse { emptyList() } }
+                var p = people.maxByOrNull { it.area }
+                // with several people, the words pick ("her", "the man on the left"), else ask
+                if (people.size > 1) {
+                    val e = io.github.xororz.localdream.data.EaselWords.parse(raw)
+                    val (b, _) = io.github.xororz.localdream.data.EaselWords.pick(e.copy(classes = setOf(0)), people)
+                    val kind = io.github.xororz.localdream.data.EaselWords.personKind(raw)
+                    p = b ?: if (kind != null && io.github.xororz.localdream.data.EaselHome.enabled(context)) {
+                        withContext(Dispatchers.IO) { io.github.xororz.localdream.data.EaselHome.locate(context, img, raw, "the $kind") }?.let { v ->
+                            val vx = (v[0] + v[2]) / 2 * img.width; val vy = (v[1] + v[3]) / 2 * img.height
+                            people.minByOrNull { kotlin.math.abs(it.cx - vx) + kotlin.math.abs(it.cy - vy) } }
+                    } else null
+                    if (p == null) { note = "There are ${people.size} people. Say which one (\"the woman on the left\")."; return@launch }
+                }
+                if (p == null) { note = "I couldn't find a person."; return@launch }
+                note = "Outlining the person…"
+                val pm = withContext(Dispatchers.IO) { runCatching { T.segmentBox(context, backendUrl, img, p) }.getOrNull() }
+                if (pm == null) { note = "I couldn't outline the person."; return@launch }
+                // start below the chin of the face inside this person
+                val face = T.findFaces(img).filter { it.cx in p.x1..p.x2 && it.cy in p.y1..p.y2 }.maxByOrNull { it.eyes }
+                val yStart = (face?.let { it.cy + it.eyes * 2.4f } ?: (p.y1 + (p.y2 - p.y1) * 0.18f)).toInt()
+                note = "Reshaping…"
+                val out = withContext(Dispatchers.Default) {
+                    val w = img.width; val h = img.height
+                    val px = IntArray(w * h); img.getPixels(px, 0, w, 0, 0, w, h)
+                    val pp = IntArray(w * h); (if (pm.width == w) pm else Bitmap.createScaledBitmap(pm, w, h, true)).getPixels(pp, 0, w, 0, 0, w, h)
+                    val res = io.github.xororz.localdream.data.EaselMaskOps.liquify(px, w, h, BooleanArray(w * h) { (pp[it] shr 16 and 255) > 127 }, k, yStart)
+                    Bitmap.createBitmap(res, w, h, Bitmap.Config.ARGB_8888)
+                }
+                record(out, null, img2img = true)
+                note = (if (k < 1f) "Slimmer" else "Wider") + " by ${kotlin.math.abs(Math.round((k - 1f) * 100))}%. Her own pixels were moved, nothing repainted. Tap Undo, or ask again (\"a bit\", \"much\") to change it more or less."
+            } finally { wordsBusy = false }
+        }
+    }
+
     /** 2.14: put on a worn thing (glasses, hat, earrings, necklace, beard, watch): the body area is found, not the thing. */
     fun wearTool(img: Bitmap, item: String, area: String) {
         if (running || wordsBusy) return
@@ -1336,6 +1379,7 @@ fun EaselStudioScreen(
             io.github.xororz.localdream.data.EaselIntent.Kind.CROWD -> crowdTool(img)
             io.github.xororz.localdream.data.EaselIntent.Kind.EXPRESSION -> expressionTool(img, i.text)
             io.github.xororz.localdream.data.EaselIntent.Kind.WEAR -> wearTool(img, i.text, i.group)
+            io.github.xororz.localdream.data.EaselIntent.Kind.BODY -> bodyTool(img, i.text.toFloat(), raw)
         }
         return true
     }
@@ -2488,6 +2532,7 @@ pictureForeign = true
                                     io.github.xororz.localdream.data.EaselIntent.Kind.RELIGHT -> "New light, same picture · ${intent.text}"
                                     io.github.xororz.localdream.data.EaselIntent.Kind.CROWD -> "Remove the people behind the main person"
                                     io.github.xororz.localdream.data.EaselIntent.Kind.EXPRESSION -> "Face only · ${intent.text}"
+                                    io.github.xororz.localdream.data.EaselIntent.Kind.BODY -> "Body shape: " + intent.group + " by " + kotlin.math.abs(Math.round((intent.text.toFloat() - 1f) * 100)) + "% (warp, her own pixels; face unchanged)"
                                     io.github.xororz.localdream.data.EaselIntent.Kind.WEAR -> "Put on: ${intent.text} · area: ${intent.group} (not searched for)"
                                     null -> if (st.tool == DTool.RESTYLE) null else io.github.xororz.localdream.data.EaselIntent.readBack(
                                         if (st.tool == DTool.REMOVE && pe.action == io.github.xororz.localdream.data.EaselWords.Action.REMOVE) "Remove" else "Change", pe.label,
