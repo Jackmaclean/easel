@@ -371,6 +371,32 @@ object EaselTools {
         val sp = IntArray(w * h)
         sam?.let { (if (it.width == w && it.height == h) it else Bitmap.createScaledBitmap(it, w, h, true)).getPixels(sp, 0, w, 0, 0, w, h) }
         val inPersonNeeded = g != io.github.xororz.localdream.data.EaselWords.Garment.HEAD     // a hat can stick out of the person's outline
+        // 2.24: the garment by its colour, grown from the taps on it. Catches the waistband and folds the band
+        // rules cut off ("waist down" started below a high waistband), and never takes skin.
+        val img0 = IntArray(w * h); img.getPixels(img0, 0, w, 0, 0, w, h)
+        val wide = BooleanArray(w * h)
+        val gx1 = (b.x1 - (b.x2 - b.x1) * 0.05f).toInt().coerceIn(0, w); val gx2 = (b.x2 + (b.x2 - b.x1) * 0.05f).toInt().coerceIn(0, w)
+        val (fy1, fy2) = when (g) {
+            io.github.xororz.localdream.data.EaselWords.Garment.LOWER -> (shY + torso * 0.4f) to (b.y2 + 2)
+            io.github.xororz.localdream.data.EaselWords.Garment.UPPER -> (shY - torso * 0.2f) to (hipY + torso * 0.35f)
+            else -> -1f to -1f
+        }
+        for (y in 0 until h) for (x in gx1 until gx2) { val i = y * w + x; wide[i] = if (fy1 >= 0) y >= fy1 && y < fy2 else allow[i] }
+        val seeds = pts.filter { it.third == 1 }.map { it.first.toInt() to it.second.toInt() }
+        val flood = io.github.xororz.localdream.data.EaselMaskOps.garmentFlood(img0, w, h, seeds, wide)
+        val floodN = flood.count { it }
+        var bandN = 0; for (i in 0 until w * h) if (allow[i] && (!inPersonNeeded || (pp2[i] shr 16 and 255) > 127)) bandN++
+        if (floodN >= maxOf(200, bandN / 12)) {
+            val samGood = sam != null && run { var hh = 0; var rr = 0; for (i in 0 until w * h) if (allow[i]) { rr++; if ((sp[i] shr 16 and 255) > 127) hh++ }; rr > 0 && hh >= rr / 2 }
+            val m = BooleanArray(w * h) { flood[it] || (samGood && allow[it] && (sp[it] shr 16 and 255) > 127 && !io.github.xororz.localdream.data.EaselMaskOps.skinLike(img0[it])) }
+            val r = maxOf(2, (torso * 0.015f).toInt())
+            val grown = io.github.xororz.localdream.data.EaselMaskOps.dilate(m, w, h, r)
+            val top = (0 until h).firstOrNull { y -> (0 until w).any { m[y * w + it] } } ?: 0
+            EditLog.add("clothes ${io.github.xororz.localdream.data.EaselWords.wearName(g).ifEmpty { "top" }}: found by colour from ${seeds.size} tap(s), ${floodN * 100 / maxOf(1, bandN)}% of the area, top edge y $top" +
+                (if (samGood) " + outline tool" else "") + (if (fy1 >= 0) " (band rule started at y ${(if (g == io.github.xororz.localdream.data.EaselWords.Garment.LOWER) shY + torso * 0.78f else shY - torso * 0.15f).toInt()})" else ""))
+            return tidyMask(Bitmap.createBitmap(IntArray(w * h) { if (grown[it]) Color.WHITE else Color.BLACK }, w, h, Bitmap.Config.ARGB_8888))
+        }
+        EditLog.add("clothes: colour fill too small (${floodN} px), using the band rules")
         fun onFace(x: Int, y: Int) = face != null && g != io.github.xororz.localdream.data.EaselWords.Garment.HEAD && run { val dx = (x - face.cx) / (face.eyes * 1.9f); val dy = (y - face.cy) / (face.eyes * 2.3f); dx * dx + dy * dy <= 1f }
         val out = IntArray(w * h)
         var region = 0; var hit = 0

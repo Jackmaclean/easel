@@ -89,6 +89,54 @@ object EaselMaskOps {
         return BooleanArray(w * h) { mask[it] || pieces[it] || (d[it] && person[it]) }
     }
 
+    /** 2.24: skin colour (orange hue: red > green >= blue). Pink and red cloth (blue > green) is not skin. */
+    fun skinLike(p: Int): Boolean { val g = p shr 8 and 255; val b = p and 255; return isSkin(p) && g >= b - 5 }
+    private fun hsvPure(p: Int): FloatArray {
+        val r = (p shr 16 and 255) / 255f; val g = (p shr 8 and 255) / 255f; val b = (p and 255) / 255f
+        val mx = maxOf(r, g, b); val mn = minOf(r, g, b); val d = mx - mn
+        val h = when { d == 0f -> 0f; mx == r -> 60f * (((g - b) / d) % 6f); mx == g -> 60f * ((b - r) / d + 2f); else -> 60f * ((r - g) / d + 4f) }
+        return floatArrayOf(if (h < 0) h + 360f else h, if (mx == 0f) 0f else d / mx, mx)
+    }
+    /** 2.24: the garment by its colour: grown from the seed points over cloth of the same colour, never over skin.
+     *  Coloured cloth: same hue (shadows and folds keep their hue). Grey, white or black cloth: near the seed colour.
+     *  allow = where it may grow. Seeds on skin or on nothing are skipped. */
+    fun garmentFlood(px: IntArray, w: Int, h: Int, seeds: List<Pair<Int, Int>>, allow: BooleanArray): BooleanArray {
+        val out = BooleanArray(w * h)
+        val q = IntArray(w * h)
+        for ((sx, sy) in seeds) {
+            if (sx !in 3 until w - 3 || sy !in 3 until h - 3 || out[sy * w + sx]) continue
+            val patch = (-3..3).flatMap { dy -> (-3..3).map { dx -> px[(sy + dy) * w + sx + dx] } }
+            val med = intArrayOf(16, 8, 0).map { sh -> patch.map { it shr sh and 255 }.sorted()[patch.size / 2] }
+            val seed = (0xFF shl 24) or (med[0] shl 16) or (med[1] shl 8) or med[2]
+            if (skinLike(seed)) continue
+            val sh = hsvPure(seed)
+            val coloured = sh[1] >= 0.18f && sh[2] >= 0.15f
+            val sd = intArrayOf(16, 8, 0).sumOf { b -> val v = patch.map { (it shr b and 255).toDouble() }; val m = v.average(); v.sumOf { (it - m) * (it - m) } / v.size }.let { Math.sqrt(it) }
+            val thr = maxOf(40.0, 2.5 * sd)
+            fun ok(p: Int): Boolean {
+                if (skinLike(p)) return false
+                val c = hsvPure(p)
+                return if (coloured) {
+                    if (c[1] < 0.15f || c[2] < 0.1f) false
+                    else { val dh = Math.abs(c[0] - sh[0]).let { minOf(it, 360f - it) }; dh < 30f && Math.abs(c[1] - sh[1]) < 0.35f }
+                } else {
+                    val dr = (p shr 16 and 255) - med[0]; val dg = (p shr 8 and 255) - med[1]; val db = (p and 255) - med[2]
+                    Math.sqrt((dr * dr + dg * dg + db * db).toDouble()) < thr
+                }
+            }
+            val s0 = sy * w + sx; if (!allow[s0]) continue
+            var head = 0; var tail = 0; q[tail++] = s0; out[s0] = true
+            while (head < tail) {
+                val i = q[head++]; val x = i % w; val y = i / w
+                for (n in intArrayOf(if (x > 0) i - 1 else -1, if (x < w - 1) i + 1 else -1, if (y > 0) i - w else -1, if (y < h - 1) i + w else -1)) {
+                    if (n < 0 || out[n] || !allow[n] || !ok(px[n])) continue
+                    out[n] = true; q[tail++] = n
+                }
+            }
+        }
+        return out
+    }
+
     fun isSkin(p: Int): Boolean {
         val r = p shr 16 and 255; val g = p shr 8 and 255; val b = p and 255
         return r > 95 && g > 40 && b > 20 && r > g && r > b && r - g > 15 && maxOf(r, g, b) - minOf(r, g, b) > 15
