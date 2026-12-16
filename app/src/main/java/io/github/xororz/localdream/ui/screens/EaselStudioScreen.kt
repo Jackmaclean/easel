@@ -1595,7 +1595,9 @@ fun EaselStudioScreen(
             (if (pl.mask.width == w) pl.mask else Bitmap.createScaledBitmap(pl.mask, w, h, true)).getPixels(a, 0, w, 0, 0, w, h); hd.getPixels(b, 0, w, 0, 0, w, h)
             Bitmap.createBitmap(IntArray(w * h) { if ((a[it] shr 16 and 255) > 127 || (b[it] shr 16 and 255) > 127) android.graphics.Color.WHITE else android.graphics.Color.BLACK }, w, h, Bitmap.Config.ARGB_8888)
         }
-        @Suppress("NAME_SHADOWING") val text = if (withHand != null) "$text, held in a hand, fingers gripping it naturally" else text
+        // 2.21: a clothing swap keeps the body: the model must not invent new proportions or cut the legs off
+        @Suppress("NAME_SHADOWING") val text = (if (withHand != null) "$text, held in a hand, fingers gripping it naturally" else text) +
+            (if (e.part == io.github.xororz.localdream.data.EaselWords.Part.CLOTHES) ", same body, same proportions, same pose, natural legs and arms" else "")
         doFix(pl.img, withHand ?: pl.mask, text, str, protect = protect, tight = true,
             done = "Done: \"$text\" painted on the ${e.label}. Tap Undo if you don't like it.")
     }

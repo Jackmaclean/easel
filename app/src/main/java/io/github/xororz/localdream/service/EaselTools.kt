@@ -203,6 +203,16 @@ object EaselTools {
     fun segmentBox(context: Context, backend: String, bmp: Bitmap, b: io.github.xororz.localdream.data.EaselWords.Box): Bitmap =
         segment(context, backend, bmp, listOf(Triple(b.x1, b.y1, 2), Triple(b.x2, b.y2, 3)))
 
+    /** 2.21: what the selection steps did, readable in phone_status (edit_log), so a wrong area can be traced. */
+    object EditLog {
+        private val lines = java.util.ArrayDeque<String>()
+        @Synchronized fun add(s: String) {
+            lines.addLast(java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + " " + s)
+            while (lines.size > 40) lines.removeFirst()
+        }
+        @Synchronized fun all(): List<String> = lines.toList()
+    }
+
     /** 2.20: share of the box that a mask covers. */
     fun boxCoverage(mask: Bitmap, b: io.github.xororz.localdream.data.EaselWords.Box): Float {
         val w = mask.width; val h = mask.height
@@ -223,7 +233,7 @@ object EaselTools {
     fun segmentPerson(context: Context, backend: String, img: Bitmap, b: io.github.xororz.localdream.data.EaselWords.Box): Bitmap {
         val m1 = segmentBox(context, backend, img, b)
         val c1 = boxCoverage(m1, b)
-        if (c1 >= 0.45f) return m1
+        if (c1 >= 0.45f) { EditLog.add("person outline: box only, covers ${"%.0f".format(c1 * 100)}% of the box (ok)"); return m1 }
         val P = io.github.xororz.localdream.data.EaselPose
         val pp = runCatching { P.find(context, backend, img) }.getOrNull().orEmpty().maxByOrNull { p ->
             val ix = maxOf(0f, minOf(p.box[2], b.x2) - maxOf(p.box[0], b.x1)); val iy = maxOf(0f, minOf(p.box[3], b.y2) - maxOf(p.box[1], b.y1)); ix * iy
@@ -242,9 +252,11 @@ object EaselTools {
             val cx = (b.x1 + b.x2) / 2; val bh = b.y2 - b.y1
             pts.add(Triple(cx, b.y1 + bh * 0.35f, 1)); pts.add(Triple(cx, b.y1 + bh * 0.6f, 1))
         }
-        val m2 = runCatching { segment(context, backend, img, pts) }.getOrNull() ?: return m1
+        val m2 = runCatching { segment(context, backend, img, pts) }.getOrNull() ?: return m1.also { EditLog.add("person outline: box only, covers ${"%.0f".format(c1 * 100)}% (second try failed)") }
         val c2 = boxCoverage(m2, b)
-        return if (c2 > c1 && c2 <= 0.95f) m2 else m1
+        val use2 = c2 > c1 && c2 <= 0.95f
+        EditLog.add("person outline: box only ${"%.0f".format(c1 * 100)}%, with ${pts.size - 2} body points ${"%.0f".format(c2 * 100)}% -> using " + if (use2) "body points" else "box only")
+        return if (use2) m2 else m1
     }
 
     /** Keeps only the part of [mask] that a word edit is about (clothes, hair, face). */
@@ -284,6 +296,76 @@ object EaselTools {
      */
     fun garmentMask(context: Context, backend: String, img: Bitmap, person: Bitmap, b: io.github.xororz.localdream.data.EaselWords.Box,
                     g: io.github.xororz.localdream.data.EaselWords.Garment?): Bitmap {
+        // 2.21: with a skeleton, the garment is held to its own band of the body (pants: waist down; shirt: shoulders
+        // to hips), so a lower-body edit can never take the shirt, and the other way round.
+        runCatching { garmentBySkeleton(context, backend, img, person, b, g) }.getOrNull()?.let { return it }
+        EditLog.add("clothes: no skeleton, using face-size estimate")
+        return garmentByFace(context, backend, img, person, b, g)
+    }
+
+    private fun garmentBySkeleton(context: Context, backend: String, img: Bitmap, person: Bitmap, b: io.github.xororz.localdream.data.EaselWords.Box,
+                                  g: io.github.xororz.localdream.data.EaselWords.Garment?): Bitmap? {
+        val W = io.github.xororz.localdream.data.EaselWords
+        val P = io.github.xororz.localdream.data.EaselPose
+        val pp = P.find(context, backend, img).maxByOrNull { p ->
+            val ix = maxOf(0f, minOf(p.box[2], b.x2) - maxOf(p.box[0], b.x1)); val iy = maxOf(0f, minOf(p.box[3], b.y2) - maxOf(p.box[1], b.y1)); ix * iy
+        } ?: return null
+        val k = pp.kp
+        fun ok(i: Int) = k[i][2] >= 0.3f
+        if (!(ok(5) || ok(6)) || !(ok(11) || ok(12))) return null
+        fun avgY(a: Int, c: Int) = if (ok(a) && ok(c)) (k[a][1] + k[c][1]) / 2 else if (ok(a)) k[a][1] else k[c][1]
+        fun avgX(a: Int, c: Int) = if (ok(a) && ok(c)) (k[a][0] + k[c][0]) / 2 else if (ok(a)) k[a][0] else k[c][0]
+        val shY = avgY(5, 6); val hipY = avgY(11, 12); val torso = (hipY - shY).coerceAtLeast(10f)
+        val waistY = shY + torso * 0.78f
+        val w = img.width; val h = img.height
+        val (y0, y1) = when (g) {
+            io.github.xororz.localdream.data.EaselWords.Garment.LOWER -> waistY to b.y2 + 2
+            io.github.xororz.localdream.data.EaselWords.Garment.FULL -> (shY - torso * 0.15f) to b.y2 + 2
+            else -> (shY - torso * 0.15f) to (hipY + torso * 0.12f)
+        }
+        // taps: on the garment, and "not this" on the other garment and the face
+        val pts = ArrayList<Triple<Float, Float, Int>>()
+        val chest = Triple(avgX(5, 6), shY + torso * 0.4f, 1)
+        val hips = Triple(avgX(11, 12), hipY, 1)
+        val thighs = listOf(11 to 13, 12 to 14).filter { (a, c) -> ok(a) && ok(c) }.map { (a, c) -> Triple((k[a][0] + k[c][0]) / 2, (k[a][1] + k[c][1]) / 2, 1) }
+        when (g) {
+            io.github.xororz.localdream.data.EaselWords.Garment.LOWER -> { pts.add(hips); pts.addAll(thighs); pts.add(chest.copy(third = 0)) }
+            io.github.xororz.localdream.data.EaselWords.Garment.FULL -> { pts.add(chest); pts.add(hips); pts.addAll(thighs) }
+            else -> { pts.add(chest); pts.add(Triple(avgX(5, 6), shY + torso * 0.7f, 1)); thighs.forEach { pts.add(it.copy(third = 0)) } }
+        }
+        if (ok(0)) pts.add(Triple(k[0][0], k[0][1], 0))
+        val pm = if (person.width == w && person.height == h) person else Bitmap.createScaledBitmap(person, w, h, true)
+        val pp2 = IntArray(w * h); pm.getPixels(pp2, 0, w, 0, 0, w, h)
+        val sam = runCatching { segment(context, backend, img, pts) }.getOrNull()
+        val sp = IntArray(w * h)
+        sam?.let { (if (it.width == w && it.height == h) it else Bitmap.createScaledBitmap(it, w, h, true)).getPixels(sp, 0, w, 0, 0, w, h) }
+        val face = findFaces(img).filter { it.cx in b.x1..b.x2 && it.cy in b.y1..b.y2 }.maxByOrNull { it.eyes }
+        val out = IntArray(w * h)
+        var band = 0; var hit = 0
+        val ya = y0.toInt().coerceIn(0, h); val yb = y1.toInt().coerceIn(ya, h)
+        for (y in ya until yb) for (x in 0 until w) {
+            val i = y * w + x
+            if ((pp2[i] shr 16 and 255) <= 127) continue
+            if (face != null) { val dx = (x - face.cx) / (face.eyes * 1.9f); val dy = (y - face.cy) / (face.eyes * 2.3f); if (dx * dx + dy * dy <= 1f) continue }
+            band++
+            if ((sp[i] shr 16 and 255) > 127) { hit++; out[i] = Color.WHITE }
+        }
+        // the outline tool took too little (a belt, a pocket): the whole band of the person instead
+        val usedBand = band > 0 && hit < band * 0.5f
+        if (usedBand) for (y in ya until yb) for (x in 0 until w) {
+            val i = y * w + x
+            if ((pp2[i] shr 16 and 255) <= 127) continue
+            if (face != null) { val dx = (x - face.cx) / (face.eyes * 1.9f); val dy = (y - face.cy) / (face.eyes * 2.3f); if (dx * dx + dy * dy <= 1f) continue }
+            out[i] = Color.WHITE
+        }
+        EditLog.add("clothes ${g ?: "upper"}: skeleton band y ${ya}..${yb} (shoulders ${shY.toInt()}, hips ${hipY.toInt()}), " +
+            "outline tool covered ${if (band > 0) hit * 100 / band else 0}% of the band -> " + if (usedBand) "using the whole band" else "using the outline inside the band")
+        if (band == 0) return null
+        return tidyMask(Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888))
+    }
+
+    private fun garmentByFace(context: Context, backend: String, img: Bitmap, person: Bitmap, b: io.github.xororz.localdream.data.EaselWords.Box,
+                              g: io.github.xororz.localdream.data.EaselWords.Garment?): Bitmap {
         val W = io.github.xororz.localdream.data.EaselWords
         val fallback = { partMask(person, img, b, io.github.xororz.localdream.data.EaselWords.Part.CLOTHES) }
         val w = img.width; val h = img.height
