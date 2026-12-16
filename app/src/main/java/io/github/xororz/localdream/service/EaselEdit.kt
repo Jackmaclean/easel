@@ -124,6 +124,22 @@ If almost everything is different (new people, new view), or nothing visible cha
      * Clothing that a person is given to wear is a change of their clothes, not a new object.
      */
     fun fixClothing(p: Plan, instruction: String): Plan {
+        // 2.13: "put her in a raincoat", "dress him in a suit": the garment named is the NEW one, not in the picture yet.
+        // Find the clothes worn now on that body area instead of searching for the new garment (which finds skin).
+        if (p.op == "edit" && WEAR_RX.containsMatchIn(instruction) && !HOLD_RX.containsMatchIn(instruction)) {
+            val newG = EaselWords.garmentNoun(p.paint) ?: EaselWords.garmentNoun(instruction)
+            val tgtG = EaselWords.garmentNoun(p.target)
+            val tgtIsNew = p.target.isBlank() || (tgtG != null && newG != null && tgtG == newG) ||
+                (tgtG != null && p.paint.lowercase().contains(tgtG) && !Regex("\\b(her|his|their|the) $tgtG\\b", RegexOption.IGNORE_CASE).containsMatchIn(instruction))
+            if (newG != null && tgtIsNew) {
+                val who = Regex("\\b(her|him|them)\\b", RegexOption.IGNORE_CASE).find(instruction)?.value?.lowercase()
+                val target = when (who) { "her" -> "her clothes"; "him" -> "his clothes"; "them" -> "their clothes"; else -> "the clothes" }
+                val area = when (EaselWords.widestGarment(p.paint.ifBlank { instruction })) {
+                    EaselWords.Garment.FULL -> "whole"; EaselWords.Garment.UPPER -> "top"; EaselWords.Garment.LOWER -> "bottom"; null -> "whole"
+                }
+                return p.copy(target = target, wear = area, swap = true, paint = p.paint.ifBlank { instruction })
+            }
+        }
         if (p.op != "add") return p
         val worn = if (p.wear.isNotEmpty()) p.wear != "none" else (EaselWords.garmentOf(p.paint) != null || EaselWords.garmentOf(instruction) != null)
         if (!worn) return p
