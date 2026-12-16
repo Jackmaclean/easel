@@ -303,6 +303,13 @@ fun EaselStudioScreen(
     val charResults = remember { mutableStateListOf<Pair<String, Bitmap>>() }
     var charStatus by remember { mutableStateOf<String?>(null) }
     var wordsBusy by remember { mutableStateOf(false) }
+    // 2.20: every edit runs as one job; Stop cancels all of its steps (a later step no longer starts after Stop)
+    val editJobs = remember { mutableListOf<kotlinx.coroutines.Job>() }
+    fun editLaunch(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit): kotlinx.coroutines.Job {
+        val j = scope.launch(block = block)
+        editJobs.add(j); j.invokeOnCompletion { editJobs.remove(j) }
+        return j
+    }
     var fixPrefill by remember { mutableStateOf("") }
     var fixMask by remember { mutableStateOf<Bitmap?>(null) }
     var chooser by remember { mutableStateOf<Triple<Bitmap, io.github.xororz.localdream.data.EaselWords.Edit, List<io.github.xororz.localdream.data.EaselWords.Box>>?>(null) }
@@ -857,6 +864,13 @@ fun EaselStudioScreen(
     // ---- Fix a spot: repaint the marked area at full resolution and blend it back.
     // Runs on the repair model (an inpainting model when one is installed). [protect]: white areas
     // (faces) are put back exactly afterwards. [done]: message when finished.
+    /** 2.20: Stop for every edit: the paint step, the finding before it, and the steps after it. */
+    fun stopEdits() {
+        EaselStudioFlags.stop(context)
+        editJobs.toList().forEach { it.cancel() }
+        running = false; wordsBusy = false; preview = null; progress = 0f; wordPlan = null
+        note = "Stopped. The picture is as it was before this step."
+    }
     fun curSize() = sizeAt(sizeIdx)
     suspend fun ensureSize(idx: Int) {
         if (sizeIdx == idx) return
@@ -873,7 +887,7 @@ fun EaselStudioScreen(
         val base = io.github.xororz.localdream.service.EaselEdit.prepColor(base0, mask, text)
         running = true; error = null; fixMsg = null; progress = 0f; preview = null
         note = "Painting \"${text.ifBlank { "the area" }.take(60)}\"…"
-        scope.launch {
+        editLaunch launch@{
             chooseForEdit(base0, text)
             val pickWhy = editPick?.why
             prepareEngine(repair = true)
@@ -968,7 +982,7 @@ fun EaselStudioScreen(
         if (running) return
         val T = io.github.xororz.localdream.service.EaselTools
         running = true; error = null; fixMsg = "Removing…"; progress = 0f; preview = null
-        scope.launch {
+        editLaunch launch@{
             prepareEngine(repair = true)
             withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
             // 2.7: a thing on a person (cast, watch, glasses, a logo on a shirt) is not erased to the background: what is
@@ -1087,7 +1101,7 @@ fun EaselStudioScreen(
         val P = io.github.xororz.localdream.data.EaselPose
         if (!poseInstalled) { note = "Changing a pose needs Keep pose (316 MB). Get it in Edit › Keep pose first."; return }
         wordsBusy = true; error = null
-        scope.launch {
+        editLaunch launch@{
             try {
                 note = "Getting ready…"; engineReady()
                 if (sizeIdx != 0) { note = "Switching to the square size (the pose guide needs 1024×1024)…"; ensureSize(0) }
@@ -1147,7 +1161,7 @@ fun EaselStudioScreen(
         if (running || wordsBusy) return
         val T = io.github.xororz.localdream.service.EaselTools
         val mb = T.maskBounds(mask) ?: run { note = "Nothing selected."; return }
-        scope.launch {
+        editLaunch launch@{
             // 1) the hole where it was
             doErase(img, mask, plainErase = true); waitIdle()
             val erased = result ?: return@launch
@@ -1189,7 +1203,7 @@ fun EaselStudioScreen(
     /** Repaint the sky only. */
     fun skyTool(img: Bitmap, words: String) {
         if (running || wordsBusy) return
-        scope.launch {
+        editLaunch launch@{
             val m = withContext(Dispatchers.Default) { io.github.xororz.localdream.service.EaselEdit.skyMask(img) }
             if (m == null) { note = "I couldn't find a clear sky in this picture. Use Fix or remove and brush the sky, then Repaint."; fixPrefill = words; fixing = true; return@launch }
             doFix(img, m, "$words, same scene, same horizon", if (editStrength > 0f) editStrength else 0.9f, protect = io.github.xororz.localdream.service.EaselTools.faceLock(img),
@@ -1201,7 +1215,7 @@ fun EaselStudioScreen(
     fun relightTool(img: Bitmap, words: String) {
         if (running || wordsBusy) return
         running = true; error = null; note = "Relighting: $words…"
-        scope.launch {
+        editLaunch launch@{
             val T = io.github.xororz.localdream.service.EaselTools
             engineReady()
             val cs = curSize()
@@ -1218,7 +1232,7 @@ fun EaselStudioScreen(
         if (running || wordsBusy) return
         val T = io.github.xororz.localdream.service.EaselTools
         wordsBusy = true; error = null; note = "Finding the people…"
-        scope.launch {
+        editLaunch launch@{
             try {
                 engineReady()
                 val people = withContext(Dispatchers.IO) { runCatching { T.detect(context, backendUrl, img).filter { it.cls == 0 } }.getOrElse { emptyList() } }
@@ -1230,11 +1244,11 @@ fun EaselStudioScreen(
                 val union = withContext(Dispatchers.IO) {
                     val acc = IntArray(w * h)
                     for (o in others) runCatching {
-                        val m = T.segmentBox(context, backendUrl, img, o); val px = IntArray(w * h); m.getPixels(px, 0, w, 0, 0, w, h)
+                        val m = T.segmentPerson(context, backendUrl, img, o); val px = IntArray(w * h); m.getPixels(px, 0, w, 0, 0, w, h)
                         for (i in px.indices) if ((px[i] shr 16 and 255) > 127) acc[i] = 1
                     }
                     // never touch the main person
-                    runCatching { val m = T.segmentBox(context, backendUrl, img, main); val px = IntArray(w * h); m.getPixels(px, 0, w, 0, 0, w, h); for (i in px.indices) if ((px[i] shr 16 and 255) > 127) acc[i] = 0 }
+                    runCatching { val m = T.segmentPerson(context, backendUrl, img, main); val px = IntArray(w * h); m.getPixels(px, 0, w, 0, 0, w, h); for (i in px.indices) if ((px[i] shr 16 and 255) > 127) acc[i] = 0 }
                     Bitmap.createBitmap(IntArray(w * h) { if (acc[it] == 1) android.graphics.Color.WHITE else android.graphics.Color.BLACK }, w, h, Bitmap.Config.ARGB_8888)
                 }
                 if (T.maskBounds(union) == null) { note = "I couldn't outline the other people."; return@launch }
@@ -1284,7 +1298,7 @@ fun EaselStudioScreen(
         if (running || wordsBusy) return
         val T = io.github.xororz.localdream.service.EaselTools
         wordsBusy = true; error = null; note = "Finding the person…"
-        scope.launch {
+        editLaunch launch@{
             try {
                 engineReady()
                 val people = withContext(Dispatchers.IO) { runCatching { T.detect(context, backendUrl, img).filter { it.cls == 0 } }.getOrElse { emptyList() } }
@@ -1303,7 +1317,7 @@ fun EaselStudioScreen(
                 }
                 if (p == null) { note = "I couldn't find a person."; return@launch }
                 note = "Outlining the person…"
-                val pm = withContext(Dispatchers.IO) { runCatching { T.segmentBox(context, backendUrl, img, p) }.getOrNull() }
+                val pm = withContext(Dispatchers.IO) { runCatching { T.segmentPerson(context, backendUrl, img, p) }.getOrNull() }
                 if (pm == null) { note = "I couldn't outline the person."; return@launch }
                 // start below the chin of the face inside this person
                 val face = T.findFaces(img).filter { it.cx in p.x1..p.x2 && it.cy in p.y1..p.y2 }.maxByOrNull { it.eyes }
@@ -1328,7 +1342,7 @@ fun EaselStudioScreen(
         val T = io.github.xororz.localdream.service.EaselTools
         val P = io.github.xororz.localdream.data.EaselPose
         wordsBusy = true; error = null; note = "Finding where the $item goes…"
-        scope.launch {
+        editLaunch launch@{
             try {
                 val w = img.width; val h = img.height
                 val m = blankMask(w, h); val cv = android.graphics.Canvas(m)
@@ -1390,7 +1404,7 @@ fun EaselStudioScreen(
         if (running) return
         val T = io.github.xororz.localdream.service.EaselTools
         running = true; error = null; note = null
-        scope.launch {
+        editLaunch launch@{
             withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
             for (i in 0 until 4) {
                 batchLeft = 4 - i
@@ -1409,7 +1423,7 @@ fun EaselStudioScreen(
         if (running) return
         val T = io.github.xororz.localdream.service.EaselTools
         running = true; error = null; note = "Expanding…"
-        scope.launch {
+        editLaunch launch@{
             ensureSize(when (mode) { "wider" -> 2; "taller" -> 1; else -> sizeIdx })
             withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
             val cs = curSize()
@@ -1439,7 +1453,7 @@ fun EaselStudioScreen(
         if (running) return
         val T = io.github.xororz.localdream.service.EaselTools
         running = true; error = null; note = "Detail ×2: upscaling…"
-        scope.launch {
+        editLaunch launch@{
             withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
             val cs = curSize()
             var w2 = base.width * 2; var h2 = base.height * 2
@@ -1482,7 +1496,9 @@ fun EaselStudioScreen(
         val T = io.github.xororz.localdream.service.EaselTools
         return withContext(Dispatchers.IO) {
             runCatching {
-                val whole = T.segmentBox(context, backendUrl, img, box)
+                // 2.20: a person is outlined with their skeleton points too (clothes were left out before)
+                val isPerson = 0 in e.classes || e.part != io.github.xororz.localdream.data.EaselWords.Part.WHOLE
+                val whole = if (isPerson) T.segmentPerson(context, backendUrl, img, box) else T.segmentBox(context, backendUrl, img, box)
                 when (e.part) {
                     io.github.xororz.localdream.data.EaselWords.Part.CLOTHES -> T.garmentMask(context, backendUrl, img, whole, box, e.garment)
                     io.github.xororz.localdream.data.EaselWords.Part.WHOLE -> whole
@@ -1497,7 +1513,9 @@ fun EaselStudioScreen(
         note = "Selecting the ${e.label}…"
         val mask = withContext(Dispatchers.IO) {
             runCatching {
-                val whole = T.segmentBox(context, backendUrl, img, box)
+                // 2.20: a person is outlined with their skeleton points too (clothes were left out before)
+                val isPerson = 0 in e.classes || e.part != io.github.xororz.localdream.data.EaselWords.Part.WHOLE
+                val whole = if (isPerson) T.segmentPerson(context, backendUrl, img, box) else T.segmentBox(context, backendUrl, img, box)
                 when (e.part) {
                     io.github.xororz.localdream.data.EaselWords.Part.CLOTHES -> T.garmentMask(context, backendUrl, img, whole, box, e.garment)
                     io.github.xororz.localdream.data.EaselWords.Part.WHOLE -> whole
@@ -1552,7 +1570,7 @@ fun EaselStudioScreen(
             note = "Removing the ${e.label}…"
             if (pl.hand == null) { doErase(pl.img, pl.mask, pl.under.ifBlank { null }); return }
             // 2.14: the hand that held it lets go
-            scope.launch {
+            editLaunch launch@{
                 doErase(pl.img, pl.mask, pl.under.ifBlank { null }); waitIdle()
                 val r = result ?: return@launch
                 doFix(r, pl.hand, "relaxed empty hand, natural fingers, same skin, same sleeve", if (editStrength > 0f) editStrength else 0.75f,
@@ -1591,7 +1609,7 @@ fun EaselStudioScreen(
         // "change it to pants"); the phone's own finder is the fallback.
         if (askHome && io.github.xororz.localdream.data.EaselHome.enabled(context)) {
             wordsBusy = true; error = null; note = "The home server is reading your instruction…"
-            scope.launch {
+            editLaunch launch@{
                 // 2.4: "remove the cast on her arm": a thing taken off a body part. The server is told to find that thing
                 // only (not the person), and the skin under it is painted.
                 val offBody = e.action == io.github.xororz.localdream.data.EaselWords.Action.REPAINT && e.classes.isEmpty() && e.newText.startsWith("bare ") && paint.isNullOrBlank()
@@ -1620,7 +1638,7 @@ fun EaselStudioScreen(
         }
         if (e.classes.isEmpty() && io.github.xororz.localdream.data.EaselHome.enabled(context)) {
             wordsBusy = true; error = null; note = "Asking the home server to find it…"
-            scope.launch {
+            editLaunch launch@{
                 val vb = visionBox(img, raw)
                 if (vb != null) applyWordEdit(img, e.copy(part = io.github.xororz.localdream.data.EaselWords.Part.WHOLE), vb)
                 else {
@@ -1638,7 +1656,7 @@ fun EaselStudioScreen(
             fixing = true; return
         }
         wordsBusy = true; error = null; note = "Looking for the ${if (e.part == io.github.xororz.localdream.data.EaselWords.Part.WHOLE) e.label else e.targetWord.let { if (it in setOf("her", "his", "him", "she", "he", "them", "their")) "person" else it }}…"
-        scope.launch {
+        editLaunch launch@{
             val dets = withContext(Dispatchers.IO) { runCatching { T.detect(context, backendUrl, img) }.getOrElse { error = "Find: ${it.message}"; emptyList() } }
             var (box, cands) = W.pick(e, dets)
             // 2.14: "the woman on the left", "his shirt": the phone's finder only knows "person". With a mix of people,
@@ -1677,7 +1695,7 @@ fun EaselStudioScreen(
     fun fixFaceTool(base: Bitmap) {
         if (running) return
         running = true; error = null; note = "Fixing faces…"
-        scope.launch {
+        editLaunch launch@{
             withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
             val out = faceFixPass(base, skipFaces = false)
             if (out !== base) record(out, null, true)
@@ -1690,7 +1708,7 @@ fun EaselStudioScreen(
         if (running) return
         val T = io.github.xororz.localdream.service.EaselTools
         running = true; error = null; note = "Finding the subject…"
-        scope.launch {
+        editLaunch launch@{
             val cut = withContext(Dispatchers.IO) {
                 io.github.xororz.localdream.service.EaselEngine.use(io.github.xororz.localdream.service.EaselEngine.STUDIO) {
                     runCatching { T.removeBackground(context, backendUrl, base) }.onFailure { error = "Background: ${it.message}" }.getOrNull()
@@ -2019,7 +2037,7 @@ fun EaselStudioScreen(
             val pend = EaselShared.pendingDirector
             if (pend.isNotEmpty()) {
                 EaselShared.pendingDirector = emptyList()
-                scope.launch { awaitIdle(); runDirector(pend) }
+                editLaunch launch@{ awaitIdle(); runDirector(pend) }
             }
         }
     }
@@ -2221,7 +2239,7 @@ pictureForeign = true
                     Image(marked, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         cands.forEachIndexed { i, bx ->
-                            Button(onClick = { chooser = null; wordsBusy = true; scope.launch { applyWordEdit(img, e, bx) } }, colors = ButtonDefaults.buttonColors(containerColor = STeal)) { Text("${i + 1}") }
+                            Button(onClick = { chooser = null; wordsBusy = true; editLaunch { applyWordEdit(img, e, bx) } }, colors = ButtonDefaults.buttonColors(containerColor = STeal)) { Text("${i + 1}") }
                         }
                     }
                 }
@@ -2562,7 +2580,7 @@ pictureForeign = true
                     if (list.size == 1 && list[0].tool in setOf(DTool.EDIT, DTool.REMOVE) && result != null) {
                         // one edit: same as Edit with words, with the red-area check
                         doWords(result!!, list[0].clause, list[0].text.takeIf { list[0].tool == DTool.EDIT })
-                    } else scope.launch { runDirector(list) }
+                    } else editLaunch launch@{ runDirector(list) }
                 }, enabled = edits.isNotEmpty() && edits.none { it.tool in setOf(DTool.CREATE, DTool.BACKGROUND, DTool.RESTYLE) && it.text.isBlank() },
                     colors = ButtonDefaults.buttonColors(containerColor = STeal)) { Text("Go") }
             },
@@ -2778,7 +2796,8 @@ pictureForeign = true
                         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xCC1F1B16)).padding(12.dp),
                     ) {
                         CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                        Text(note ?: "Working…", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text(note ?: "Working…", color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { stopEdits() }) { Text("Stop", color = Color.White) }
                     }
                 }
                 if (running) {
@@ -2793,7 +2812,7 @@ pictureForeign = true
                                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
                             )
-                            TextButton(onClick = { EaselStudioFlags.stop(context) }) { Text("Stop", color = Color.White) }
+                            TextButton(onClick = { stopEdits() }) { Text("Stop", color = Color.White) }
                         }
                         LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = Color(0xFF8FCDE3))
                     }

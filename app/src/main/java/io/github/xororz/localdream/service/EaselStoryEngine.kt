@@ -977,7 +977,7 @@ object EaselStoryEngine {
                             val crop = Bitmap.createScaledBitmap(EaselTools.crop(img, r), 1024, 1024, true)
                             val pbox = io.github.xororz.localdream.data.EaselWords.Box(pr.box[0].coerceAtLeast(0f), pr.box[1].coerceAtLeast(0f),
                                 pr.box[2].coerceAtMost(img.width.toFloat()), pr.box[3].coerceAtMost(img.height.toFloat()), pr.score, 0)
-                            val pm = withContext(Dispatchers.IO) { EaselTools.segmentBox(c, backend, img, pbox) }
+                            val pm = withContext(Dispatchers.IO) { EaselTools.segmentPerson(c, backend, img, pbox) }
                             val m = EaselTools.softMask(Bitmap.createScaledBitmap(EaselTools.crop(pm, r), 1024, 1024, true))
                             val pose = withContext(Dispatchers.IO) { P.control(c, backend, plan.modelId, crop) }
                             val (pp, _) = safety(listOf(sWords, "one person, full body", look, w.optString("quality", QUALITY)).filter { it.isNotBlank() }.joinToString(", "), set)

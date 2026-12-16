@@ -17,4 +17,6 @@ class EaselOutfitTest {
     @Test fun recolorKeepsTarget() { val p = fix("her shirt", "red shirt", "make her shirt red"); assertEquals("her shirt", p.target) }
     @Test fun turnShirtIntoArmorKeepsTarget() { val p = fix("shirt", "plate armor", "turn her shirt into plate armor"); assertEquals("shirt", p.target) }
     @Test fun holdingNotWorn() { val p = fix("umbrella", "red umbrella", "put a red umbrella in her hands"); assertEquals("umbrella", p.target) }
+    @Test fun pantsToSkirt() { val p = fix("her pants", "skirt", "change her pants to a skirt"); assertEquals(EaselWords.Garment.LOWER, p.garment()); assertEquals(true, p.swap) }
+    @Test fun shirtRedKeepsUpper() { val p = fix("her shirt", "red shirt", "make her shirt red"); assertEquals(EaselWords.Garment.UPPER, p.garment()) }
 }

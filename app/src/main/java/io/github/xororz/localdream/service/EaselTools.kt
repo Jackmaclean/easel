@@ -203,6 +203,50 @@ object EaselTools {
     fun segmentBox(context: Context, backend: String, bmp: Bitmap, b: io.github.xororz.localdream.data.EaselWords.Box): Bitmap =
         segment(context, backend, bmp, listOf(Triple(b.x1, b.y1, 2), Triple(b.x2, b.y2, 3)))
 
+    /** 2.20: share of the box that a mask covers. */
+    fun boxCoverage(mask: Bitmap, b: io.github.xororz.localdream.data.EaselWords.Box): Float {
+        val w = mask.width; val h = mask.height
+        val x1 = b.x1.toInt().coerceIn(0, w - 1); val x2 = b.x2.toInt().coerceIn(x1 + 1, w); val y1 = b.y1.toInt().coerceIn(0, h - 1); val y2 = b.y2.toInt().coerceIn(y1 + 1, h)
+        val bw = x2 - x1; val px = IntArray(bw)
+        var on = 0L
+        for (y in y1 until y2) { mask.getPixels(px, 0, bw, x1, y, bw, 1); for (v in px) if ((v shr 16 and 255) > 127) on++ }
+        return on.toFloat() / (bw.toLong() * (y2 - y1)).coerceAtLeast(1)
+    }
+
+    /**
+     * 2.20: the whole person, not only the skin. The outline tool given only a box can pick the bare skin and leave out
+     * dark or plain clothes (a black shirt and teal leggings against dark bark). Then everything built on it goes wrong:
+     * the clothes area, clothing swaps, "on the body" checks. So the person's own skeleton points (shoulders, hips,
+     * knees) are added as "this is part of them", and the outline that covers more of the box without spilling out of it
+     * is kept. A person usually fills 40 to 75% of their box.
+     */
+    fun segmentPerson(context: Context, backend: String, img: Bitmap, b: io.github.xororz.localdream.data.EaselWords.Box): Bitmap {
+        val m1 = segmentBox(context, backend, img, b)
+        val c1 = boxCoverage(m1, b)
+        if (c1 >= 0.45f) return m1
+        val P = io.github.xororz.localdream.data.EaselPose
+        val pp = runCatching { P.find(context, backend, img) }.getOrNull().orEmpty().maxByOrNull { p ->
+            val ix = maxOf(0f, minOf(p.box[2], b.x2) - maxOf(p.box[0], b.x1)); val iy = maxOf(0f, minOf(p.box[3], b.y2) - maxOf(p.box[1], b.y1)); ix * iy
+        }
+        val pts = ArrayList<Triple<Float, Float, Int>>()
+        pts.add(Triple(b.x1, b.y1, 2)); pts.add(Triple(b.x2, b.y2, 3))
+        if (pp != null) {
+            val k = pp.kp
+            fun ok(i: Int) = k[i][2] >= 0.3f && k[i][0] in b.x1..b.x2 && k[i][1] in b.y1..b.y2
+            if (ok(5) && ok(6)) pts.add(Triple((k[5][0] + k[6][0]) / 2, (k[5][1] + k[6][1]) / 2 + (k[11][1] - k[5][1]).coerceAtLeast(0f) * 0.25f, 1))   // chest
+            if (ok(11) && ok(12)) pts.add(Triple((k[11][0] + k[12][0]) / 2, (k[11][1] + k[12][1]) / 2, 1))                                            // hips
+            for (i in intArrayOf(11, 12)) if (ok(i) && ok(i + 2)) pts.add(Triple((k[i][0] + k[i + 2][0]) / 2, (k[i][1] + k[i + 2][1]) / 2, 1))      // thighs
+            for (i in intArrayOf(13, 14, 15, 16)) if (ok(i)) pts.add(Triple(k[i][0], k[i][1] - 4f, 1))                                                   // knees, ankles
+        }
+        if (pts.size == 2) {   // no skeleton: the middle line of the box
+            val cx = (b.x1 + b.x2) / 2; val bh = b.y2 - b.y1
+            pts.add(Triple(cx, b.y1 + bh * 0.35f, 1)); pts.add(Triple(cx, b.y1 + bh * 0.6f, 1))
+        }
+        val m2 = runCatching { segment(context, backend, img, pts) }.getOrNull() ?: return m1
+        val c2 = boxCoverage(m2, b)
+        return if (c2 > c1 && c2 <= 0.95f) m2 else m1
+    }
+
     /** Keeps only the part of [mask] that a word edit is about (clothes, hair, face). */
     fun partMask(mask: Bitmap, img: Bitmap, b: io.github.xororz.localdream.data.EaselWords.Box, part: io.github.xororz.localdream.data.EaselWords.Part): Bitmap {
         if (part == io.github.xororz.localdream.data.EaselWords.Part.WHOLE) return mask

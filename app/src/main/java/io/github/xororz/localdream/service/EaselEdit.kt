@@ -140,6 +140,17 @@ If almost everything is different (new people, new view), or nothing visible cha
                 return p.copy(target = target, wear = area, swap = true, paint = p.paint.ifBlank { instruction })
             }
         }
+        // 2.20: "change her pants to a skirt": the target is a garment worn now. Its body area comes from that garment,
+        // so the clothing selection is used (not a box search that can land on skin).
+        if (p.op == "edit") {
+            val tg = EaselWords.garmentNoun(p.target)
+            if (tg != null && (p.wear.isBlank() || p.wear == "none")) {
+                val area = when (EaselWords.widestGarment(tg)) {
+                    EaselWords.Garment.FULL -> "whole"; EaselWords.Garment.UPPER -> "top"; EaselWords.Garment.LOWER -> "bottom"; null -> ""
+                }
+                if (area.isNotEmpty()) return p.copy(wear = area, swap = EaselWords.garmentNoun(p.paint)?.let { it != tg } ?: p.swap)
+            }
+        }
         if (p.op != "add") return p
         val worn = if (p.wear.isNotEmpty()) p.wear != "none" else (EaselWords.garmentOf(p.paint) != null || EaselWords.garmentOf(instruction) != null)
         if (!worn) return p
@@ -243,7 +254,7 @@ If almost everything is different (new people, new view), or nothing visible cha
             val mb = EaselTools.maskBounds(m) ?: return@runCatching
             for (p in people.sortedByDescending { it.area }) {
                 if (p.x2 < mb.left || p.x1 > mb.right || p.y2 < mb.top || p.y1 > mb.bottom) continue
-                val pm = EaselTools.segmentBox(c, backend, img, p)
+                val pm = EaselTools.segmentPerson(c, backend, img, p)
                 val pk = IntArray(w * ht); pm.getPixels(pk, 0, w, 0, 0, w, ht)
                 var both = 0; var pArea = 0
                 for (i in pk.indices) { val inP = (pk[i] shr 16 and 255) > 127; if (inP) { pArea++; if ((mk[i] shr 16 and 255) > 127) both++ } }
@@ -390,7 +401,7 @@ If almost everything is different (new people, new view), or nothing visible cha
         // piece is free to have its own shape. Pose control holds the body during that strong repaint.
         if (plan.outfitChange()) runCatching {
             val pb = personBox(c, backend, img, b) ?: b
-            val person = EaselTools.segmentBox(c, backend, img, pb)
+            val person = EaselTools.segmentPerson(c, backend, img, pb)
             val g = plan.garment() ?: EaselWords.Garment.FULL
             val m = EaselTools.garmentMask(c, backend, img, person, pb, g)
             if (EaselTools.maskBounds(m) != null) return Found(pb, m, "$by, " + (when (g) { EaselWords.Garment.UPPER -> "whole top"; EaselWords.Garment.LOWER -> "whole bottom"; else -> "whole outfit" }), true)
