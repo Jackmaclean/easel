@@ -1603,7 +1603,10 @@ fun EaselStudioScreen(
         }
         // 2.21: a clothing swap keeps the body: the model must not invent new proportions or cut the legs off
         @Suppress("NAME_SHADOWING") val text = (if (withHand != null) "$text, held in a hand, fingers gripping it naturally" else text) +
-            (if (e.part == io.github.xororz.localdream.data.EaselWords.Part.CLOTHES) ", same body, same proportions, same pose, natural legs and arms" else "")
+            (if (e.part == io.github.xororz.localdream.data.EaselWords.Part.CLOTHES) ", same body, same proportions, same pose, natural legs and arms" else "") +
+            // 2.25: a bottom swap keeps the old waist height and torso length (a lower waist shows more skin = a longer torso)
+            (if (e.part == io.github.xororz.localdream.data.EaselWords.Part.CLOTHES && e.garment == io.github.xororz.localdream.data.EaselWords.Garment.LOWER &&
+                !Regex("\\b(low|hipster|midrise|mid-rise)").containsMatchIn(text.lowercase())) ", waistband at the same height as the old one, same torso length" else "")
         doFix(pl.img, withHand ?: pl.mask, text, str, protect = protect, tight = true,
             done = "Done: \"$text\" painted on the ${e.label}. Tap Undo if you don't like it.")
     }
@@ -2388,6 +2391,7 @@ pictureForeign = true
             image = img, busy = running, progress = progress, preview = preview,
             canUndo = fixStack.isNotEmpty(), canRetry = lastFix != null,
             canRedo = redoStack.isNotEmpty(), onRedo = { if (EaselShared.redo()) fixMsg = "Redone." },
+            original = fixStack.firstOrNull(),
             message = fixMsg ?: if (inpaintModels.isNotEmpty() && EaselRepair.get(context) != "same") "Repairs use ${repo.models.firstOrNull { it.id == repairModelId() }?.name ?: "the inpainting model"}, so they blend with the picture. Rub over the bad part."
                 else if (isXl) "Mark the part to change: tap it, or brush over it. Pinch to zoom in for small parts."
                 else "Tip: an inpainting model (for example \"Realistic Vision Inpainting\") blends repairs much better. Rub over the bad part.",

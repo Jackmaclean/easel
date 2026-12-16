@@ -109,7 +109,10 @@ fun EaselFixDialog(
     initialText: String = "",
     canRedo: Boolean = false,
     onRedo: () -> Unit = {},
+    original: Bitmap? = null,
 ) {
+    // 2.25: hold the button to see the picture as it was before the edits
+    var showOriginal by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = { if (!busy) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val strokes = remember(image) { mutableStateListOf<FixStroke>() }
         var existing by remember(image) { mutableStateOf(initialMask) }
@@ -153,7 +156,7 @@ fun EaselFixDialog(
         var brush by remember { mutableIntStateOf(1) } // 0 small, 1 medium, 2 large
         var text by remember { mutableStateOf(initialText) }
         var strength by remember { mutableFloatStateOf(defaultStrength) }
-        val bmpImage = remember(image) { image.asImageBitmap() }
+        val bmpImage = remember(if (showOriginal && original != null) original else image) { (if (showOriginal && original != null) original else image).asImageBitmap() }
         val minSide = minOf(image.width, image.height)
         // 1.71: zoom. Two fingers pinch and move the picture; one finger paints or taps. The brush gets finer as you zoom in.
         var zoom by remember(image) { mutableFloatStateOf(1f) }
@@ -336,6 +339,12 @@ fun EaselFixDialog(
                 val on = Color(0xFF1D3FBF); val off = Color(0x664A3F35)
                 TextButton(onClick = onUndo, enabled = canUndo && !busy) { Text("↶ Undo", color = if (canUndo && !busy) on else off, fontWeight = FontWeight.SemiBold) }
                 TextButton(onClick = onRedo, enabled = canRedo && !busy) { Text("↷ Redo", color = if (canRedo && !busy) on else off, fontWeight = FontWeight.SemiBold) }
+                if (original != null && canUndo) Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.height(48.dp).padding(horizontal = 8.dp).pointerInput(Unit) {
+                        detectTapGestures(onPress = { showOriginal = true; try { tryAwaitRelease() } finally { showOriginal = false } })
+                    },
+                ) { Text(if (showOriginal) "Original" else "Hold: original", color = on, fontWeight = FontWeight.SemiBold) }
                 TextButton(onClick = onRetry, enabled = canRetry && !busy) { Text("Try again", color = if (canRetry && !busy) on else off, fontWeight = FontWeight.SemiBold) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().background(Color(0xFFFFFFFF)).padding(12.dp)) {
