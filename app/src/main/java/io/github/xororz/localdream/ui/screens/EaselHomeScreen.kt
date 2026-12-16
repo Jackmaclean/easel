@@ -786,6 +786,8 @@ private fun ClaudeTab(navController: NavController) {
                     Text("Running now: ${c.kind} · ${secs / 60} min ${secs % 60} s", fontWeight = FontWeight.SemiBold, color = Ink, fontSize = 14.sp)
                     if (c.model.isNotBlank() || c.size.isNotBlank()) Text(listOf(c.model, c.size).filter { it.isNotBlank() }.joinToString(" · "), color = InkSoft, fontSize = 12.sp)
                     if (c.what.isNotBlank()) Text(c.what, color = Ink, fontSize = 13.sp)
+                    // 2.19: the negative words too (they were always sent to the engine, only never shown here)
+                    if (c.neg.isNotBlank()) Text("Leave out: " + c.neg, color = InkSoft, fontSize = 12.sp)
                     androidx.compose.material3.OutlinedButton(onClick = { RelayBridgeService.cancelCurrent(); msg = "Cancelling the running job…" }) { Text("Cancel this job", color = Color(0xFFB3261E)) }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -807,7 +809,12 @@ private fun ClaudeTab(navController: NavController) {
                     recent.forEach { j ->
                         val t = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(j.finished))
                         Text("$t · ${j.kind} · ${j.outcome}" + (if (j.model.isNotBlank()) " · ${j.model}" else ""), color = InkSoft, fontSize = 12.sp)
-                        if (j.what.isNotBlank()) Text(j.what.take(160), color = Ink, fontSize = 12.sp)
+                        // 2.19: full prompt and negative, tap to open or close (was cut at 160 characters)
+                        var open by remember(j.id) { mutableStateOf(false) }
+                        Column(Modifier.clickable { open = !open }) {
+                            if (j.what.isNotBlank()) Text(if (open || j.what.length <= 160) j.what else j.what.take(160) + "… (tap for all)", color = Ink, fontSize = 12.sp)
+                            if (j.neg.isNotBlank()) Text("Leave out: " + if (open || j.neg.length <= 100) j.neg else j.neg.take(100) + "…", color = InkSoft, fontSize = 11.sp)
+                        }
                     }
                 }
             }

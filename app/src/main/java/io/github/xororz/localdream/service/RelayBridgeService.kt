@@ -1183,7 +1183,7 @@ class RelayBridgeService : Service() {
 
         // ---- 1.68: what Claude (any chat) is doing on this phone, for the Claude tab
         data class JobView(val id: String, val kind: String, val what: String, val model: String, val size: String, val started: Long,
-                           val finished: Long = 0L, val outcome: String = "")
+                           val finished: Long = 0L, val outcome: String = "", val neg: String = "")
         val current = MutableStateFlow<JobView?>(null)
         val recent = MutableStateFlow<List<JobView>>(emptyList())
         @Volatile private var cancelId: String? = null
@@ -1203,7 +1203,8 @@ class RelayBridgeService : Service() {
             val loras = p.optJSONArray("loras")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optString("name") }.joinToString(", ") }.orEmpty()
             val size = if (p.has("width")) "${p.optInt("width")}×${p.optInt("height")}" else ""
             return JobView(id, if (kind == "txt2img") "New picture" else if (kind == "img2img") "Picture from a picture" else kind.replace('_', ' '),
-                what.take(400), (p.optString("model") + if (loras.isNotEmpty()) " + $loras" else "").trim(), size, System.currentTimeMillis())
+                what.take(4000), (p.optString("model") + if (loras.isNotEmpty()) " + $loras" else "").trim(), size, System.currentTimeMillis(),
+                neg = p.optString("negative_prompt").take(4000))
         }
 
         /** Stops the job that is running now. The chat that asked for it is told it was cancelled on the phone. */
