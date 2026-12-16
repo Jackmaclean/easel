@@ -83,4 +83,24 @@ class EaselMaskOpsTest {
         val out = M.capOutside(soft, small, booleanArrayOf(true, false, true, false))
         assertEquals(200, out[0] shr 16 and 255); assertEquals(30, out[1] shr 16 and 255)
     }
+
+    @Test fun extendGoesDownOnly() {
+        val m = BooleanArray(w * h); for (y in 20..40) for (x in 50..60) m[y * w + x] = true
+        val e = M.extend(m, w, h, down = 30, side = 0)
+        assertTrue(e[70 * w + 55]); assertTrue(!e[71 * w + 55]); assertTrue(!e[10 * w + 55]); assertTrue(!e[50 * w + 70])
+    }
+    @Test fun shadowUnderAThing() {
+        val p2 = IntArray(w * h) { rgb(150, 150, 140) }          // light ground
+        val m = BooleanArray(w * h)
+        for (y in 60..140) for (x in 90..110) { p2[y * w + x] = rgb(200, 30, 30); m[y * w + x] = true }     // a red post
+        for (y in 130..150) for (x in 111..150) p2[y * w + x] = rgb(80, 80, 75)                           // its shadow to the right
+        for (y in 10..30) for (x in 150..190) p2[y * w + x] = rgb(70, 70, 70)                             // a dark thing far away
+        val sh = M.shadow(p2, w, h, m)
+        assertTrue(sh[140 * w + 125]); assertTrue(!sh[20 * w + 170]); assertTrue(!sh[100 * w + 60])
+    }
+    @Test fun noShadowNoAdd() {
+        val p2 = IntArray(w * h) { rgb(150, 150, 140) }
+        val m = BooleanArray(w * h); for (y in 60..140) for (x in 90..110) { p2[y * w + x] = rgb(200, 30, 30); m[y * w + x] = true }
+        assertEquals(0, M.shadow(p2, w, h, m).count { it })
+    }
 }

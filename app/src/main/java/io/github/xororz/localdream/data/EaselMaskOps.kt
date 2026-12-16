@@ -119,4 +119,65 @@ object EaselMaskOps {
     /** Background side of the blend: no wide soft edge outside the person (no blurred bark halo). */
     fun capOutside(soft: IntArray, small: IntArray, person: BooleanArray): IntArray =
         IntArray(soft.size) { i -> if (person[i]) soft[i] else { val a = soft[i] shr 16 and 255; val b = small[i] shr 16 and 255; val v = minOf(a, b); (0xFF shl 24) or (v shl 16) or (v shl 8) or v } }
+
+    // ---------------- 2.14
+
+    /**
+     * The mask grown past its old outline for "longer" / "bigger" edits. [down] = pixels added below every part of the
+     * mask (hair or a dress reaching lower); [side] = pixels added on all sides first.
+     */
+    fun extend(mask: BooleanArray, w: Int, h: Int, down: Int, side: Int): BooleanArray {
+        val d = dilate(mask, w, h, side)
+        val out = d.copyOf()
+        if (down <= 0) return out
+        for (x in 0 until w) {
+            var carry = 0
+            for (y in 0 until h) {
+                val i = y * w + x
+                if (d[i]) carry = down else if (carry > 0) { out[i] = true; carry-- }
+            }
+        }
+        return out
+    }
+
+    private fun lum(p: Int) = ((p shr 16 and 255) * 299 + (p shr 8 and 255) * 587 + (p and 255) * 114) / 1000
+
+    /**
+     * The shadow a removed thing leaves on the ground: pixels next to the lower part of the mask that are clearly darker
+     * than the ground a little farther out, joined to the mask. At most as big as the mask itself.
+     */
+    fun shadow(px: IntArray, w: Int, h: Int, mask: BooleanArray): BooleanArray {
+        var x1 = w; var y1 = h; var x2 = -1; var y2 = -1
+        for (i in mask.indices) if (mask[i]) { val x = i % w; val y = i / w; if (x < x1) x1 = x; if (x > x2) x2 = x; if (y < y1) y1 = y; if (y > y2) y2 = y }
+        val out = BooleanArray(w * h)
+        if (x2 < 0) return out
+        val bw = x2 - x1 + 1; val bh = y2 - y1 + 1
+        // the foot of the thing: its lowest quarter
+        val foot = BooleanArray(w * h) { mask[it] && it / w >= y2 - bh / 4 }
+        // a shadow reaches about half the thing's height (low sun: longer), whatever its width
+        val reach = maxOf(4, maxOf(bw * 0.6f, bh * 0.5f).toInt())
+        val near = dilate(foot, w, h, reach)
+        val far = dilate(foot, w, h, (reach * 1.8f).toInt())
+        val ring = ArrayList<Int>()
+        for (i in px.indices) if (far[i] && !near[i] && !mask[i] && i / w >= y2 - bh / 4) ring.add(lum(px[i]))
+        if (ring.size < 30) return out
+        ring.sort(); val ground = ring[ring.size / 2]
+        val dark = (ground * 0.78f).toInt()
+        val cand = BooleanArray(w * h) { near[it] && !mask[it] && lum(px[it]) < dark && it / w >= y2 - bh / 4 }
+        // joined to the mask
+        val q = ArrayDeque<Int>()
+        val touch = dilate(mask, w, h, 1)
+        for (i in cand.indices) if (cand[i] && touch[i]) { out[i] = true; q.add(i) }
+        while (q.isNotEmpty()) {
+            val i = q.removeFirst(); val x = i % w; val y = i / w
+            for (j in intArrayOf(if (x > 0) i - 1 else -1, if (x < w - 1) i + 1 else -1, if (y > 0) i - w else -1, if (y < h - 1) i + w else -1))
+                if (j >= 0 && cand[j] && !out[j]) { out[j] = true; q.add(j) }
+        }
+        val mArea = mask.count { it }
+        return if (out.count { it } > mArea) BooleanArray(w * h) else out
+    }
+
+    /** A filled circle (the hand around a held thing). */
+    fun disc(w: Int, h: Int, cx: Float, cy: Float, r: Float): BooleanArray =
+        BooleanArray(w * h) { val x = it % w; val y = it / w; (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r }
 }

@@ -173,6 +173,7 @@ object EaselRepair {
 
 private data class WordPlan(
     val img: Bitmap, val edit: io.github.xororz.localdream.data.EaselWords.Edit, val mask: Bitmap, val text: String, val under: String = "",
+    val hand: Bitmap? = null,   // 2.14: the hand holding the thing, when one does
 )
 
 private val SCream = Color(0xFFF6F8FC)
@@ -961,7 +962,8 @@ fun EaselStudioScreen(
     }
 
     // ---- Remove: LaMa fills the area, then a light SD pass adds texture back
-    fun doErase(base: Bitmap, mask: Bitmap, under: String? = null, plainErase: Boolean = false) {
+    fun doErase(base: Bitmap, mask0: Bitmap, under: String? = null, plainErase: Boolean = false, withShadow: Boolean = true) {
+        var mask = mask0
         if (running) return
         val T = io.github.xororz.localdream.service.EaselTools
         running = true; error = null; fixMsg = "Removing…"; progress = 0f; preview = null
@@ -1014,6 +1016,19 @@ fun EaselStudioScreen(
                     return@launch
                 }
             }
+            // 2.14: the thing's shadow on the ground goes with it
+            if (withShadow) withContext(Dispatchers.Default) { runCatching {
+                val w = base.width; val h = base.height
+                val mm = if (mask.width == w && mask.height == h) mask else Bitmap.createScaledBitmap(mask, w, h, true)
+                val px = IntArray(w * h); base.getPixels(px, 0, w, 0, 0, w, h)
+                val ma = IntArray(w * h); mm.getPixels(ma, 0, w, 0, 0, w, h)
+                val mb = BooleanArray(w * h) { (ma[it] shr 16 and 255) > 127 }
+                val sh = io.github.xororz.localdream.data.EaselMaskOps.shadow(px, w, h, mb)
+                if (sh.any { it }) {
+                    mask = Bitmap.createBitmap(IntArray(w * h) { if (mb[it] || sh[it]) android.graphics.Color.WHITE else android.graphics.Color.BLACK }, w, h, Bitmap.Config.ARGB_8888)
+                    fixMsg = "Removing it and its shadow…"
+                }
+            } }
             val prep = withContext(Dispatchers.Default) {
                 val b = T.maskBounds(mask) ?: return@withContext null
                 val rect = T.fixRegion(base.width, base.height, b, size.w / size.h.toFloat())
@@ -1111,7 +1126,7 @@ fun EaselStudioScreen(
                 }
                 wordsBusy = false
                 // 1) take the old limbs out where the new ones will not be (no ghost arm)
-                if (io.github.xororz.localdream.service.EaselTools.maskBounds(oldOnly) != null) { doErase(img, oldOnly, plainErase = true); waitIdle() }
+                if (io.github.xororz.localdream.service.EaselTools.maskBounds(oldOnly) != null) { doErase(img, oldOnly, plainErase = true, withShadow = false); waitIdle() }
                 val base = result ?: img
                 // 2) paint the new limbs with the new skeleton; the face stays as it was
                 val label = P.presets.firstOrNull { it.id == presetId }?.label ?: presetId
@@ -1263,6 +1278,54 @@ fun EaselStudioScreen(
         return io.github.xororz.localdream.data.EaselIntent.tilt(g, sm.width, sm.height)
     }
 
+    /** 2.14: put on a worn thing (glasses, hat, earrings, necklace, beard, watch): the body area is found, not the thing. */
+    fun wearTool(img: Bitmap, item: String, area: String) {
+        if (running || wordsBusy) return
+        val T = io.github.xororz.localdream.service.EaselTools
+        val P = io.github.xororz.localdream.data.EaselPose
+        wordsBusy = true; error = null; note = "Finding where the $item goes…"
+        scope.launch {
+            try {
+                val w = img.width; val h = img.height
+                val m = blankMask(w, h); val cv = android.graphics.Canvas(m)
+                val white = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE }
+                if (area == "wrist" || area == "hands") {
+                    engineReady()
+                    val pp = withContext(Dispatchers.IO) { runCatching { P.find(context, backendUrl, img) }.getOrNull() }?.maxByOrNull { (it.box[2] - it.box[0]) * (it.box[3] - it.box[1]) }
+                    if (pp == null) { note = "I couldn't find the hands. Use Fix: brush the wrist, then Repaint with \"$item\"."; fixPrefill = item; fixing = true; return@launch }
+                    var drawn = 0
+                    for ((el, wr) in listOf(7 to 9, 8 to 10)) {
+                        val a = pp.kp[el]; val b = pp.kp[wr]
+                        if (a[2] < 0.3f || b[2] < 0.3f) continue
+                        val len = Math.hypot((a[0] - b[0]).toDouble(), (a[1] - b[1]).toDouble()).toFloat()
+                        val k = if (area == "hands") 0.45f else 0.05f      // the hand is past the wrist; a watch sits on it
+                        cv.drawCircle(b[0] + (b[0] - a[0]) * k, b[1] + (b[1] - a[1]) * k, len * (if (area == "hands") 0.5f else 0.28f), white)
+                        drawn++
+                        if (area == "wrist") break      // one watch, on the first clear wrist
+                    }
+                    if (drawn == 0) { note = "The wrists aren't clear. Use Fix: brush where it goes, then Repaint with \"$item\"."; fixPrefill = item; fixing = true; return@launch }
+                } else {
+                    val f = T.findFaces(img).maxByOrNull { it.eyes }
+                    if (f == null) { note = "I couldn't find a face. Use Fix: brush where it goes, then Repaint with \"$item\"."; fixPrefill = item; fixing = true; return@launch }
+                    val e = f.eyes; val cx = f.cx; val cy = f.cy
+                    when (area) {
+                        "eyes" -> cv.drawOval(android.graphics.RectF(cx - e * 1.45f, cy - e * 0.65f, cx + e * 1.45f, cy + e * 0.6f), white)
+                        "face" -> cv.drawOval(android.graphics.RectF(cx - e * 1.5f, cy - e * 0.9f, cx + e * 1.5f, cy + e * 2.2f), white)
+                        "head" -> cv.drawOval(android.graphics.RectF(cx - e * 2.1f, cy - e * 3.8f, cx + e * 2.1f, cy - e * 0.35f), white)
+                        "ears" -> { cv.drawOval(android.graphics.RectF(cx - e * 2.0f, cy + e * 0.1f, cx - e * 1.2f, cy + e * 1.9f), white); cv.drawOval(android.graphics.RectF(cx + e * 1.2f, cy + e * 0.1f, cx + e * 2.0f, cy + e * 1.9f), white) }
+                        "neck" -> cv.drawOval(android.graphics.RectF(cx - e * 1.6f, cy + e * 2.0f, cx + e * 1.6f, cy + e * 3.9f), white)
+                        "chin" -> cv.drawOval(android.graphics.RectF(cx - e * 1.35f, cy + e * 0.95f, cx + e * 1.35f, cy + e * 2.7f), white)
+                    }
+                }
+                wordsBusy = false
+                val onFace = area in setOf("eyes", "face", "chin")
+                doFix(img, m, "$item, worn naturally, same person, same face, realistic", if (editStrength > 0f) editStrength else if (onFace) 0.8f else 0.88f,
+                    protect = if (onFace) null else T.faceLock(img), tight = true,
+                    done = "Put on: \"$item\". Tap Undo if you don't like it, or Try again.")
+            } finally { wordsBusy = false }
+        }
+    }
+
     /** 2.9: words that are not a one-thing edit (pose, sky, light, background people, expression). True when handled. */
     fun doIntent(img: Bitmap, raw: String): Boolean {
         val i = io.github.xororz.localdream.data.EaselIntent.read(raw) ?: return false
@@ -1272,6 +1335,7 @@ fun EaselStudioScreen(
             io.github.xororz.localdream.data.EaselIntent.Kind.RELIGHT -> relightTool(img, i.text)
             io.github.xororz.localdream.data.EaselIntent.Kind.CROWD -> crowdTool(img)
             io.github.xororz.localdream.data.EaselIntent.Kind.EXPRESSION -> expressionTool(img, i.text)
+            io.github.xororz.localdream.data.EaselIntent.Kind.WEAR -> wearTool(img, i.text, i.group)
         }
         return true
     }
@@ -1398,8 +1462,41 @@ fun EaselStudioScreen(
         }
         wordsBusy = false
         if (mask == null || T.maskBounds(mask) == null) { note = "I could not select the ${e.label}. Use Fix or remove and tap it."; return }
-        note = "Selected the ${e.label} (red). Check it, then paint."
-        wordPlan = WordPlan(img, e, mask, e.newText, under)
+        val M = io.github.xororz.localdream.data.EaselMaskOps
+        val w = img.width; val h = img.height
+        fun bools(b: Bitmap): BooleanArray { val bb = if (b.width == w && b.height == h) b else Bitmap.createScaledBitmap(b, w, h, true); val a = IntArray(w * h); bb.getPixels(a, 0, w, 0, 0, w, h); return BooleanArray(w * h) { (a[it] shr 16 and 255) > 127 } }
+        fun bmp(m: BooleanArray) = Bitmap.createBitmap(IntArray(w * h) { if (m[it]) android.graphics.Color.WHITE else android.graphics.Color.BLACK }, w, h, Bitmap.Config.ARGB_8888)
+        var finalMask: Bitmap = mask
+        // 2.14: "longer" / "bigger": the new thing reaches past the old outline, so the area does too
+        val words = (e.newText + " " + e.partWord).lowercase()
+        val longer = Regex("\\b(longer|long|floor.length|ankle.length|knee.length|flowing|to (her|his|their) (waist|knees|feet))\\b").containsMatchIn(words) && e.action == io.github.xororz.localdream.data.EaselWords.Action.REPAINT
+        val bigger = Regex("\\b(bigger|larger|wider|fuller|thicker|huge|giant|taller)\\b").containsMatchIn(words) && e.action == io.github.xororz.localdream.data.EaselWords.Action.REPAINT
+        if (longer || bigger) withContext(Dispatchers.Default) {
+            val mb = T.maskBounds(mask)!!
+            val down = if (longer) (mb.height() * 0.8f).toInt() else 0
+            val side = if (bigger) (maxOf(mb.width(), mb.height()) * 0.2f).toInt() else (mb.width() * 0.06f).toInt()
+            finalMask = bmp(M.extend(bools(mask), w, h, down, side))
+        }
+        // 2.14: a thing held in a hand: the hand is repainted with it, so the grip fits the new thing (or lets go)
+        var hand: Bitmap? = null
+        val person = 0 in e.classes || e.targetWord in setOf("person", "her", "him", "them", "man", "woman", "boy", "girl")
+        if (e.part == io.github.xororz.localdream.data.EaselWords.Part.WHOLE && !person) withContext(Dispatchers.IO) { runCatching {
+            val pp = io.github.xororz.localdream.data.EaselPose.find(context, backendUrl, img)
+            val pad = maxOf(box.x2 - box.x1, box.y2 - box.y1) * 0.08f
+            val hm = BooleanArray(w * h); var any = false
+            for (p in pp) for ((el, wr) in listOf(7 to 9, 8 to 10)) {
+                val a = p.kp[el]; val b = p.kp[wr]
+                if (a[2] < 0.3f || b[2] < 0.3f) continue
+                if (b[0] < box.x1 - pad || b[0] > box.x2 + pad || b[1] < box.y1 - pad || b[1] > box.y2 + pad) continue
+                val len = Math.hypot((a[0] - b[0]).toDouble(), (a[1] - b[1]).toDouble()).toFloat()
+                val d = M.disc(w, h, b[0] + (b[0] - a[0]) * 0.35f, b[1] + (b[1] - a[1]) * 0.35f, len * 0.42f)
+                for (i in d.indices) if (d[i]) hm[i] = true
+                any = true
+            }
+            if (any) hand = bmp(hm)
+        } }
+        note = "Selected the ${e.label} (red)" + (if (longer || bigger) ", grown for the new size" else "") + (if (hand != null) ", with the hand holding it" else "") + ". Check it, then paint."
+        wordPlan = WordPlan(img, e, finalMask, e.newText, under, hand)
     }
     /** Paints a confirmed word edit. */
     fun runWordPlan(pl: WordPlan, text: String) {
@@ -1408,7 +1505,15 @@ fun EaselStudioScreen(
         val e = pl.edit
         if (e.action == io.github.xororz.localdream.data.EaselWords.Action.REMOVE && e.part == io.github.xororz.localdream.data.EaselWords.Part.WHOLE) {
             note = "Removing the ${e.label}…"
-            doErase(pl.img, pl.mask, pl.under.ifBlank { null }); return
+            if (pl.hand == null) { doErase(pl.img, pl.mask, pl.under.ifBlank { null }); return }
+            // 2.14: the hand that held it lets go
+            scope.launch {
+                doErase(pl.img, pl.mask, pl.under.ifBlank { null }); waitIdle()
+                val r = result ?: return@launch
+                doFix(r, pl.hand, "relaxed empty hand, natural fingers, same skin, same sleeve", if (editStrength > 0f) editStrength else 0.75f,
+                    protect = T.faceLock(r), tight = true, done = "Removed the ${e.label}; the hand now holds nothing. Tap Undo if you don't like it.")
+            }
+            return
         }
         // 2.11: a thing taken off a body (a cast, glasses) goes through Remove, which grows over its ends, keeps the skin
         // around it and checks for leftovers. The words still say what is under it.
@@ -1421,7 +1526,14 @@ fun EaselStudioScreen(
         // faces stay exactly as they were, unless the face is what is being changed
         val protect = if (e.part == io.github.xororz.localdream.data.EaselWords.Part.FACE) null else T.faceLock(pl.img)
         note = "Painting \"$text\" on the ${e.label}…"
-        doFix(pl.img, pl.mask, text, str, protect = protect, tight = true,
+        val withHand = pl.hand?.let { hd ->
+            val w = pl.img.width; val h = pl.img.height
+            val a = IntArray(w * h); val b = IntArray(w * h)
+            (if (pl.mask.width == w) pl.mask else Bitmap.createScaledBitmap(pl.mask, w, h, true)).getPixels(a, 0, w, 0, 0, w, h); hd.getPixels(b, 0, w, 0, 0, w, h)
+            Bitmap.createBitmap(IntArray(w * h) { if ((a[it] shr 16 and 255) > 127 || (b[it] shr 16 and 255) > 127) android.graphics.Color.WHITE else android.graphics.Color.BLACK }, w, h, Bitmap.Config.ARGB_8888)
+        }
+        @Suppress("NAME_SHADOWING") val text = if (withHand != null) "$text, held in a hand, fingers gripping it naturally" else text
+        doFix(pl.img, withHand ?: pl.mask, text, str, protect = protect, tight = true,
             done = "Done: \"$text\" painted on the ${e.label}. Tap Undo if you don't like it.")
     }
     fun doWords(img: Bitmap, raw: String, paint: String? = null, askHome: Boolean = true) {
@@ -1483,9 +1595,25 @@ fun EaselStudioScreen(
         wordsBusy = true; error = null; note = "Looking for the ${if (e.part == io.github.xororz.localdream.data.EaselWords.Part.WHOLE) e.label else e.targetWord.let { if (it in setOf("her", "his", "him", "she", "he", "them", "their")) "person" else it }}…"
         scope.launch {
             val dets = withContext(Dispatchers.IO) { runCatching { T.detect(context, backendUrl, img) }.getOrElse { error = "Find: ${it.message}"; emptyList() } }
-            val (box, cands) = W.pick(e, dets)
+            var (box, cands) = W.pick(e, dets)
+            // 2.14: "the woman on the left", "his shirt": the phone's finder only knows "person". With a mix of people,
+            // the home server's vision model picks the one the words mean; Easel snaps that to the nearest person found.
+            val kind = if (0 in e.classes && cands.size > 1) W.personKind(raw) else null
+            if (kind != null && io.github.xororz.localdream.data.EaselHome.enabled(context)) {
+                note = "Asking the home server which one is the $kind…"
+                val vb = visionBox(img, raw, "the $kind")
+                if (vb != null) {
+                    fun iou(a: io.github.xororz.localdream.data.EaselWords.Box, b: io.github.xororz.localdream.data.EaselWords.Box): Float {
+                        val ix = maxOf(0f, minOf(a.x2, b.x2) - maxOf(a.x1, b.x1)); val iy = maxOf(0f, minOf(a.y2, b.y2) - maxOf(a.y1, b.y1))
+                        val i = ix * iy; return i / ((a.x2 - a.x1) * (a.y2 - a.y1) + (b.x2 - b.x1) * (b.y2 - b.y1) - i).coerceAtLeast(1f)
+                    }
+                    cands.maxByOrNull { iou(it, vb) }?.takeIf { iou(it, vb) > 0.3f }?.let { box = it }
+                }
+            } else if (kind != null && box != null && e.position != null) {
+                note = "Note: I can't tell men and women apart without the home server; I used the position only."
+            }
             when {
-                box != null -> applyWordEdit(img, e, box)
+                box != null -> applyWordEdit(img, e, box!!)
                 cands.size > 1 -> { chooser = Triple(img, e, cands); wordsBusy = false; note = "Which one? Tap a number." }
                 else -> {
                     val vb = if (io.github.xororz.localdream.data.EaselHome.enabled(context)) { note = "Asking the home server to find it…"; visionBox(img, raw) } else null
@@ -2360,6 +2488,7 @@ pictureForeign = true
                                     io.github.xororz.localdream.data.EaselIntent.Kind.RELIGHT -> "New light, same picture · ${intent.text}"
                                     io.github.xororz.localdream.data.EaselIntent.Kind.CROWD -> "Remove the people behind the main person"
                                     io.github.xororz.localdream.data.EaselIntent.Kind.EXPRESSION -> "Face only · ${intent.text}"
+                                    io.github.xororz.localdream.data.EaselIntent.Kind.WEAR -> "Put on: ${intent.text} · area: ${intent.group} (not searched for)"
                                     null -> if (st.tool == DTool.RESTYLE) null else io.github.xororz.localdream.data.EaselIntent.readBack(
                                         if (st.tool == DTool.REMOVE && pe.action == io.github.xororz.localdream.data.EaselWords.Action.REMOVE) "Remove" else "Change", pe.label,
                                         if (st.tool == DTool.REMOVE && pe.action == io.github.xororz.localdream.data.EaselWords.Action.REMOVE) "what is under it, or the background" else st.text.ifBlank { pe.newText })

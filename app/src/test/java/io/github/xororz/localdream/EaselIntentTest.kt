@@ -67,4 +67,23 @@ class EaselIntentTest {
             assertEquals("deg $deg", -deg, got, 0.4f)
         }
     }
+
+    @Test fun sunglasses() { val i = r("give her black sunglasses")!!; assertEquals(Kind.WEAR, i.kind); assertEquals("black sunglasses", i.text); assertEquals("eyes", i.group) }
+    @Test fun hat() { val i = r("put a red cowboy hat on him")!!; assertEquals(Kind.WEAR, i.kind); assertEquals("red cowboy hat", i.text); assertEquals("head", i.group) }
+    @Test fun beard() { assertEquals("chin", r("give him a beard")!!.group) }
+    @Test fun watchWrist() { assertEquals("wrist", r("add a gold watch")!!.group) }
+    @Test fun removeGlassesNotWear() { val i = r("remove his glasses"); assertTrue(i == null || i.kind != Kind.WEAR) }
+    @Test fun swordNotWear() { val i = r("give her a sword"); assertTrue(i == null || i.kind != Kind.WEAR) }
+    @Test fun kinds() {
+        assertEquals("woman", io.github.xororz.localdream.data.EaselWords.personKind("remove the woman on the left"))
+        assertEquals("man", io.github.xororz.localdream.data.EaselWords.personKind("make his shirt red"))
+        assertEquals(null, io.github.xororz.localdream.data.EaselWords.personKind("remove the person on the left"))
+    }
+    @Test fun positions() {
+        val W = io.github.xororz.localdream.data.EaselWords
+        assertEquals("smallest", W.parse("remove the man at the back").position)
+        assertEquals("smallest", W.parse("remove the dog in the distance").position)
+        assertEquals("tallest", W.parse("make the tallest man wear a hat").position)
+        assertEquals("middle", W.parse("remove the dog in the middle").position)
+    }
 }

@@ -5,8 +5,8 @@ package io.github.xororz.localdream.data
  * people in the background, a new facial expression. Rule based (works offline); read before the normal word reader.
  */
 object EaselIntent {
-    enum class Kind { POSE, SKY, RELIGHT, CROWD, EXPRESSION }
-    /** [pose]: a ready pose id (EaselPose.presets); [group]: "arms", "larm", "rarm", "legs" or "all". */
+    enum class Kind { POSE, SKY, RELIGHT, CROWD, EXPRESSION, WEAR }
+    /** [pose]: a ready pose id (EaselPose.presets); [group]: "arms", "larm", "rarm", "legs" or "all". WEAR: [group] = body area. */
     data class Intent(val kind: Kind, val text: String = "", val pose: String = "", val group: String = "")
 
     private fun norm(raw: String) = " " + raw.lowercase().replace(Regex("[^a-z0-9' -]"), " ").replace(Regex("\\s+"), " ").trim() + " "
@@ -36,8 +36,31 @@ object EaselIntent {
         "rim light" to "rim lighting, backlit edges",
     )
 
+    /** 2.14: worn things that are not clothing, and the body area they go on. */
+    val ACCESSORY = linkedMapOf(
+        "sunglasses" to "eyes", "glasses" to "eyes", "spectacles" to "eyes", "goggles" to "eyes", "eyepatch" to "eyes", "monocle" to "eyes", "mask" to "face",
+        "hat" to "head", "cap" to "head", "helmet" to "head", "crown" to "head", "tiara" to "head", "beanie" to "head", "headband" to "head", "bandana" to "head",
+        "hood" to "head", "halo" to "head", "horns" to "head", "bow" to "head", "wreath" to "head", "veil" to "head",
+        "earrings" to "ears", "earring" to "ears", "headphones" to "ears", "earbuds" to "ears",
+        "necklace" to "neck", "pendant" to "neck", "scarf" to "neck", "tie" to "neck", "bowtie" to "neck", "choker" to "neck", "collar" to "neck", "chain" to "neck", "medal" to "neck",
+        "beard" to "chin", "mustache" to "chin", "moustache" to "chin", "goatee" to "chin", "stubble" to "chin",
+        "watch" to "wrist", "bracelet" to "wrist", "bracelets" to "wrist", "wristband" to "wrist", "gloves" to "hands", "glove" to "hands", "ring" to "hands", "rings" to "hands",
+    )
+    private val WEAR_VERB = Regex("^ (?:please )?(?:give|put|add|draw|paint|place|make (?:her|him|them|it|the \\w+) wear|dress (?:her|him|them) (?:up )?(?:in|with))\\b| (?:wearing|wears|with) (?:a |an |some )?")
+
     fun read(raw: String): Intent? {
         val t = norm(raw)
+        // a worn thing that is not in the picture yet: put it on the body area, do not search for it
+        if (WEAR_VERB.containsMatchIn(t) && !Regex("^ (?:please )?$REMOVE ").containsMatchIn(t) && !Regex(" (?:holding|in (?:her|his|their) hands?) ").containsMatchIn(t)) {
+            val words = t.trim().split(' ')
+            val idx = words.indexOfFirst { it in ACCESSORY }
+            if (idx >= 0) {
+                val stop = setOf("give", "put", "add", "draw", "paint", "place", "make", "dress", "wear", "wearing", "wears", "with", "her", "him", "them", "his", "their", "a", "an", "some", "the", "on", "up", "in", "please", "it")
+                val adj = words.subList(maxOf(0, idx - 3), idx).dropWhile { it in stop }.filter { it !in stop }
+                val item = (adj + words[idx]).joinToString(" ")
+                return Intent(Kind.WEAR, text = item, group = ACCESSORY.getValue(words[idx]))
+            }
+        }
         // clear the background people
         if (CROWD_RX.containsMatchIn(t) || CROWD_RX2.containsMatchIn(t)) return Intent(Kind.CROWD)
         // a new pose

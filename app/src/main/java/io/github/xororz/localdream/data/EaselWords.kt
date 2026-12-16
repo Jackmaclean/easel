@@ -41,6 +41,16 @@ object EaselWords {
         "toaster", "sink", "refrigerator", "book", "clock", "vase", "scissors", "teddy bear", "hair drier", "toothbrush",
     )
 
+    /** 2.14: the kind of person the words ask for, when it can tell people apart: "woman", "man", "child", or null. */
+    fun personKind(text: String): String? {
+        val t = " " + text.lowercase().replace(Regex("[^a-z ]"), " ").replace(Regex("\\s+"), " ") + " "
+        return when {
+            Regex(" (woman|women|girl|girls|lady|ladies|she|her|hers|bride|mom|mother|wife|sister|daughter|grandma|grandmother|aunt) ").containsMatchIn(t) -> "woman"
+            Regex(" (man|men|guy|guys|boy|boys|he|him|his|gentleman|dude|groom|dad|father|husband|brother|son|grandpa|grandfather|uncle) ").containsMatchIn(t) -> "man"
+            Regex(" (kid|kids|child|children|baby|toddler) ").containsMatchIn(t) -> "child"
+            else -> null
+        }
+    }
     private val PERSON_WORDS = setOf(
         "person", "people", "man", "men", "woman", "women", "guy", "guys", "girl", "girls", "boy", "boys", "lady", "ladies",
         "kid", "kids", "child", "children", "baby", "him", "her", "his", "hers", "their", "them", "he", "she", "someone", "somebody", "dude", "gentleman",
@@ -174,8 +184,11 @@ object EaselWords {
             Regex(" (middle|center|centre) ").containsMatchIn(t) -> "middle"
             Regex(" (top|upper) ").containsMatchIn(t) -> "top"
             Regex(" (bottom|lower) ").containsMatchIn(t) -> "bottom"
-            Regex(" (biggest|largest|closest|nearest|front) ").containsMatchIn(t) -> "biggest"
-            Regex(" (smallest|tiny|farthest|furthest|background) ").containsMatchIn(t) -> "smallest"
+            Regex(" (tallest) ").containsMatchIn(t) -> "tallest"
+            Regex(" (shortest) ").containsMatchIn(t) -> "shortest"
+            Regex(" (biggest|largest|closest|nearest|front|foreground) ").containsMatchIn(t) -> "biggest"
+            // 2.14: "at the back", "behind", "far", "in the distance": the farthest one (smallest)
+            Regex(" (smallest|tiny|farthest|furthest|background|at the back|in the back|in back|behind (?:the others|everyone|them)|far away|far off|in the distance|distant) ").containsMatchIn(t) -> "smallest"
             else -> null
         }
 
@@ -258,6 +271,8 @@ object EaselWords {
             p == "middle" -> c.minByOrNull { kotlin.math.abs(it.cx - (c.first().x1 + c.last().x2) / 2) }
             p == "top" -> c.minByOrNull { it.cy }
             p == "bottom" -> c.maxByOrNull { it.cy }
+            p == "tallest" -> c.maxByOrNull { it.y2 - it.y1 }
+            p == "shortest" -> c.minByOrNull { it.y2 - it.y1 }
             p == "biggest" -> c.maxByOrNull { it.area }
             p == "smallest" -> c.minByOrNull { it.area }
             else -> null
