@@ -1857,6 +1857,9 @@ fun EaselStudioScreen(
                     generate(1); awaitIdle()
                 }
                 DTool.EDIT, DTool.REMOVE -> {
+                    // 2.27: editing a picture is switched off in the app
+                    note = "Picture editing is turned off in this app."; continue
+                    @Suppress("UNREACHABLE_CODE")
                     if (mode == EaselMode.CREATE) onGoTab(EaselMode.EDIT)
                     if (skipNext) { skipNext = false; continue }
                     if (doIntent(img!!, st.clause.ifBlank { st.text })) { awaitIdle(); continue }
@@ -2871,8 +2874,7 @@ pictureForeign = true
                 }
                 when (mode) {
                     EaselMode.CREATE -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        EaselGoldButton("Fix ▸", true, { source = result; editTool = "words"; onGoTab(EaselMode.EDIT) }, Modifier.weight(1f))
-                        EaselWoodButton("Save", true, { doSave() }, Modifier.weight(0.8f))
+                        EaselWoodButton("Save", true, { doSave() }, Modifier.weight(1f))
                     }
                     EaselMode.EDIT -> {
                         val ok = ready && !upscaling

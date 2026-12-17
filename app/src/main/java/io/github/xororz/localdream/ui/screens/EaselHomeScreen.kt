@@ -222,7 +222,6 @@ fun EaselHomeScreen(navController: NavController) {
             NavigationBar(containerColor = Color(0xFFFFFFFF)) {
                 val items = listOf(
                     Triple("Create", Icons.Default.Add, 0),
-                    Triple("Edit", Icons.Default.Edit, 1),
                     Triple("Gallery", Icons.Default.Image, 3),
                     Triple("Models", Icons.Default.GridView, 4),
                     Triple("Claude", Icons.Default.Link, 5),
@@ -244,8 +243,9 @@ fun EaselHomeScreen(navController: NavController) {
             Box(if (tab <= 1) Modifier.fillMaxSize() else Modifier.size(0.dp)) {
                 CreateTab(
                     navController, goLibrary = { tab = 4 }, openClaude = { tab = 5 },
-                    mode = if (tab == 1) EaselMode.EDIT else EaselMode.CREATE,
-                    onGoTab = { m -> tab = if (m == EaselMode.EDIT) 1 else 0 },
+                    // 2.27: picture editing is switched off in the app (the Edit tab and the Fix button are gone)
+                    mode = EaselMode.CREATE,
+                    onGoTab = { _ -> tab = 0 },
                 )
             }
             when (tab) {
