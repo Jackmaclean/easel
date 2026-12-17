@@ -390,7 +390,20 @@ object EaselTools {
             val samGood = sam != null && run { var hh = 0; var rr = 0; for (i in 0 until w * h) if (allow[i]) { rr++; if ((sp[i] shr 16 and 255) > 127) hh++ }; rr > 0 && hh >= rr / 2 }
             val m = BooleanArray(w * h) { flood[it] || (samGood && allow[it] && (sp[it] shr 16 and 255) > 127 && !io.github.xororz.localdream.data.EaselMaskOps.skinLike(img0[it])) }
             val r = maxOf(2, (torso * 0.015f).toInt())
-            val grown = io.github.xororz.localdream.data.EaselMaskOps.dilate(m, w, h, r)
+            var grown = io.github.xororz.localdream.data.EaselMaskOps.dilate(m, w, h, r)
+            // 2.26: a bottom swap must not touch the top: where the grown edge overlaps the shirt hem, the model
+            // continues the shirt downward (a longer torso). The top garment (found by its own colour) is cut out, with a 3 px margin.
+            if (g == io.github.xororz.localdream.data.EaselWords.Garment.LOWER && chest != null) {
+                val upAllow = BooleanArray(w * h) { (it / w) < (hipY + torso * 0.1f).toInt() }
+                val up = io.github.xororz.localdream.data.EaselMaskOps.garmentFlood(img0, w, h, listOf(chest.first.toInt() to chest.second.toInt(), chest.first.toInt() to (shY + torso * 0.6f).toInt()), upAllow)
+                val upN = up.count { it }
+                if (upN > 500) {
+                    val keep = io.github.xororz.localdream.data.EaselMaskOps.dilate(up, w, h, 3)
+                    var cut = 0
+                    grown = BooleanArray(w * h) { i -> (grown[i] && !keep[i]).also { if (grown[i] && keep[i]) cut++ } }
+                    EditLog.add("clothes bottom: kept the top garment out of the area ($cut px cut where they overlapped)")
+                }
+            }
             val top = (0 until h).firstOrNull { y -> (0 until w).any { m[y * w + it] } } ?: 0
             EditLog.add("clothes ${io.github.xororz.localdream.data.EaselWords.wearName(g).ifEmpty { "top" }}: found by colour from ${seeds.size} tap(s), ${floodN * 100 / maxOf(1, bandN)}% of the area, top edge y $top" +
                 (if (samGood) " + outline tool" else "") + (if (fy1 >= 0) " (band rule started at y ${(if (g == io.github.xororz.localdream.data.EaselWords.Garment.LOWER) shY + torso * 0.78f else shY - torso * 0.15f).toInt()})" else ""))
