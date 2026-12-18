@@ -649,7 +649,7 @@ object EaselStoryEngine {
         // 1.74: how long each stage took, shown under the picture, so a slow picture can be explained
         val stageLog = ArrayList<Pair<String, Long>>()
         val progress0 = progress
-        @Suppress("NAME_SHADOWING") val progress: (String) -> Unit = { m -> synchronized(stageLog) { stageLog.add(m to System.currentTimeMillis()) }; progress0(m) }
+        @Suppress("NAME_SHADOWING") val progress: (String) -> Unit = { m -> if (!m.startsWith("PREVIEW:")) synchronized(stageLog) { stageLog.add(m to System.currentTimeMillis()) }; progress0(m) }
         cancelled = false
         val w = req.getJSONObject("world")
         val tags = req.optString("tags").ifBlank { throw IllegalArgumentException("no scene to paint") }
@@ -1027,6 +1027,9 @@ object EaselStoryEngine {
                             }
                             continue
                         }
+                        // 2.28: a face turned away from the camera gets a ghost (the reference is frontal): keep the painted one
+                        val yaw = runCatching { headYaw(c, img, f) }.getOrNull()
+                        if (yaw != null && Math.abs(yaw) > 0.4f) { android.util.Log.i("EaselStory", "face lock skipped for $who: head turned (yaw ${"%.2f".format(yaw)})"); continue }
                         val rf = EaselTools.findFaces(ref, 2).maxByOrNull { it.eyes } ?: continue
                         progress("Keeping " + (if (who == "hero") "your character's" else "$who's") + " face")
                         // the reference face, cut to the same shape as the target box, put in with colours matched
@@ -1229,8 +1232,18 @@ object EaselStoryEngine {
     }
 
     /** Face-only prompt for the face fix: the picture's style, plus the face words from the scene prompt. */
+    /** 0 = looking at the camera, about +-0.5 = turned to the side: the nose's offset from the middle of the eyes, in eye distances. Null = unknown. */
+    private fun headYaw(c: Context, img: Bitmap, f: EaselTools.Face): Float? {
+        val p = io.github.xororz.localdream.data.EaselPose.find(c, backend, img)
+            .filter { f.cx in it.box[0]..it.box[2] && f.cy in it.box[1]..it.box[3] }.maxByOrNull { (it.box[2] - it.box[0]) * (it.box[3] - it.box[1]) } ?: return null
+        val n = p.kp[0]; val a = p.kp[1]; val b = p.kp[2]
+        if (n[2] < 0.3f || a[2] < 0.3f || b[2] < 0.3f) return null
+        val d = Math.abs(a[0] - b[0]); if (d < 4f) return null
+        return (n[0] - (a[0] + b[0]) / 2f) / d
+    }
+
     private fun facePrompt(prompt: String, styleWords: String, negative: String): Pair<String, String> {
-        val keep = Regex("\\b(woman|man|girl|boy|lady|guy|elf|elven|dwarf|orc|old|elderly|bearded|beard|mustache|freckles?|makeup|lipstick|smil\\w*|serious|angry|sad|happy|pale|tan|dark skin|pointed ears|elf ears|(\\w+ )?(hair|eyes|skin)|blonde|brunette|redhead|ginger|\\d0s)\\b", RegexOption.IGNORE_CASE)
+        val keep = Regex("\\b(woman|man|girl|boy|lady|guy|elf|elven|dwarf|orc|(?<!year[ -])old|elderly|bearded|beard|mustache|freckles?|makeup|lipstick|smil\\w*|serious|angry|sad|happy|pale|tan|dark skin|pointed ears|elf ears|(\\w+ )?(hair|eyes|skin)|blonde|brunette|redhead|ginger|\\d0s)\\b", RegexOption.IGNORE_CASE)
         val words = prompt.split(',', '.', ';').map { it.trim() }.filter { it.isNotBlank() }
             .flatMap { p -> keep.findAll(p).map { it.value.lowercase() }.toList() }.distinct().take(10)
         val text = (listOf(styleWords, "close-up portrait of a face").filter { it.isNotBlank() } + words +

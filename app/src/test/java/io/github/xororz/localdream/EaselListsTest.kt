@@ -54,3 +54,15 @@ class EaselOwnedBodyTest {
         assertTrue(!EaselWords.parse("remove the lamp at the back").newText.contains("bare"))
     }
 }
+
+class StoryFaceWordsTest {
+    @Test fun yearOldIsNotAnOldFace() {
+        val m = io.github.xororz.localdream.service.EaselStoryEngine::class.java.getDeclaredMethod("facePrompt", String::class.java, String::class.java, String::class.java)
+        m.isAccessible = true
+        val inst = io.github.xororz.localdream.service.EaselStoryEngine
+        fun t(p: String) = (m.invoke(inst, p, "", "") as Pair<*, *>).first as String
+        assertTrue(!Regex("\\bold\\b").containsMatchIn(t("a 19 year old female architect, green eyes")))
+        assertTrue(!Regex("\\bold\\b").containsMatchIn(t("a 30 year-old woman")))
+        assertTrue(Regex("\\bold\\b").containsMatchIn(t("an old man with a beard")))
+    }
+}
