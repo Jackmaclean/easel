@@ -278,3 +278,14 @@ END: WIN
         assertEquals(listOf("Coffey", "Amelia"), EaselStoryEngine.personOrder(w, tags, who.keys.toList()))
     }
 }
+
+class StoryGluedLabelTest {
+    @org.junit.Test fun strayWordBeforeLabel() {
+        val r = EaselStoryEngine.parse("NullRESULT: SUCCESS\nPLACE: a hall\nThe door opens.\nCHOICES:\n1. Go in\n2. Wait")
+        org.junit.Assert.assertEquals("SUCCESS", r.optString("result"))
+        org.junit.Assert.assertEquals("The door opens.", r.optString("narrative"))
+        org.junit.Assert.assertEquals("The door opens.", EaselStoryEngine.liveStory("NullRESULT: SUCCESS\nPLACE: a hall\nThe door opens."))
+        // a normal story line starting with "None" is kept
+        org.junit.Assert.assertEquals("None of them move.", EaselStoryEngine.cleanLine("None of them move."))
+    }
+}

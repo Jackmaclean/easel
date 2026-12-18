@@ -22,6 +22,7 @@ import androidx.lifecycle.lifecycleScope
 import io.github.xororz.localdream.data.EaselHome
 import io.github.xororz.localdream.data.EaselLlm
 import io.github.xororz.localdream.service.EaselStoryEngine
+import io.github.xororz.localdream.service.StoryJobs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -167,33 +168,34 @@ class StoriesActivity : ComponentActivity() {
     }
 
     // Called from the JavaScript bridge thread: anything that touches the window must run on the UI thread.
-    private fun work(id: String, block: suspend ((String) -> Unit) -> JSONObject) = runOnUiThread {
-        busy++
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        lifecycleScope.launch {
-            try {
-                val r = withContext(Dispatchers.IO) { block { msg -> send("easelProgress", id, msg) } }
-                send("easelDone", id, "ok", r.toString())
-            } catch (e: Throwable) {
-                EaselStoryEngine.log("job $id failed", e)
-                send("easelDone", id, "error", JSONObject().put("error", e.message ?: e.javaClass.simpleName).toString())
-            } finally {
-                busy--
-                if (busy <= 0) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            }
-        }
+    private val sinkFn: (String, Array<String>) -> Unit = { fn, args -> send(fn, *args); keepScreen() }
+    private fun keepScreen() = runOnUiThread {
+        if (StoryJobs.runningCount() > 0) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+    override fun onStart() { super.onStart(); StoryJobs.attach(sinkFn); keepScreen(); if (::web.isInitialized) web.evaluateJavascript("window.easelResync && easelResync()", null) }
+    override fun onStop() { StoryJobs.detach(sinkFn); super.onStop() }
+
+    // 2.29: the job belongs to the app (StoryJobs), not to this screen: it runs on if the screen closes.
+    private fun work(id: String, kind: String = "job", run: suspend ((String) -> Unit) -> JSONObject) {
+        StoryJobs.start(this, id, kind, run)
+        keepScreen()
     }
 
     inner class Bridge {
         @JavascriptInterface fun status(): String = EaselStoryEngine.status(this@StoriesActivity).toString()
 
         @JavascriptInterface fun turn(id: String, json: String) =
-            work(id) { p -> EaselStoryEngine.turn(this@StoriesActivity, JSONObject(json), p) }
+            work(id, "turn") { p -> EaselStoryEngine.turn(this@StoriesActivity, JSONObject(json), p) }
 
         @JavascriptInterface fun paint(id: String, json: String) =
-            work(id) { p -> EaselStoryEngine.paint(this@StoriesActivity, JSONObject(json), p) }
+            work(id, "paint") { p -> EaselStoryEngine.paint(this@StoriesActivity, JSONObject(json), p) }
 
         @JavascriptInterface fun cancel() = EaselStoryEngine.cancel()
+
+        /** 2.29: every job still running, or finished while no page was open. */
+        @JavascriptInterface fun pending(): String = StoryJobs.snapshot(this@StoriesActivity).toString()
+        @JavascriptInterface fun ack(id: String) = StoryJobs.ack(this@StoriesActivity, id)
 
         @JavascriptInterface fun installLlm(id: String, smart: Boolean) = work(id) { p ->
             val c = this@StoriesActivity
@@ -220,13 +222,13 @@ class StoriesActivity : ComponentActivity() {
         }
 
         @JavascriptInterface fun summarize(id: String, json: String) =
-            work(id) { EaselStoryEngine.summarize(this@StoriesActivity, JSONObject(json)) }
+            work(id, "summarize") { EaselStoryEngine.summarize(this@StoriesActivity, JSONObject(json)) }
 
         @JavascriptInterface fun worldGen(id: String, json: String) =
-            work(id) { EaselStoryEngine.worldGen(this@StoriesActivity, JSONObject(json)) }
+            work(id, "worldGen") { EaselStoryEngine.worldGen(this@StoriesActivity, JSONObject(json)) }
 
         @JavascriptInterface fun tags(id: String, json: String) =
-            work(id) { EaselStoryEngine.tags(this@StoriesActivity, JSONObject(json)) }
+            work(id, "tags") { EaselStoryEngine.tags(this@StoriesActivity, JSONObject(json)) }
 
         /** Download the story as a PDF: Android's print screen has "Save as PDF". */
         @JavascriptInterface fun printStory(title: String, html: String) = runOnUiThread {

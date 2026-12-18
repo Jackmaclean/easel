@@ -178,9 +178,14 @@ object EaselStoryEngine {
      * action, note, opening.
      */
     /** 1.112: the story part of a turn that is still being written (for the live text on the page). */
+    /** 2.29: the model sometimes glues a stray word before a label ("NullRESULT: SUCCESS"). A known label after junk is still a label. */
+    private val LABELS = "RESULT|PLACE|CHOICES|SECRET|FOCUS|PICTURE|NEW|CHANGED|TRACK|EVENT|END|HERO|PLAYER"
+    private val GLUED = Regex("^\\W*(?:null|none|nil|undefined|nan)\\s*(?=(?:$LABELS)\\b[^:\\n]{0,12}:)", RegexOption.IGNORE_CASE)
+    fun cleanLine(l: String): String = l.replace(GLUED, "")
+
     fun liveStory(raw: String): String {
         val out = StringBuilder()
-        for (line0 in raw.lines()) {
+        for (line0 in raw.lines().map { cleanLine(it) }) {
             val line = line0.trim().trim('*').trim()
             val key = line.substringBefore(':', "").trim().uppercase()
             if (key in setOf("CHOICES", "SECRET", "FOCUS", "PICTURE", "NEW", "CHANGED", "TRACK", "EVENT", "END")) break
@@ -441,7 +446,7 @@ object EaselStoryEngine {
         val cast = JSONObject(); val changed = JSONObject(); val track = JSONObject(); val events = JSONArray()
         var inChoices = false; var storyDone = false
         val num = Regex("^([0-9]+[.)]|[-•])\\s*")
-        for (line0 in raw.lines()) {
+        for (line0 in raw.lines().map { cleanLine(it) }) {
             val line = line0.trim().trim('*').trim()
             val key = line.substringBefore(':', "").trim().uppercase()
             val v = line.substringAfter(':', "").trim()

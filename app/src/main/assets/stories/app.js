@@ -235,10 +235,18 @@ function actionSheet(title, items) {
 
 let jobN = 0;
 const jobs = {};
-function nativeCall(kind, payload, onProgress) {
+// 2.29: a long job belongs to the story, not to the screen. Each one leaves a note here (what it is and which story it is for);
+// the phone side keeps running it and keeps its result, so a page that opens later can pick it up and finish it.
+const pend = {
+  all() { return store.get('es2-pend', {}); },
+  set(id, m) { const a = pend.all(); a[id] = m; store.set('es2-pend', a); },
+  del(id) { const a = pend.all(); if (a[id]) { delete a[id]; store.set('es2-pend', a); } },
+};
+function nativeCall(kind, payload, onProgress, meta) {
   return new Promise((resolve, reject) => {
-    const id = 'j' + (++jobN) + '_' + Date.now();
+    const id = 'j' + (++jobN) + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5);
     jobs[id] = { resolve, reject, onProgress };
+    if (meta) pend.set(id, Object.assign({ kind }, meta));
     if (!NATIVE) { mock(kind, id, payload); return; }
     if (kind === 'installLlm') NATIVE.installLlm(id, !!payload.smart);
     else if (kind === 'installBigLlm') NATIVE.installBigLlm(id);
@@ -252,8 +260,54 @@ window.easelDone = (id, status, json) => {
   const j = jobs[id]; if (!j) return;
   delete jobs[id];
   let data = {}; try { data = JSON.parse(json); } catch (e) {}
+  pend.del(id); if (NATIVE && NATIVE.ack) { try { NATIVE.ack(id); } catch (e) {} }
   status === 'ok' ? j.resolve(data) : j.reject(new Error(data.error || 'Something went wrong'));
 };
+
+// Start a job whose whole life is handled by RESUME[meta.type] (progress, done, fail): the same code runs whether the page
+// stayed open or was closed and opened again.
+function launchJob(kind, payload, meta) {
+  const h = RESUME[meta.type];
+  nativeCall(kind, payload, m => h.progress && h.progress(meta, m), meta).then(r => safe(() => h.done(meta, r)), e => safe(() => h.fail(meta, e)));
+}
+function safe(f) { try { f(); } catch (e) { console.error(e); } }
+const RESUME = {};
+const picJobs = {};   // 2.29: paint jobs picked up after the page was reopened: job id -> promise bookkeeping
+
+// Called when the page opens and every time the screen comes back: finish everything that ran while it was away.
+function resync() {
+  if (!NATIVE || !NATIVE.pending) return;
+  let list = []; try { list = JSON.parse(NATIVE.pending()); } catch (e) { return; }
+  const known = new Set(list.map(j => j.id));
+  list.forEach(j => {
+    if (jobs[j.id]) {                       // this page started it: just bring it up to date
+      if (j.status === 'running') { if (j.msg) window.easelProgress(j.id, j.msg); }
+      else window.easelDone(j.id, j.status, j.result || '{}');
+      return;
+    }
+    const meta = pend.all()[j.id];
+    if (!meta) { if (j.status !== 'running') { try { NATIVE.ack(j.id); } catch (e) {} } return; }
+    const h = RESUME[meta.type]; if (!h) { pend.del(j.id); return; }
+    if (j.status === 'running') {
+      if (h.attach) h.attach(meta, j.id, j.msg);
+      else jobs[j.id] = { resolve: r => safe(() => h.done(meta, r)), reject: e => safe(() => h.fail(meta, e)), onProgress: m => h.progress && h.progress(meta, m) };
+      if (j.msg && h.progress) h.progress(meta, j.msg);
+    } else {
+      pend.del(j.id);
+      let data = {}; try { data = JSON.parse(j.result || '{}'); } catch (e) {}
+      safe(() => j.status === 'ok' ? h.done(meta, data) : h.fail(meta, new Error(data.error || 'Something went wrong')));
+      try { NATIVE.ack(j.id); } catch (e) {}
+    }
+  });
+  // notes for jobs the phone no longer knows (the app was closed hard while they ran)
+  Object.entries(pend.all()).forEach(([id, meta]) => {
+    if (known.has(id) || jobs[id]) return;
+    pend.del(id);
+    const h = RESUME[meta.type];
+    if (h) safe(() => h.fail(meta, new Error('The app was closed while this was running. Try again.')));
+  });
+}
+window.easelResync = resync;
 let statusCache = null;
 function currentLlm() {
   const s = engineStatus(), p = state.prefs.llm;
@@ -851,12 +905,28 @@ function startGame(worldId) {
   runTurn({ opening: true });
 }
 
+// 2.29: the story as it is now: the open one, else the saved one. Results always land here, so a closed screen loses nothing.
+const gameById = id => (state.game && state.game.id === id) ? state.game : loadGame(id);
+const liveText = new Map();     // turn id -> text written so far (memory only)
+const turnVisible = gameId => state.game && state.game.id === gameId && $('screen-chat').classList.contains('active');
+
 function openGame(id) {
-  const g = loadGame(id); if (!g) return;
-  state.game = g; state.world = findWorld(g.worldId);
+  const g0 = loadGame(id); if (!g0) return;
+  state.game = g0; state.world = findWorld(g0.worldId);
   if (!state.world) { toast('This story’s world is gone'); return; }
+  resync();                                   // finish anything that ran while this screen was away
+  const g2 = loadGame(id) || g0;               // resync may have saved results into the story
+  state.game = g2;
+  // a turn marked "writing" with no job behind it (the app was closed hard): say so, so “Try again” works
+  const running = new Set(Object.values(pend.all()).filter(m => m.type === 'turn').map(m => m.turnId));
+  let changed = false;
+  g2.turns.forEach(t => { if (t.status === 'writing' && !running.has(t.id)) { t.status = 'error'; t.error = 'The app was closed while this turn was being written.'; delete t.live; changed = true; } });
+  if (changed) saveGame(g2);
+  const writing = g2.turns.find(t => t.status === 'writing');
+  setBusy(!!writing, 'The storyteller is writing');
   show('screen-chat');
   renderChat();
+  const g = g2;
   // pictures that were still waiting when the app closed
   g.turns.forEach(t => { const v = cur(t); if (v && v.pic && (v.pic.status === 'queued' || v.pic.status === 'painting')) queueTurnPic(t.id); });
 }
@@ -881,17 +951,53 @@ async function runTurn({ opening = false, action = '', note = '', regenTurnId = 
   const before = stateBefore(g, idx);
   const history = g.turns.slice(0, idx).map(t => ({ action: t.action || '', narrative: (cur(t) || {}).narrative || '' })).filter(t => t.narrative);
   setBusy(true, 'The storyteller is writing');
+  saveGame(g);          // 2.29: the turn is saved as "writing" at once, so it is there when the story is opened again
   renderChat();
-  try {
-    // 1.112: 8 turns of history and the story memory; the text shows while it is written (home server)
-    const r = await nativeCall('turn', {
-      world: worldForNative(before), state: { cast: before.cast, track: before.track, hero_look: before.heroLook, place: before.place },
-      summary: g.summary, memory: g.memory || '', history: history.slice(-8), action, note, opening, llm: state.prefs.llm,
-      story_settings: state.prefs.story || {},
-    }, msg => {
-      if (typeof msg === 'string' && msg.startsWith('TEXT:')) { turn.live = msg.slice(5); showLive(turn); }
-    });
-    delete turn.live;
+  // 1.112: 8 turns of history and the story memory; the text shows while it is written (home server)
+  launchJob('turn', {
+    world: worldForNative(before), state: { cast: before.cast, track: before.track, hero_look: before.heroLook, place: before.place },
+    summary: g.summary, memory: g.memory || '', history: history.slice(-8), action, note, opening, llm: state.prefs.llm,
+    story_settings: state.prefs.story || {},
+  }, { type: 'turn', gameId: g.id, worldId: g.worldId, turnId: turn.id, regen: !!regenTurnId, opening, before, started: Date.now() });
+}
+
+// 2.29: what happens when a turn comes back, with the screen open or not. It always works on the saved story.
+RESUME.turn = {
+  progress(meta, msg) {
+    if (typeof msg === 'string' && msg.startsWith('TEXT:')) {
+      liveText.set(meta.turnId, msg.slice(5));
+      if (turnVisible(meta.gameId)) { const t = state.game.turns.find(x => x.id === meta.turnId); if (t && t.status === 'writing') { t.live = msg.slice(5); showLive(t); } }
+    }
+  },
+  done(meta, r) { finishTurn(meta, r, null); },
+  fail(meta, e) { finishTurn(meta, null, e); },
+};
+
+function finishTurn(meta, r, err) {
+  liveText.delete(meta.turnId);
+  const g = gameById(meta.gameId); if (!g) return;                       // the story was deleted meanwhile
+  const turn = g.turns.find(t => t.id === meta.turnId); if (!turn) return;
+  const open = state.game && state.game.id === g.id;
+  delete turn.live;
+  if (err) {
+    turn.status = 'error'; turn.error = err.message;
+  } else {
+    const prevWorld = state.world;
+    state.world = findWorld(g.worldId) || prevWorld;
+    try { applyTurn(g, turn, r, meta); }
+    catch (e) { console.error(e); turn.status = 'error'; turn.error = 'Could not read the turn: ' + e.message; }
+    finally { if (!open) state.world = prevWorld; }
+  }
+  saveGame(g);
+  if (open) { setBusy(false); if ($('screen-chat').classList.contains('active')) renderChat(); }
+  else if (!err) toast('A story turn finished: ' + (g.title || 'your story'));
+  if ($('screen-home').classList.contains('active') && state.tab === 'stories') renderStories();
+}
+
+function applyTurn(g, turn, r, meta) {
+  const opening = meta.opening, regenTurnId = meta.regen ? turn.id : null, before = meta.before;
+  const idx = g.turns.indexOf(turn);
+  {
     if (r.by && r.by.indexOf('not detected') >= 0) toast('Home server not detected. The story AI on the phone wrote this turn.');
     else if (r.by && r.by.indexOf('too busy') >= 0) toast('The home server is too busy. The story AI on the phone wrote this turn.');
     const st = clone(before);
@@ -925,13 +1031,7 @@ async function runTurn({ opening = false, action = '', note = '', regenTurnId = 
     saveGame(g);
     if (ver.pic) queueTurnPic(turn.id);
     maybeSummarize(g);
-  } catch (e) {
-    delete turn.live;
-    turn.status = 'error'; turn.error = e.message;
-    if (!turn.versions.length && !regenTurnId) { /* keep the failed turn so “Try again” can redo it */ }
   }
-  setBusy(false);
-  if (state.game === g) renderChat();
 }
 
 // Picture options: every turn / new things only / off (Infinite Worlds' illustration options).
@@ -964,12 +1064,19 @@ function maybeSummarize(g) {
   const upto = home ? n - 2 : n - 4;
   const turns = g.turns.slice(g.summaryUpTo || 0, upto).map(t => ({ action: t.action || '', narrative: (cur(t) || {}).narrative || '' }));
   if (!turns.length) return;
-  state.summaryJob = nativeCall('summarize', { summary: g.summary || '', memory: g.memory || '', turns, llm: state.prefs.llm }).then(r => {
-    g.summary = r.summary; g.summaryUpTo = upto;
+  const meta = { type: 'summary', gameId: g.id, upto };
+  state.summaryJob = nativeCall('summarize', { summary: g.summary || '', memory: g.memory || '', turns, llm: state.prefs.llm }, null, meta)
+    .then(r => RESUME.summary.done(meta, r)).catch(() => {}).finally(() => { state.summaryJob = null; });
+}
+RESUME.summary = {
+  done(meta, r) {
+    const g = gameById(meta.gameId); if (!g) return;
+    g.summary = r.summary; g.summaryUpTo = meta.upto;
     if (typeof r.memory === 'string' && r.memory.trim()) g.memory = r.memory.trim();
     saveGame(g);
-  }).catch(() => {}).finally(() => { state.summaryJob = null; });
-}
+  },
+  fail() {},
+};
 
 let busyTimer = null, busySince = 0;
 function setBusy(on, text) {
@@ -1034,7 +1141,7 @@ function picSettings() {
   if (!p.quality) delete out.quality;
   return out;
 }
-function paintJob(payload, onMsg, label, key) {
+function paintJob(payload, onMsg, label, key, meta) {
   payload.settings = picSettings();
   key = key || payload.file;
   const job = { key, label: label || 'Picture', msg: 'Waiting', pct: 0, state: 'waiting' };
@@ -1043,25 +1150,93 @@ function paintJob(payload, onMsg, label, key) {
   const run = () => {
     job.state = 'painting'; job.msg = 'Starting'; job.pct = 1; renderPainting();
     if (onMsg) onMsg('Starting', 1);
-    return nativeCall('paint', payload, msg => {
-      // 2.1: a live picture while it paints (kept in memory only, never saved in the story)
-      if (typeof msg === 'string' && msg.startsWith('PREVIEW:')) {
-        job.preview = 'data:image/jpeg;base64,' + msg.slice(8);
-        livePreview.set(key, job.preview);
-        renderPainting();
-        if (onMsg) onMsg(job.msg, job.pct, job.preview);
-        return;
-      }
-      job.msg = msg; job.pct = Math.max(job.pct, progressPct(msg));
-      renderPainting();
-      if (onMsg) onMsg(msg, job.pct);
-    });
+    return nativeCall('paint', payload, paintProgress(job, key, onMsg), meta ? Object.assign({ type: 'paint', key, label: job.label }, meta) : null);
   };
   const p = paintChain.then(run, run);
   paintChain = p.catch(() => {});
   const done = () => { livePreview.delete(key); painting.jobs = painting.jobs.filter(j => j !== job); renderPainting(); refreshPaintTargets(key); };
+  // 2.29: the result is applied here (same code as for a picture finished while the screen was closed)
+  if (meta) { p.then(r => safe(() => applyPaint(meta, r)), e => safe(() => failPaint(meta, e))); }
   p.then(done, done);
   return p;
+}
+function paintProgress(job, key, onMsg) {
+  return msg => {
+    // 2.1: a live picture while it paints (kept in memory only, never saved in the story)
+    if (typeof msg === 'string' && msg.startsWith('PREVIEW:')) {
+      job.preview = 'data:image/jpeg;base64,' + msg.slice(8);
+      livePreview.set(key, job.preview);
+      renderPainting();
+      if (onMsg) onMsg(job.msg, job.pct, job.preview);
+      return;
+    }
+    job.msg = msg; job.pct = Math.max(job.pct, progressPct(msg));
+    renderPainting();
+    if (onMsg) onMsg(msg, job.pct);
+  };
+}
+// a picture that was painting when the page was closed: pick the job up again and finish it
+RESUME.paint = {
+  attach(meta, id, msg) {
+    const job = { key: meta.key, label: meta.label || 'Picture', msg: msg || 'Painting', pct: Math.max(1, progressPct(msg)), state: 'painting' };
+    painting.jobs.push(job); renderPainting();
+    if (meta.what === 'turnpic') picRunning.add(meta.turnId);
+    const onMsg = meta.what === 'turnpic' ? turnPicProgress(meta) : null;
+    const p = new Promise((res, rej) => { jobs[id] = { resolve: res, reject: rej, onProgress: paintProgress(job, meta.key, onMsg) }; });
+    const prev = paintChain; paintChain = prev.then(() => p.catch(() => {}));
+    const done = () => { livePreview.delete(meta.key); painting.jobs = painting.jobs.filter(j => j !== job); renderPainting(); refreshPaintTargets(meta.key); };
+    p.then(r => safe(() => applyPaint(meta, r)), e => safe(() => failPaint(meta, e))).then(done);
+    if (msg) paintProgress(job, meta.key, onMsg)(msg);
+  },
+  done(meta, r) { applyPaint(meta, r); },
+  fail(meta, e) { failPaint(meta, e); },
+};
+function turnPicProgress(meta) {
+  return (msg, pct, prev) => {
+    const lt = turnVisible(meta.gameId) ? state.game.turns.find(x => x.id === meta.turnId) : null;
+    const lv = lt && lt.versions[meta.vIndex];
+    if (lv) { lv.pic = { status: 'painting', msg, pct, file: meta.oldFile }; if (prev) livePreview.set('turn:' + meta.turnId, prev); renderPic(lt); }
+  };
+}
+function applyPaint(meta, r) {
+  if (meta.what === 'turnpic') {
+    picRunning.delete(meta.turnId);
+    if (r.note) toast(r.note);
+    const g = gameById(meta.gameId), w = findWorld(meta.worldId);
+    if (w) {
+      if (!w.model && r.model && !w.imageModel) updateWorld(w.id, { model: r.model });   // one model per world keeps the look
+      // 2.16: the first picture's LoRA set is kept for the whole story: no new merge on later turns
+      if (r.lora_set && (!w.lockLoras || w.lockLoras.model !== r.model)) updateWorld(w.id, { lockLoras: { model: r.model, loras: r.lora_set } });
+    }
+    if (!g) return;
+    if (r.face_refs) { g.faceRefs = g.faceRefs || {}; Object.entries(r.face_refs).forEach(([n, f]) => { if (!g.faceRefs[n]) g.faceRefs[n] = f; }); }
+    const t = g.turns.find(x => x.id === meta.turnId), ver = t && t.versions[meta.vIndex];
+    if (ver) ver.pic = { status: 'done', file: r.file, model: r.model_name || r.model, seed: r.seed, seconds: r.seconds, prompt: r.prompt,
+      negative: r.negative, steps: r.steps, cfg: r.cfg, scheduler: r.scheduler, loras: r.loras, people: r.people || [], timing: r.timing || '', shows: r.shows || [], depth: r.depth || '' };
+    saveGame(g);
+    if (t && turnVisible(g.id)) renderPic(t);
+    if (meta.redo || meta.oldFile) gcPics();
+  } else if (meta.what === 'cover') {
+    updateWorld(meta.worldId, { cover: r.file });
+    gcPics();
+    toast('Cover ready: ' + (meta.title || ''));
+    if ($('screen-home').classList.contains('active')) goHome();
+  } else if (meta.what === 'portrait') {
+    const g = gameById(meta.gameId); if (!g) return;
+    g.portraits = g.portraits || {};
+    g.portraits[meta.name] = r.file;
+    saveGame(g); gcPics();
+    if ($('sheet').classList.contains('open')) renderSheet();
+  }
+}
+function failPaint(meta, e) {
+  if (meta.what === 'turnpic') {
+    picRunning.delete(meta.turnId);
+    const g = gameById(meta.gameId); if (!g) return;
+    const t = g.turns.find(x => x.id === meta.turnId), ver = t && t.versions[meta.vIndex];
+    if (ver) { ver.pic = { status: 'error', msg: e.message, file: meta.oldFile }; saveGame(g); if (turnVisible(g.id)) renderPic(t); }
+  } else if (meta.what === 'cover') toast('Cover failed: ' + e.message);
+  else if (meta.what === 'portrait') toast('Portrait failed: ' + e.message);
 }
 
 function renderPainting() {
@@ -1133,26 +1308,8 @@ function queueTurnPic(turnId, redo = false, init = null) {
   payload.faces = faceRefsFor(g);
   state.world = prevWorld;
   picRunning.add(turnId);
-  paintJob(payload, (msg, pct, prev) => { if (t.versions[vIndex] === ver) { ver.pic = { status: 'painting', msg, pct, file: oldFile }; if (prev) livePreview.set('turn:' + t.id, prev); renderPic(t); } },
-    `Turn ${g.turns.indexOf(t) + 1} picture`)
-    .then(r => {
-      if (r.note) toast(r.note);
-      ver.pic = { status: 'done', file: r.file, model: r.model_name || r.model, seed: r.seed, seconds: r.seconds, prompt: r.prompt,
-        negative: r.negative, steps: r.steps, cfg: r.cfg, scheduler: r.scheduler, loras: r.loras, people: r.people || [], timing: r.timing || '', shows: r.shows || [], depth: r.depth || '' };
-      if (!w.model && r.model && !w.imageModel) updateWorld(w.id, { model: r.model });   // one model per world keeps the look
-      // 2.16: the first picture's LoRA set is kept for the whole story: no new merge on later turns
-      if (r.lora_set && (!w.lockLoras || w.lockLoras.model !== r.model)) updateWorld(w.id, { lockLoras: { model: r.model, loras: r.lora_set } });
-      if (r.face_refs) { g.faceRefs = g.faceRefs || {}; Object.entries(r.face_refs).forEach(([n, f]) => { if (!g.faceRefs[n]) g.faceRefs[n] = f; }); }
-    })
-    .catch(e => { ver.pic = { status: 'error', msg: e.message, file: oldFile }; })
-    .finally(() => {
-      picRunning.delete(turnId);
-      const live = state.game && state.game.id === g.id ? state.game : g;
-      if (live !== g) { const lt = live.turns.find(x => x.id === t.id); if (lt && lt.versions[vIndex]) lt.versions[vIndex].pic = ver.pic; }
-      saveGame(live);
-      renderPic(t);
-      if (redo || oldFile) gcPics();
-    });
+  const meta = { what: 'turnpic', gameId: g.id, worldId: g.worldId, turnId, vIndex, oldFile, redo };
+  paintJob(payload, turnPicProgress(meta), `Turn ${g.turns.indexOf(t) + 1} picture`, null, meta).catch(() => {});
 }
 
 async function paintCover(worldId) {
@@ -1169,11 +1326,7 @@ async function paintCover(worldId) {
     const payload = { world: worldForNative(initialState(w)), tags, focus: w.coverTags ? '' : 'scene', turn: 0, redo: true, file: `cover_${w.id}_${uid()}` };
     state.world = prev;
     painting.jobs = painting.jobs.filter(j => j !== planJob);
-    const r = await paintJob(payload, null, 'Cover: ' + w.title, key);
-    updateWorld(worldId, { cover: r.file });
-    gcPics();
-    toast('Cover ready: ' + w.title);
-    if ($('screen-home').classList.contains('active')) goHome();
+    await paintJob(payload, null, 'Cover: ' + w.title, key, { what: 'cover', worldId, title: w.title }).catch(() => {});
   } catch (e) { toast('Cover failed: ' + e.message); }
   painting.jobs = painting.jobs.filter(j => j !== planJob); renderPainting(); refreshPaintTargets();
 }
@@ -1193,13 +1346,9 @@ async function paintPortrait(name) {
   const cpp = castPicFor(state.world, isHero ? 'hero' : name);
   if (cpp) { payload.cast_pic = cpp.file; payload.cast_creature = !!cpp.creature; }
   try {
-    const pr = paintJob(payload, null, 'Portrait: ' + (isHero ? state.world.hero : name), key);
+    const pr = paintJob(payload, null, 'Portrait: ' + (isHero ? state.world.hero : name), key, { what: 'portrait', gameId: g.id, name });
     renderSheet();
-    const r = await pr;
-    g.portraits = g.portraits || {};
-    g.portraits[name] = r.file;
-    saveGame(g); gcPics();
-    if ($('sheet').classList.contains('open')) renderSheet();
+    await pr.catch(() => {});
   } catch (e) { toast('Portrait failed: ' + e.message); }
 }
 
@@ -1213,6 +1362,7 @@ function faceRefsFor(g) {
 
 function gcPics() {
   if (!NATIVE) return;
+  if (Object.keys(pend.all()).length) return;   // 2.29: a picture may be finished but not yet saved in its story
   const used = new Set();
   allWorlds().forEach(w => { w.cover && used.add(w.cover); Object.values(w.castPics || {}).forEach(c => c && c.file && used.add(c.file)); });
   allGames().forEach(g => {
@@ -1269,8 +1419,9 @@ function turnEl(t, i, isLast) {
     if (v && t.status === 'done') html += `<div class="result ${v.result}">${RESULT_TEXT[v.result] || ''}</div>`;
     html += `</div>`;
   }
-  if (t.status === 'writing' && t.live) {
-    html += `<div class="msg"><div class="story-card live"><div class="text">${paras(t.live)}<span class="caret"></span></div></div></div>`;
+  const liveNow = t.live || liveText.get(t.id);
+  if (t.status === 'writing' && liveNow) {
+    html += `<div class="msg"><div class="story-card live"><div class="text">${paras(liveNow)}<span class="caret"></span></div></div></div>`;
   } else if (t.status === 'writing') {
     html += `<div class="msg"><div class="typing"><i></i><i></i><i></i><em>${esc(state.busyText || 'The storyteller is writing')}…</em></div></div>`;
   } else if (t.status === 'error' && !v) {
@@ -1889,6 +2040,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('viewer-close').onclick = () => $('viewer').classList.add('hidden');
   Zoom.init();
 
+  resync();
   goHome(allGames().length ? 'stories' : 'worlds');
 });
 

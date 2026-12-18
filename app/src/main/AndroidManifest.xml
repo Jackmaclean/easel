@@ -113,6 +113,12 @@
             android:foregroundServiceType="dataSync" />
 
         <service
+            android:name=".service.StoryJobService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
             android:name=".service.ModelMoveService"
             android:enabled="true"
             android:exported="false"
