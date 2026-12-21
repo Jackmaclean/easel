@@ -38,10 +38,18 @@ struct Header {
   uint32_t pooled_dim;
 };
 
+// 2.30: the key is the WHOLE prompt plus everything the encoded result depends on: the model folder, the LoRA set
+// (`ctx`), the layout (mode, length, widths). Before, only the prompt text was hashed, so the same words under another
+// model or LoRA set could hit a file made for something else. Files of the old key are never read (new "prompt2_" name).
+inline std::string cacheKey(const std::string &model_id, const std::string &ctx, uint32_t mode, uint32_t seq_len,
+                            uint32_t hidden_dim, uint32_t pooled_dim, const std::string &prompt_text) {
+  return "model=" + model_id + "\x1f" + "ctx=" + ctx + "\x1f" + "mode=" + std::to_string(mode) + "," + std::to_string(seq_len) +
+         "," + std::to_string(hidden_dim) + "," + std::to_string(pooled_dim) + "\x1f" + "prompt=" + prompt_text;
+}
 inline std::string cachePath(const std::string &cache_dir,
-                             const std::string &prompt_text) {
+                             const std::string &key) {
   if (cache_dir.empty()) return "";
-  return cache_dir + "/prompt_" + Sha256::hashHex(prompt_text, 32) + ".bin";
+  return cache_dir + "/prompt2_" + Sha256::hashHex(key, 40) + ".bin";
 }
 
 // Reads {hidden_states[, pooled]} from disk for `prompt_text`. Returns true
@@ -51,9 +59,9 @@ inline std::string cachePath(const std::string &cache_dir,
 //   - hidden_dst: seq_len * hidden_dim float32
 //   - pooled_dst: pooled_dim float32 (nullptr for SD1.5)
 inline bool load(const std::string &cache_dir, const std::string &prompt_text,
-                 uint32_t mode, uint32_t seq_len, uint32_t hidden_dim,
+                 const std::string &model_id, const std::string &ctx, uint32_t mode, uint32_t seq_len, uint32_t hidden_dim,
                  uint32_t pooled_dim, float *hidden_dst, float *pooled_dst) {
-  std::string path = cachePath(cache_dir, prompt_text);
+  std::string path = cachePath(cache_dir, cacheKey(model_id, ctx, mode, seq_len, hidden_dim, pooled_dim, prompt_text));
   if (path.empty()) return false;
   std::ifstream ifs(path, std::ios::binary);
   if (!ifs) return false;
@@ -81,10 +89,10 @@ inline bool load(const std::string &cache_dir, const std::string &prompt_text,
 }
 
 inline void save(const std::string &cache_dir, const std::string &prompt_text,
-                 uint32_t mode, uint32_t seq_len, uint32_t hidden_dim,
+                 const std::string &model_id, const std::string &ctx, uint32_t mode, uint32_t seq_len, uint32_t hidden_dim,
                  uint32_t pooled_dim, const float *hidden_src,
                  const float *pooled_src) {
-  std::string path = cachePath(cache_dir, prompt_text);
+  std::string path = cachePath(cache_dir, cacheKey(model_id, ctx, mode, seq_len, hidden_dim, pooled_dim, prompt_text));
   if (path.empty()) return;
   std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
   if (!ofs) return;

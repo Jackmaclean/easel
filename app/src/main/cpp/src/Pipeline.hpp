@@ -30,6 +30,7 @@
 #include "Logger.hpp"
 #include "MemUtils.hpp"
 #include "MnnUtils.hpp"
+#include <filesystem>
 #include "PromptCache.hpp"
 #include "SDUtils.hpp"
 #include "Scheduler.hpp"
@@ -368,6 +369,10 @@ class Pipeline {
   virtual void setSdxlUnetWeight(const std::string &) {}
   const std::string &modelDir() const { return model_dir_; }
   virtual void setLoraWeights(const std::string &, const std::string &) {}
+  // 2.30: what the saved text results depend on besides the prompt: the model folder and the LoRA set of this request
+  void setCacheContext(std::string c) { cache_ctx_ = std::move(c); }
+  std::string cacheModelId() const { return std::filesystem::path(model_dir_).filename().string(); }
+  std::string cache_ctx_;
   virtual std::string loraClipPath() const { return ""; }
   virtual std::string loraUnetPath() const { return ""; }
 
@@ -511,17 +516,17 @@ inline Conditioning Pipeline::encodePrompts(const GenerationRequest &req) {
 
   bool neg_hit =
       neg_cache_eligible &&
-      prompt_cache::load(cache_dir, req.negative_prompt, cache_mode,
+      prompt_cache::load(cache_dir, req.negative_prompt, cacheModelId(), cache_ctx_, cache_mode,
                          cond.seq_len, cond.hidden_dim, cond.pooled_dim,
                          cond.negHidden(), cond.negPooled());
   bool pos_hit =
       pos_cache_eligible &&
-      prompt_cache::load(cache_dir, req.prompt, cache_mode, cond.seq_len,
+      prompt_cache::load(cache_dir, req.prompt, cacheModelId(), cache_ctx_, cache_mode, cond.seq_len,
                          cond.hidden_dim, cond.pooled_dim, cond.posHidden(),
                          cond.posPooled());
 
-  if (neg_hit) QNN_INFO("Prompt cache hit (negative)");
-  if (pos_hit) QNN_INFO("Prompt cache hit (positive)");
+  if (neg_hit) QNN_INFO("Prompt cache hit (negative): %.60s", req.negative_prompt.c_str());
+  if (pos_hit) QNN_INFO("Prompt cache hit (positive): %.60s", req.prompt.c_str());
 
   if (neg_hit && pos_hit) {
     QNN_INFO("CLIP cache hit (both sides), skipping CLIP inference");
@@ -539,12 +544,12 @@ inline Conditioning Pipeline::encodePrompts(const GenerationRequest &req) {
   // Persist freshly-computed CLIP outputs (per side). Sides that used a
   // TI embedding stay out of disk cache.
   if (!neg_hit && neg_cache_eligible) {
-    prompt_cache::save(cache_dir, req.negative_prompt, cache_mode, cond.seq_len,
+    prompt_cache::save(cache_dir, req.negative_prompt, cacheModelId(), cache_ctx_, cache_mode, cond.seq_len,
                        cond.hidden_dim, cond.pooled_dim, cond.negHidden(),
                        cond.negPooled());
   }
   if (!pos_hit && pos_cache_eligible) {
-    prompt_cache::save(cache_dir, req.prompt, cache_mode, cond.seq_len,
+    prompt_cache::save(cache_dir, req.prompt, cacheModelId(), cache_ctx_, cache_mode, cond.seq_len,
                        cond.hidden_dim, cond.pooled_dim, cond.posHidden(),
                        cond.posPooled());
   }

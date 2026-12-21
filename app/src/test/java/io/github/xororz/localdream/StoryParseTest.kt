@@ -289,3 +289,34 @@ class StoryGluedLabelTest {
         org.junit.Assert.assertEquals("None of them move.", EaselStoryEngine.cleanLine("None of them move."))
     }
 }
+
+class StoryStyleLoraFaceTest {
+    private val E = io.github.xororz.localdream.service.EaselStoryEngine
+    @org.junit.Test fun illustrationStoryNeverGetsPhotoLoras() {
+        val look = E.storyLook("painted", "")
+        org.junit.Assert.assertEquals(io.github.xororz.localdream.service.EaselStoryEngine.Look.ILLUSTRATION, look)
+        val photo = E.loraLook("real_humans_xl", listOf("photo", "portrait"), emptyList())
+        val skin = E.loraLook("skin_detail_xl", listOf("detail"), emptyList())
+        val pov = E.loraLook("nsfw_pov_all_in_one_mini", emptyList(), listOf("realistic", "1girl"))
+        val detail = E.loraLook("detail_tweaker_xl", listOf("detail"), emptyList())
+        val ghibli = E.loraLook("ghibli_xl", listOf("anime"), emptyList())
+        org.junit.Assert.assertFalse(E.lookFits(look, photo)); org.junit.Assert.assertFalse(E.lookFits(look, skin)); org.junit.Assert.assertFalse(E.lookFits(look, pov))
+        org.junit.Assert.assertTrue(E.lookFits(look, detail)); org.junit.Assert.assertTrue(E.lookFits(look, ghibli))
+        // and the other way round
+        val ph = E.storyLook("realistic", "")
+        org.junit.Assert.assertFalse(E.lookFits(ph, ghibli)); org.junit.Assert.assertTrue(E.lookFits(ph, photo))
+        // a custom style is read from its words
+        org.junit.Assert.assertEquals(io.github.xororz.localdream.service.EaselStoryEngine.Look.ILLUSTRATION, E.storyLook("custom", "digital illustration, painterly"))
+        org.junit.Assert.assertEquals(io.github.xororz.localdream.service.EaselStoryEngine.Look.PHOTO, E.storyLook("custom", "photo, realistic"))
+        org.junit.Assert.assertEquals(io.github.xororz.localdream.service.EaselStoryEngine.Look.ANY, E.storyLook("custom", ""))
+    }
+    @org.junit.Test fun facePromptKeepsWholePhrases() {
+        val p = "digital painting, close-up, a 19 year old woman, jet-black straight hair, pale skin, wearing a red cloak, forest background, curly hair tied back"
+        val ph = E.facePhrases(p)
+        org.junit.Assert.assertTrue(ph.contains("a 19 year old woman"))
+        org.junit.Assert.assertTrue(ph.contains("jet-black straight hair"))
+        org.junit.Assert.assertTrue(ph.contains("pale skin"))
+        org.junit.Assert.assertFalse(ph.any { it.contains("cloak") || it.contains("forest") })
+        org.junit.Assert.assertFalse(ph.contains("old")); org.junit.Assert.assertFalse(ph.contains("black hair"))
+    }
+}

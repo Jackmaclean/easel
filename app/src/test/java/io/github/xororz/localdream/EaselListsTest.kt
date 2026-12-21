@@ -61,8 +61,10 @@ class StoryFaceWordsTest {
         m.isAccessible = true
         val inst = io.github.xororz.localdream.service.EaselStoryEngine
         fun t(p: String) = (m.invoke(inst, p, "", "") as Pair<*, *>).first as String
-        assertTrue(!Regex("\\bold\\b").containsMatchIn(t("a 19 year old female architect, green eyes")))
-        assertTrue(!Regex("\\bold\\b").containsMatchIn(t("a 30 year-old woman")))
+        // 2.30: phrases stay whole ("19 year old" is kept as one phrase); "old" must never be a loose word of its own
+        assertTrue(!Regex("(^|, )old(,|$)").containsMatchIn(t("a 19 year old female architect, green eyes")))
+        assertTrue(t("a 19 year old female architect, green eyes").contains("19 year old"))
+        assertTrue(!Regex("(^|, )old(,|$)").containsMatchIn(t("a 30 year-old woman")))
         assertTrue(Regex("\\bold\\b").containsMatchIn(t("an old man with a beard")))
     }
 }

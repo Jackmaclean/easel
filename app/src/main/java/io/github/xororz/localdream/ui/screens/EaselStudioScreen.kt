@@ -1857,9 +1857,8 @@ fun EaselStudioScreen(
                     generate(1); awaitIdle()
                 }
                 DTool.EDIT, DTool.REMOVE -> {
-                    // 2.27: editing a picture is switched off in the app
-                    note = "Picture editing is turned off in this app."; continue
-                    @Suppress("UNREACHABLE_CODE")
+                    // 2.30: editing is a switch (Models > Add-ons > Picture editing)
+                    if (!io.github.xororz.localdream.data.EaselFlags.editOn) { note = "Picture editing is switched off (Models > Add-ons > Picture editing)."; continue }
                     if (mode == EaselMode.CREATE) onGoTab(EaselMode.EDIT)
                     if (skipNext) { skipNext = false; continue }
                     if (doIntent(img!!, st.clause.ifBlank { st.text })) { awaitIdle(); continue }
@@ -2874,7 +2873,8 @@ pictureForeign = true
                 }
                 when (mode) {
                     EaselMode.CREATE -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        EaselWoodButton("Save", true, { doSave() }, Modifier.weight(1f))
+                        if (io.github.xororz.localdream.data.EaselFlags.editOn) EaselGoldButton("Fix ▸", true, { source = result; editTool = "words"; onGoTab(EaselMode.EDIT) }, Modifier.weight(1f))
+                        EaselWoodButton("Save", true, { doSave() }, Modifier.weight(if (io.github.xororz.localdream.data.EaselFlags.editOn) 0.8f else 1f))
                     }
                     EaselMode.EDIT -> {
                         val ok = ready && !upscaling

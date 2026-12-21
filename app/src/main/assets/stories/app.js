@@ -1212,7 +1212,7 @@ function applyPaint(meta, r) {
     if (r.face_refs) { g.faceRefs = g.faceRefs || {}; Object.entries(r.face_refs).forEach(([n, f]) => { if (!g.faceRefs[n]) g.faceRefs[n] = f; }); }
     const t = g.turns.find(x => x.id === meta.turnId), ver = t && t.versions[meta.vIndex];
     if (ver) ver.pic = { status: 'done', file: r.file, model: r.model_name || r.model, seed: r.seed, seconds: r.seconds, prompt: r.prompt,
-      negative: r.negative, steps: r.steps, cfg: r.cfg, scheduler: r.scheduler, loras: r.loras, people: r.people || [], timing: r.timing || '', shows: r.shows || [], depth: r.depth || '' };
+      negative: r.negative, steps: r.steps, cfg: r.cfg, scheduler: r.scheduler, loras: r.loras, loraWhy: r.lora_why || [], people: r.people || [], timing: r.timing || '', shows: r.shows || [], depth: r.depth || '' };
     saveGame(g);
     if (t && turnVisible(g.id)) renderPic(t);
     if (meta.redo || meta.oldFile) gcPics();
@@ -1585,6 +1585,7 @@ function openViewer(t) {
   Zoom.reset();
   $('viewer-info').textContent = `${p.model || ''} · ${p.steps || '?'} steps · CFG ${p.cfg || '?'} · ${p.scheduler || ''} · seed ${p.seed || ''} · ${p.seconds || '?'} s` +
     (p.loras && p.loras.length ? `\nLoRAs: ${p.loras.join(', ')}` : '') +
+    (p.loraWhy && p.loraWhy.length ? '\n' + p.loraWhy.map(x => '  ' + x).join('\n') : '') +
     (p.timing ? `\n\nTime by stage: ${p.timing}` : '') + (p.prompt ? `\n\nPrompt: ${p.prompt}` : '') + (p.negative ? `\n\nNegative: ${p.negative}` : '');
   $('viewer-save').onclick = () => toast(NATIVE && NATIVE.saveToGallery(p.file) ? 'Saved to Gallery (Easel/Stories)' : 'Could not save');
   $('viewer-redo').onclick = () => { $('viewer').classList.add('hidden'); queueTurnPic(t.id, true); };

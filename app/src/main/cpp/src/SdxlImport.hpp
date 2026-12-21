@@ -470,6 +470,19 @@ inline std::vector<LoraSlot> loraSlots(const std::string &recipe) {
   return out;
 }
 
+// 2.30: deletes the merged copy of the model + LoRAs (the working file, its state and the saved sets). The next
+// request builds it again from the original model. Used when a copy is broken, and by "Clear LoRA cache".
+inline void dropWorkCopy(const std::string &model_dir) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const fs::path dir = fs::path(model_dir).parent_path().parent_path() / "lora_work";
+  if (!fs::exists(dir, ec)) return;
+  for (auto &e : fs::directory_iterator(dir, ec)) {
+    auto n = e.path().filename().string();
+    if (n.rfind("sdxl_unet", 0) == 0 || n.rfind("set_", 0) == 0) fs::remove(e.path(), ec);
+  }
+}
+
 // Returns the working weight file to load ("" = no LoRAs), and how many slots were patched.
 inline std::string loraPatch(const std::string &model_dir, const std::vector<lora_rt::LoraSpec> &specs,
                              const std::function<void(const std::string &)> &status, int &patched) {
@@ -490,7 +503,12 @@ inline std::string loraPatch(const std::string &model_dir, const std::vector<lor
   std::string prevBase, prevSig; std::vector<long long> prev;
   { std::ifstream f(state); std::getline(f, prevBase); std::getline(f, prevSig); std::string x; while (std::getline(f, x)) if (!x.empty()) prev.push_back(std::stoll(x)); }
   const std::string sig = lora_rt::signature(specs);
-  if (prevBase == base && prevSig == sig && fs::exists(work) && fs::file_size(work) == fs::file_size(base)) { patched = (int)prev.size(); return work; }
+  // 2.30: a copy is reused only if it is whole: the right size, finished (the state file is written after the last write,
+  // so a work file newer than its state was changed or cut short) and the state is not "dirty".
+  bool copyOk = prevBase == base && fs::exists(work) && fs::file_size(work) == fs::file_size(base) && prevSig != "dirty";
+  if (copyOk) { std::error_code te; auto wt = fs::last_write_time(work, te), st = fs::last_write_time(state, te); if (!te && wt > st + std::chrono::seconds(2)) copyOk = false; }
+  if (copyOk && prevSig == sig) { patched = (int)prev.size(); return work; }
+  if (!copyOk && fs::exists(work)) { std::cout << "LoRA working copy is not whole: building it again" << std::endl; status("the merged LoRA copy was not whole: building it again"); fs::remove(work); fs::remove(state); prev.clear(); }
   if (prevBase != base || !fs::exists(work) || fs::file_size(work) != fs::file_size(base)) {
     status("making the LoRA working copy (first time for this model)");
     fs::remove(state);

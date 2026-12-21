@@ -222,6 +222,7 @@ fun EaselHomeScreen(navController: NavController) {
             NavigationBar(containerColor = Color(0xFFFFFFFF)) {
                 val items = listOf(
                     Triple("Create", Icons.Default.Add, 0),
+                ) + (if (io.github.xororz.localdream.data.EaselFlags.editOn) listOf(Triple("Edit", Icons.Default.Edit, 1)) else emptyList()) + listOf(
                     Triple("Gallery", Icons.Default.Image, 3),
                     Triple("Models", Icons.Default.GridView, 4),
                     Triple("Claude", Icons.Default.Link, 5),
@@ -243,9 +244,9 @@ fun EaselHomeScreen(navController: NavController) {
             Box(if (tab <= 1) Modifier.fillMaxSize() else Modifier.size(0.dp)) {
                 CreateTab(
                     navController, goLibrary = { tab = 4 }, openClaude = { tab = 5 },
-                    // 2.27: picture editing is switched off in the app (the Edit tab and the Fix button are gone)
-                    mode = EaselMode.CREATE,
-                    onGoTab = { _ -> tab = 0 },
+                    // 2.30: editing is a switch again (Models > Add-ons > Picture editing); off = no Edit tab, no Fix button
+                    mode = if (tab == 1 && io.github.xororz.localdream.data.EaselFlags.editOn) EaselMode.EDIT else EaselMode.CREATE,
+                    onGoTab = { m -> tab = if (m == EaselMode.EDIT && io.github.xororz.localdream.data.EaselFlags.editOn) 1 else 0 },
                 )
             }
             when (tab) {
@@ -624,7 +625,7 @@ private fun LibraryTab(navController: NavController, goCreate: () -> Unit) {
                     }
                     OutlinedButton(onClick = { loraPicker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("Add LoRA file") }
                 }
-                3 -> { ClothingWordsPanel(); EaselAddOns() }
+                3 -> { EditToggleRow(); ClothingWordsPanel(); ClearLoraCacheRow(); EaselAddOns() }
                 else -> {
                     if (styles.isEmpty()) Text("No styles yet. Save one in Style & LoRAs, or ask Claude.", color = InkSoft)
                     styles.forEach { s ->
@@ -902,6 +903,42 @@ private fun PermRow(label: String, value: String) {
 private fun GalleryTab(navController: NavController) {
     // pictures only (video was removed in 1.13)
     Box(Modifier.fillMaxSize()) { HistoryScreen(navController, embedded = true) }
+}
+
+/** 2.30: picture editing on/off. Off hides the Edit tab and the Fix button; Claude and Grok can still edit through the relay. */
+@Composable
+private fun EditToggleRow() {
+    val context = LocalContext.current
+    val on = io.github.xororz.localdream.data.EaselFlags.editOn
+    val ink = Color(0xFF1F2430); val soft = Color(0xFF5B6475)
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFF5F7FC)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Picture editing", fontWeight = FontWeight.SemiBold, color = ink)
+            Text(if (on) "On: Edit tab and Fix button are shown." else "Off: Edit tab and Fix button are hidden.", fontSize = 12.sp, color = soft)
+        }
+        androidx.compose.material3.Switch(checked = on, onCheckedChange = { io.github.xororz.localdream.data.EaselFlags.setEdit(context, it) })
+    }
+}
+
+/** 2.30: deletes the merged model + LoRA copy and the saved LoRA sets. They are made again on the next picture that needs them. */
+@Composable
+private fun ClearLoraCacheRow() {
+    val context = LocalContext.current
+    var note by remember { mutableStateOf("") }
+    val ink = Color(0xFF1F2430); val soft = Color(0xFF5B6475)
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFF5F7FC)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Clear LoRA cache", fontWeight = FontWeight.SemiBold, color = ink)
+            Text(note.ifBlank { "Use this if a picture with LoRAs fails (Memory not enough, weight data invalid). The next picture builds a new copy: about 75 s per LoRA." }, fontSize = 12.sp, color = soft)
+        }
+        androidx.compose.material3.TextButton(onClick = {
+            val dir = java.io.File(io.github.xororz.localdream.data.ModelStorage.root(context), "lora_work")
+            val before = io.github.xororz.localdream.data.EaselStorage.size(dir)
+            runCatching { dir.listFiles()?.forEach { it.deleteRecursively() } }
+            val left = io.github.xororz.localdream.data.EaselStorage.size(dir)
+            note = if (left == 0L) "Cleared ${before / 1_000_000} MB." else "Could not clear all of it: ${left / 1_000_000} MB left. Close the picture engine (Claude tab), then try again."
+        }) { Text("Clear") }
+    }
 }
 
 /** 2.22/2.23: every word list Easel's edits use; Geoffrey adds his own (Claude and Grok can too, with set_card). */

@@ -698,7 +698,19 @@ object EaselStoryEngine {
                 // only LoRAs that fit the model kind are offered to the planner, so none of the picked ones is wasted
                 .filter { n -> !poolIsXl || LoraLibrary.resolve(c, n)?.let { LoraLibrary.isSdxl(c, it) } == true }
             else emptyList()
-        val plan = EaselCards.plan(c, prompt0, pool, serving, loraPool, 20, 7f, "dpm_karras")
+        // 2.30: the story's look decides which LoRAs may be used at all
+        val styleKeyL = w.optString("style")
+        val ovL = set.optJSONObject("styles")?.optJSONObject(styleKeyL) ?: w.optJSONObject("style_overrides")?.optJSONObject(styleKeyL)
+        val storyLookNow = storyLook(styleKeyL, ovL?.optString("words")?.takeIf { ovL.has("words") } ?: STYLES[styleKeyL] ?: "")
+        fun lookOf(n: String): Look {
+            val f = LoraLibrary.resolve(c, n)
+            val card = EaselCards.lora(c, n)
+            val meta = f?.let { runCatching { EaselTools.loraCard(it) }.getOrNull() }
+            val tags = meta?.optJSONArray("top_tags")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
+            return loraLook(n, card.cats, tags)
+        }
+        val loraPoolFit = loraPool.filter { lookFits(storyLookNow, lookOf(it)) }
+        val plan = EaselCards.plan(c, prompt0, pool, serving, loraPoolFit, 20, 7f, "dpm_karras")
             ?: throw IllegalStateException("Easel could not plan the picture.")
         val maxLoras = set.optInt("max_loras", 2).coerceIn(0, 4)
         val kept = plan.loras.take(maxLoras)
@@ -716,6 +728,11 @@ object EaselStoryEngine {
             prompt = prompt0 + (0 until loras.length()).mapNotNull { EaselCards.lora(c, loras.getJSONObject(it).optString("name")).triggers.split(',').firstOrNull()?.trim()?.trim('[', ']', '"')?.takeIf { t -> t.isNotBlank() } }
                 .joinToString("") { ", $it" }
         } else kept.forEach { (n, wt) -> loras.put(JSONObject().put("name", n).put("weight", wt.toDouble())) }
+        // a kept set from an earlier turn may not fit the story's look any more (the style was changed): drop those
+        run {
+            val keepOk = (0 until loras.length()).map { loras.getJSONObject(it) }.filter { lookFits(storyLookNow, lookOf(it.optString("name"))) }
+            if (keepOk.size != loras.length()) { while (loras.length() > 0) loras.remove(0); keepOk.forEach { loras.put(it) } }
+        }
         // the story's Easel style: its own LoRAs win over Auto and over the kept set
         eStyle?.optJSONArray("loras")?.takeIf { it.length() > 0 }?.let { sl ->
             while (loras.length() > 0) loras.remove(0)
@@ -780,6 +797,7 @@ object EaselStoryEngine {
         val faceRefsNew = JSONObject()   // 1.112: faces saved from this picture as the reference for later pictures (name -> file)
         val placed = LinkedHashMap<String, android.graphics.RectF>()   // 1.112: person box of each named character
         var editNote = ""
+        var loraNote = ""   // 2.30: said by the engine when the merged LoRA copy was rebuilt or the LoRAs were left out
         val img: Bitmap = EaselEngine.use(EaselEngine.STORIES) {
             progress("Loading ${plan.modelName}")
             EaselImport.heavy.withLock { ensureModel(plan.modelId, if (isSdxl) 1024 else width, if (isSdxl) 1024 else height) }
@@ -951,6 +969,8 @@ object EaselStoryEngine {
             }
             val firstRes = if (preEdited == null) gen(first, "Painting") else null
             firstRes?.optString("pose")?.takeIf { it.isNotBlank() }?.let { editNote += " (pose: $it)" }
+            loraNote = firstRes?.optString("lora_note").orEmpty()
+            if (loraNote.isNotBlank()) editNote += " ($loraNote)"
             var img = preEdited ?: EaselTools.decodeB64(firstRes!!.getString("image"))
             // 1.86: one pass per person. With two characters in one prompt the picture model blends their looks into one
             // person or swaps hair and clothes. So after the scene is painted, each person in it is found (pose finder),
@@ -1013,7 +1033,7 @@ object EaselStoryEngine {
                     val faces = EaselTools.findFaces(img, 6)
                     val key0 = w.optString("style")
                     val ov0 = set.optJSONObject("styles")?.optJSONObject(key0) ?: w.optJSONObject("style_overrides")?.optJSONObject(key0)
-                    val (ft, fn) = facePrompt(prompt, ov0?.optString("words")?.takeIf { ov0.has("words") } ?: STYLES[key0] ?: "", negative)
+                    val (ft, fn) = facePrompt(prompt, listOf(ov0?.optString("words")?.takeIf { ov0.has("words") } ?: STYLES[key0] ?: "", eStyle?.optString("prefix").orEmpty()).filter { it.isNotBlank() }.joinToString(", "), negative)
                     val oval = EaselTools.ovalMask(width, height, 0.55f, 0.97f)
                     for ((who, pb) in placed.entries.take(2)) {
                         if (cancelled) break
@@ -1061,7 +1081,7 @@ object EaselStoryEngine {
                 val key = w.optString("style")
                 val ov = set.optJSONObject("styles")?.optJSONObject(key) ?: w.optJSONObject("style_overrides")?.optJSONObject(key)
                 val styleWords = ov?.optString("words")?.takeIf { ov.has("words") } ?: STYLES[key] ?: ""
-                val (ft, fn) = facePrompt(prompt, styleWords, negative)
+                val (ft, fn) = facePrompt(prompt, listOf(styleWords, eStyle?.optString("prefix").orEmpty()).filter { it.isNotBlank() }.joinToString(", "), negative)
                 fun sharp(c0: Bitmap): Bitmap {
                     val up = if (maxOf(c0.width, c0.height) >= width * 0.6f) null
                         else runCatching { EaselTools.upscale(c, backend, c0) }.getOrNull()
@@ -1171,6 +1191,14 @@ object EaselStoryEngine {
             .put("steps", steps).put("cfg", cfg.toDouble()).put("scheduler", sch)
             .put("loras", JSONArray(loras.let { a -> (0 until a.length()).map { a.getJSONObject(it).optString("name") } }))
             .put("lora_set", JSONArray((0 until loras.length()).map { loras.getJSONObject(it) }))
+            .put("lora_why", JSONArray((0 until loras.length()).map { i ->
+                val o = loras.getJSONObject(i); val n = o.optString("name"); val cd = EaselCards.lora(c, n)
+                "$n ${"%.2f".format(o.optDouble("weight", 0.8))}: " + (cd.notes.takeIf { it.isNotBlank() && !it.startsWith("Unknown") } ?: cd.cats.joinToString(", ").ifBlank { "no card" }) +
+                    " · made for ${lookOf(n).name.lowercase()} · this story is ${storyLookNow.name.lowercase()}" +
+                    (if (eStyle?.optJSONArray("loras")?.length() ?: 0 > 0) " · from the story's Easel style" else if (lock != null) " · kept from the first picture" else " · picked by Auto for this scene")
+            }))
+            .put("story_look", storyLookNow.name.lowercase())
+            .put("lora_note", loraNote)
             .put("people", JSONArray(peopleBoxes.map { JSONArray(it.map { v -> v.toDouble() }) }))
             .put("shows", JSONArray(runCatching {   // 1.92: who the picture shows, for the caption under it
                 val heroName = w.optString("hero").takeIf { it.length > 2 && it.lowercase() !in setOf("you", "the player") }
@@ -1247,16 +1275,55 @@ object EaselStoryEngine {
         return (n[0] - (a[0] + b[0]) / 2f) / d
     }
 
+    // 2.30: the face fix prompt is built from WHOLE phrases of the picture words, never from cut-out words
+    // ("a 19 year old ... jet-black straight hair" used to become "old, pale, skin, black hair, curly hair").
+    // A phrase is kept when it describes the person (face, hair, eyes, age, skin...) and does not describe clothes or the scene.
+    private val PERSON_PHRASE = Regex("\\b(woman|man|girl|boy|lady|guy|person|elf|elven|dwarf|orc|old|young|elderly|bearded|beard|mustache|freckles?|makeup|lipstick|" +
+        "smil\\w*|serious|angry|sad|happy|pale|tan|dark skin|pointed ears|elf ears|hair|eyes|skin|face|blonde|brunette|redhead|ginger|\\d+ ?(?:years?|yrs?)|\\d0s)\\b", RegexOption.IGNORE_CASE)
+    private val NOT_FACE = Regex("\\b(wearing|wears|dress|shirt|jacket|coat|armor|armour|cloak|robe|boots?|pants|skirt|holding|carrying|standing|sitting|walking|running|" +
+        "background|room|forest|city|street|castle|night|sunset|lighting|light|shot|view|photo|painting|illustration)\\b", RegexOption.IGNORE_CASE)
+    fun facePhrases(prompt: String): List<String> =
+        prompt.split(',', ';', '.').map { it.trim() }.filter { it.isNotBlank() && it.length <= 70 }
+            .filter { PERSON_PHRASE.containsMatchIn(it) && !NOT_FACE.containsMatchIn(it) }
+            .distinctBy { it.lowercase() }.take(8)
+
     private fun facePrompt(prompt: String, styleWords: String, negative: String): Pair<String, String> {
-        val keep = Regex("\\b(woman|man|girl|boy|lady|guy|elf|elven|dwarf|orc|(?<!year[ -])old|elderly|bearded|beard|mustache|freckles?|makeup|lipstick|smil\\w*|serious|angry|sad|happy|pale|tan|dark skin|pointed ears|elf ears|(\\w+ )?(hair|eyes|skin)|blonde|brunette|redhead|ginger|\\d0s)\\b", RegexOption.IGNORE_CASE)
-        val words = prompt.split(',', '.', ';').map { it.trim() }.filter { it.isNotBlank() }
-            .flatMap { p -> keep.findAll(p).map { it.value.lowercase() }.toList() }.distinct().take(10)
-        val text = (listOf(styleWords, "close-up portrait of a face").filter { it.isNotBlank() } + words +
+        val text = (listOf(styleWords, "close-up portrait of a face").filter { it.isNotBlank() } + facePhrases(prompt) +
             listOf("detailed face", "sharp eyes", "sharp focus")).joinToString(", ")
         val neg = listOf(negative.trim().trimEnd(','), "body, torso, hands, fingers, extra face, two faces, deformed, blurry")
             .filter { it.isNotBlank() }.joinToString(", ")
         return text to neg
     }
+
+    // ---- 2.30: LoRAs must match the story's look. An illustration story never gets photo LoRAs (and the other way round).
+    enum class Look { PHOTO, ILLUSTRATION, ANY }
+    private val PHOTO_KEYS = setOf("realistic", "cinematic", "candid", "dramatic", "beautiful", "noir", "cgi")
+    private val ILLUS_KEYS = setOf("drawn", "painted", "watercolor", "storybook", "anime", "comic", "pixel", "digital", "vector", "concept", "popart", "pulp", "colorful", "lego", "voxel")
+    fun storyLook(styleKey: String, styleWords: String): Look {
+        val k = styleKey.lowercase()
+        if (k in PHOTO_KEYS) return Look.PHOTO
+        if (k in ILLUS_KEYS) return Look.ILLUSTRATION
+        val t = styleWords.lowercase()
+        val ill = Regex("\\b(illustration|painting|painterly|anime|cartoon|drawn|drawing|comic|pixel|vector|watercolou?r|sketch|concept art|digital art)\\b").containsMatchIn(t)
+        val ph = Regex("\\b(photo|photograph|photorealistic|realistic|film|camera)\\b").containsMatchIn(t)
+        return if (ill && !ph) Look.ILLUSTRATION else if (ph && !ill) Look.PHOTO else Look.ANY
+    }
+    /** What a LoRA is made for, from its card categories, its name and the tags it was trained on. */
+    fun loraLook(name: String, cats: List<String>, tags: List<String>): Look {
+        val n = name.lowercase()
+        val photoName = Regex("(real|photo|skin|human|pov|lomo|film|candid|nsfw)").containsMatchIn(n)
+        val illusName = Regex("(anime|ghibli|illustr|paint|pixel|cartoon|comic|toon|isometric|game_assets|dnd_art|icons|cyber_ui|dragon|fantasy_monsters|epic_fantasy)").containsMatchIn(n)
+        val tg = tags.take(12).joinToString(" ").lowercase()
+        val photoTags = Regex("(realistic|photo|photoscan|skin pores)").containsMatchIn(tg)
+        val photo = "photo" in cats || photoName || photoTags
+        val illus = "anime" in cats || "painting" in cats || illusName
+        return when {
+            photo && !illus -> Look.PHOTO
+            illus && !photo -> Look.ILLUSTRATION
+            else -> Look.ANY
+        }
+    }
+    fun lookFits(story: Look, lora: Look) = story == Look.ANY || lora == Look.ANY || story == lora
 
     /** When no face is found (often because it came out broken): the heads of the people the detector finds. */
     private fun headBoxes(c: Context, img: Bitmap, width: Int, height: Int): List<android.graphics.Rect> {

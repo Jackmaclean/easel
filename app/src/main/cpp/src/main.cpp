@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <optional>
+#include <atomic>
 #include <functional>
 #include <fstream>
 #include <iostream>
@@ -701,18 +703,33 @@ static void registerGenerateEndpoint(httplib::Server &svr, Pipeline *pipeline) {
                 std::string ev = "event: status\ndata: " + p.dump() + "\n\n";
                 if (sink.is_writable()) sink.write(ev.c_str(), ev.size());
               };
+              // 2.30: free memory is checked before the model loads, with a clear message instead of a crash deep inside
               if (pipeline->isSdxl()) {
-                int n = 0;
-                auto t0 = std::chrono::steady_clock::now();
-                std::string w = easel_sdxl::loraPatch(pipeline->modelDir(), sdxlLoras, st, n);
-                pipeline->setSdxlUnetWeight(w);
-                if (n) std::cout << "LoRA (SDXL): " << sdxlLoras.size() << " file(s), " << n << " slots in "
-                                 << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count() << " ms" << std::endl;
-              } else {
-                applyRuntimeLoras(pipeline, loras, st);
+                long availMb = -1;
+                if (FILE *mf = fopen("/proc/meminfo", "r")) { char ln[256]; while (fgets(ln, sizeof ln, mf)) if (!strncmp(ln, "MemAvailable:", 13)) { availMb = atol(ln + 13) / 1024; break; } fclose(mf); }
+                if (availMb >= 0 && availMb < 1200)
+                  throw std::runtime_error("Not enough free memory to load the picture model: " + std::to_string(availMb) +
+                                           " MB free, about 1200 MB needed. Close other apps, then try again.");
               }
-              auto result = pipeline->generate(
-                  *req, [&sink, &req](int s, int t, const std::string &img) {
+              pipeline->setCacheContext(pipeline->isSdxl() ? lora_rt::signature(sdxlLoras) : std::string());
+              std::atomic<bool> sawProgress{false};
+              std::string loraNote;
+              auto attempt = [&](bool useLoras) {
+                if (pipeline->isSdxl()) {
+                  int n = 0;
+                  auto t0 = std::chrono::steady_clock::now();
+                  const std::vector<lora_rt::LoraSpec> none;
+                  const auto &ls = useLoras ? sdxlLoras : none;
+                  std::string w = easel_sdxl::loraPatch(pipeline->modelDir(), ls, st, n);
+                  pipeline->setSdxlUnetWeight(w);
+                  if (n) std::cout << "LoRA (SDXL): " << ls.size() << " file(s), " << n << " slots in "
+                                   << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count() << " ms" << std::endl;
+                } else {
+                  applyRuntimeLoras(pipeline, loras, st);
+                }
+                return pipeline->generate(
+                  *req, [&sink, &req, &sawProgress](int s, int t, const std::string &img) {
+                    sawProgress = true;
                     nlohmann::json p = {
                         {"type", "progress"}, {"step", s}, {"total_steps", t}};
                     if (!img.empty()) {
@@ -729,6 +746,38 @@ static void registerGenerateEndpoint(httplib::Server &svr, Pipeline *pipeline) {
                       throw std::runtime_error(
                           "Client disconnected, generation aborted");
                   });
+              };
+              // a load failure of the merged copy (before the first step): delete the copy and build it again; if that
+              // fails too, paint without LoRAs and say so
+              auto loadFail = [](std::string m) {
+                for (auto &ch : m) ch = (char)tolower((unsigned char)ch);
+                return m.find("memory not enough") != std::string::npos || m.find("weight data") != std::string::npos ||
+                       m.find("invalid") != std::string::npos || m.find("working copy") != std::string::npos ||
+                       m.find("restoring layers") != std::string::npos;
+              };
+              std::optional<std::decay_t<decltype(attempt(true))>> resultOpt;
+              try {
+                resultOpt = attempt(true);
+              } catch (const std::exception &e1) {
+                if (!pipeline->isSdxl() || sdxlLoras.empty() || sawProgress || !loadFail(e1.what())) throw;
+                std::cout << "LoRA copy failed to load (" << e1.what() << "): deleting it" << std::endl;
+                st(std::string("The merged LoRA copy did not load (") + e1.what() + "). Deleting it and building it again.");
+                easel_sdxl::dropWorkCopy(pipeline->modelDir());
+                pipeline->setSdxlUnetWeight("");
+                try {
+                  resultOpt = attempt(true);
+                  loraNote = "The merged LoRA copy was broken. It was deleted and built again.";
+                } catch (const std::exception &e2) {
+                  if (sawProgress || !loadFail(e2.what())) throw;
+                  std::cout << "LoRA copy failed again (" << e2.what() << "): painting without LoRAs" << std::endl;
+                  st("The LoRA copy would not load again. Painting WITHOUT the LoRAs.");
+                  easel_sdxl::dropWorkCopy(pipeline->modelDir());
+                  pipeline->setSdxlUnetWeight("");
+                  resultOpt = attempt(false);
+                  loraNote = std::string("LoRAs were left out: the merged copy would not load (") + e2.what() + "). Use Clear LoRA cache, then try again.";
+                }
+              }
+              auto &result = *resultOpt;
               auto enc_start = std::chrono::high_resolution_clock::now();
               std::string enc_img =
                   encodeResultImage(result, req->output_format);
@@ -749,7 +798,7 @@ static void registerGenerateEndpoint(httplib::Server &svr, Pipeline *pipeline) {
                   {"channels", result.channels},
                   {"generation_time_ms", result.generation_time_ms},
                   {"first_step_time_ms", result.first_step_time_ms},
-                  {"pose", g_easel_pose_status}};
+                  {"pose", g_easel_pose_status}, {"lora_note", loraNote}};
               std::string ev = "event: complete\ndata: " + c.dump() + "\n\n";
               auto send_start = std::chrono::high_resolution_clock::now();
               sink.write(ev.c_str(), ev.size());
