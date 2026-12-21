@@ -1059,7 +1059,7 @@ object EaselStoryEngine {
                         progress("Keeping " + (if (who == "hero") "your character's" else "$who's") + " face")
                         // the reference face, cut to the same shape as the target box, put in with colours matched
                         val rb = EaselTools.faceBoxAspect(rf, ref.width, ref.height)
-                        img = EaselTools.pasteFace(img, EaselTools.crop(ref, rb), box)
+                        img = EaselTools.pasteFace(img, EaselTools.crop(ref, rb), box, guard = false)
                         // light repaint so the face sits in the picture (light, edges, style)
                         val cropB = EaselTools.crop(img, box)
                         val up = Bitmap.createScaledBitmap(if (maxOf(cropB.width, cropB.height) >= width * 0.6f) cropB
@@ -1287,8 +1287,14 @@ object EaselStoryEngine {
             .filter { PERSON_PHRASE.containsMatchIn(it) && !NOT_FACE.containsMatchIn(it) }
             .distinctBy { it.lowercase() }.take(8)
 
+    /** 2.31: phrases of the picture words that name the look (illustration, painting, photo...). Kept so a face fix paints in the same style. */
+    private val LOOK_PHRASE = Regex("\\b(illustration|illustrated|painting|painterly|anime|manga|cartoon|drawn|drawing|comic|pixel art|vector|watercolou?r|sketch|concept art|digital art|oil paint\\w*|3d render|render|photo|photograph|photorealistic|realistic|cinematic)\\b", RegexOption.IGNORE_CASE)
+    fun lookPhrases(prompt: String): List<String> =
+        prompt.split(',', ';').map { it.trim() }.filter { it.isNotBlank() && it.length <= 50 && LOOK_PHRASE.containsMatchIn(it) }
+            .distinctBy { it.lowercase() }.take(4)
+
     private fun facePrompt(prompt: String, styleWords: String, negative: String): Pair<String, String> {
-        val text = (listOf(styleWords, "close-up portrait of a face").filter { it.isNotBlank() } + facePhrases(prompt) +
+        val text = (listOf(styleWords, "close-up portrait of a face").filter { it.isNotBlank() } + lookPhrases(prompt) + facePhrases(prompt) +
             listOf("detailed face", "sharp eyes", "sharp focus")).joinToString(", ")
         val neg = listOf(negative.trim().trimEnd(','), "body, torso, hands, fingers, extra face, two faces, deformed, blurry")
             .filter { it.isNotBlank() }.joinToString(", ")

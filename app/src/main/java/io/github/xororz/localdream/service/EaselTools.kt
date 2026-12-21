@@ -833,7 +833,7 @@ object EaselTools {
         val out = ArrayList<Face>()
         for (i in 0 until n) {
             val f = found[i] ?: continue
-            if (f.confidence() < 0.3f) continue
+            if (f.confidence() < 0.4f) continue   // 2.31: 0.3 let trees and shadows through as "faces"
             val p = android.graphics.PointF()
             f.getMidPoint(p)
             out.add(Face(p.x, p.y, f.eyesDistance()))
@@ -919,9 +919,28 @@ object EaselTools {
      * Puts a repainted face back: matches its colours to the original first, then blends it with an oval
      * that fades to nothing before the box edge.
      */
-    fun pasteFace(base: Bitmap, patch: Bitmap, box: Rect): Bitmap {
+    @Volatile var facesKept = 0   // 2.31: repaints thrown away by the drift check (read by the callers for their notes)
+    /**
+     * 2.31: how much the repainted face still looks like the face that was there: correlation of the
+     * brightness pattern on a coarse grid (1 = same layout, near 0 or below = a different picture).
+     * A repaint that lost the layout (second face, melted features, a tree turned into a face) is not pasted.
+     */
+    fun faceSameness(orig: Bitmap, patch: Bitmap): Double {
+        val n = 24
+        fun grid(b: Bitmap): DoubleArray {
+            val s = Bitmap.createScaledBitmap(b, n, n, true); val px = IntArray(n * n); s.getPixels(px, 0, n, 0, 0, n, n)
+            return DoubleArray(n * n) { 0.299 * ((px[it] shr 16) and 255) + 0.587 * ((px[it] shr 8) and 255) + 0.114 * (px[it] and 255) }
+        }
+        val a = grid(orig); val c = grid(patch)
+        val ma = a.average(); val mc = c.average()
+        var sab = 0.0; var saa = 0.0; var scc = 0.0
+        for (i in a.indices) { val x = a[i] - ma; val y = c[i] - mc; sab += x * y; saa += x * x; scc += y * y }
+        return if (saa < 1e-6 || scc < 1e-6) 1.0 else sab / Math.sqrt(saa * scc)
+    }
+    fun pasteFace(base: Bitmap, patch: Bitmap, box: Rect, guard: Boolean = true): Bitmap {
         val orig = Bitmap.createBitmap(base, box.left, box.top, box.width(), box.height())
         val sized = Bitmap.createScaledBitmap(patch, box.width(), box.height(), true)
+        if (guard && faceSameness(orig, sized) < 0.55) { facesKept++; return base }
         val matched = colorMatch(sized, orig, 0.85f)
         return pasteMasked(base, matched, box, ovalMask(box.width(), box.height()))
     }

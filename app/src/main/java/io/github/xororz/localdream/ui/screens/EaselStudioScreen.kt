@@ -630,10 +630,9 @@ fun EaselStudioScreen(
      * model paint a body inside the face. Keep only the words about who it is and how the face looks.
      */
     fun facePrompt(): Pair<String, String> {
-        val keep = Regex("\\b(woman|man|girl|boy|lady|guy|elf|elven|dwarf|orc|old|elderly|bearded|beard|mustache|freckles?|makeup|lipstick|smil\\w*|serious|angry|sad|happy|pale|tan|dark skin|pointed ears|elf ears|(\\w+ )?(hair|eyes|skin)|blonde|brunette|redhead|ginger)\\b", RegexOption.IGNORE_CASE)
-        val parts = prompt.split(',', '.', ';').map { it.trim() }.filter { it.isNotBlank() }
-        val words = parts.flatMap { p -> keep.findAll(p).map { it.value.lowercase() }.toList() }.distinct().take(10)
-        val text = (listOf("close-up portrait photo of a face") + words + listOf("detailed face", "sharp eyes", "natural skin texture", "sharp focus")).joinToString(", ")
+        // 2.31: whole phrases (not cut-out words), the picture's own look words, and no forced "photo" / "skin texture"
+        val E = io.github.xororz.localdream.service.EaselStoryEngine
+        val text = (listOf("close-up portrait of a face") + E.lookPhrases(prompt) + E.facePhrases(prompt) + listOf("detailed face", "sharp eyes", "sharp focus")).distinct().joinToString(", ")
         val neg = listOf(negative.trim().trimEnd(','), "body, torso, hands, fingers, breasts, extra face, two faces, deformed, blurry").filter { it.isNotBlank() }.joinToString(", ")
         return text to neg
     }

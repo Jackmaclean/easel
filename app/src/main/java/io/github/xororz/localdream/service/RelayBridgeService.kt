@@ -560,13 +560,20 @@ class RelayBridgeService : Service() {
                         Bitmap.createBitmap(img, box.left, box.top, box.width(), box.height()), w, h, true,
                     )
                     val gen = baseRequest(p, w, h, seed, loras).apply {
-                        put("prompt", p.optString("face_prompt").ifBlank { p.getString("prompt") + ", detailed face, sharp eyes" })
+                        put("prompt", p.optString("face_prompt").ifBlank {
+                            // 2.31: only the person and the look, never the whole scene (a scene prompt paints a small scene inside the face box)
+                            val pr = p.getString("prompt")
+                            (listOf("close-up portrait of a face") + io.github.xororz.localdream.service.EaselStoryEngine.lookPhrases(pr) +
+                                io.github.xororz.localdream.service.EaselStoryEngine.facePhrases(pr) + listOf("detailed face", "sharp eyes")).distinct().joinToString(", ")
+                        })
                         put("image", EaselTools.pngB64(crop))
                         put("denoise_strength", p.optDouble("face_denoise", 0.55))
                     }
                     val fixed = EaselTools.decodeB64(backendGenerate(relay, id, gen, started, "face fix").getString("image"))
+                    val before = EaselTools.facesKept
                     img = EaselTools.pasteFace(img, fixed, box)
-                    notes.put("face_fix: repainted face at ${box.left},${box.top} size ${box.width()}")
+                    if (EaselTools.facesKept > before) notes.put("face_fix: repaint at ${box.left},${box.top} lost the face layout, original kept")
+                    else notes.put("face_fix: repainted face at ${box.left},${box.top} size ${box.width()}")
                 }
             }
         }
