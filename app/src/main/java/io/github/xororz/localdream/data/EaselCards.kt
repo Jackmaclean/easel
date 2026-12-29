@@ -147,6 +147,7 @@ object EaselCards {
     fun wearWords(c: Context, list: String): List<String> = subjectName(list).let { n -> customSubjects(c)[n].orEmpty().filter { it != n } }
     fun allCats(c: Context): List<String> = CATS + customSubjects(c).keys.filter { !isWordList(it) }.sorted()
 
+    fun hasSaved(c: Context, kind: String, id: String) = saved(c).has("$kind:$id")
     private fun saved(c: Context): JSONObject = runCatching { JSONObject(file(c).readText()) }.getOrDefault(JSONObject())
 
     private fun fromJson(o: JSONObject): Card {

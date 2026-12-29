@@ -125,7 +125,8 @@ object EaselSdxlImport {
                 "vae_decoder.mnn", "vae_encoder.mnn", "token_emb.bin", "token_emb_2.bin", "pos_emb.bin", "pos_emb_2.bin", "tokenizer.json")
             needFiles.firstOrNull { !File(work, it).exists() }?.let { throw Exception("conversion left out $it") }
             if (!work.renameTo(out)) throw Exception("could not move the model into place")
-            EaselCards.save(c, guessCard(id))
+            // 2.37: a card the user already has (from before a reinstall, or a loaded setup) stays as it is
+            if (!EaselCards.hasSaved(c, "model", id)) EaselCards.save(c, guessCard(id))
             Result.success(id)
         } catch (e: Exception) {
             Log.w(TAG, "SDXL import failed", e)
