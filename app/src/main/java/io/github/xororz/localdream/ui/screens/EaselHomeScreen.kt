@@ -933,7 +933,7 @@ private fun PaintRulesPanel() {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFF5F7FC)).padding(12.dp)) {
         sw("Groups of people", "Two to four people: a skeleton for each before painting, and one more try when a person is missing. Needs Keep pose (Edit tab, 316 MB) for the skeletons.", F.groups) { F.setGroupHelp(c, it) }
         sw("Check edits", "Looks at an edit when it is done. Nothing changed, or a body broke: one more try, and the better one is shown. Adds a repaint only when needed.", F.checkEdits) { F.setCheck(c, it) }
-        sw("Speed LoRA for normal models", "Wai, Juggernaut and Lomo need it to finish a picture in 12 steps or fewer.", F.speedLora) { F.setSpeed(c, it) }
+        sw("Speed LoRA for normal models", "Wai, Juggernaut and Lomo need it to finish a picture in 12 steps or fewer. Edits on these models use it too: about 4 minutes, not 20.", F.speedLora) { F.setSpeed(c, it) }
         Text("Hold the look: first ${F.guideSteps} steps" + if (F.guideSteps == 0) " (off)" else "", fontWeight = FontWeight.SemiBold, color = ink)
         Text("Keeps a drawn picture drawn and a photo a photo. Each step adds about 30 s.", fontSize = 12.sp, color = soft)
         androidx.compose.material3.Slider(value = F.guideSteps.toFloat(), onValueChange = { F.setGuide(c, Math.round(it)) }, valueRange = 0f..6f, steps = 5)

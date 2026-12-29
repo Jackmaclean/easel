@@ -305,6 +305,7 @@ class BackgroundGenerationService : Service() {
             // Easel: active style + optional basic enhancer (off = prompt sent as typed).
             val easelStyle = io.github.xororz.localdream.data.EaselStyles.active(applicationContext)
                 ?.let { io.github.xororz.localdream.data.EaselStyles.get(applicationContext, it) }
+                ?.let { if (EaselTune.partPass) io.github.xororz.localdream.data.EaselStyles.partOf(it) else it }
             val easelLocal = backendHost.startsWith("127.0.0.1") || backendHost.startsWith("localhost")
             val easelLoras = if (easelLocal) {
                 val sel = (EaselEdit.loraOverride ?: io.github.xororz.localdream.data.LoraLibrary.selection(applicationContext)).toMutableMap()

@@ -271,60 +271,63 @@ object EaselHome {
         return "data:image/jpeg;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
     }
 
+    /** 2.34: what happened at the last question to the vision model, in plain words, so the app can say it ("answered in 18 s", "too slow"). */
+    @Volatile var lastVision: String = ""
+
+    /**
+     * 2.34: one question about a picture for the vision model; every picture helper uses it. A cold start of the home computer can take more
+     * than a minute before the picture is even read, so it waits up to 3 minutes, and a dropped connection is tried once more.
+     */
+    private fun askVision(c: Context, bmp: android.graphics.Bitmap, ask: String, maxTokens: Int): String? {
+        if (!enabled(c)) { lastVision = "home server is off"; return null }
+        if (busy()) { lastVision = "home server skipped for ${busyMinutesLeft()} more minutes"; return null }
+        if (System.currentTimeMillis() < visionDownUntil) { lastVision = "the picture helper on the home server was not there a moment ago"; return null }
+        if (!detect(c)) { lastVision = "home server not found on the network"; return null }
+        val content = JSONArray()
+            .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", pictureData(c, bmp))))
+            .put(JSONObject().put("type", "text").put("text", ask))
+        val req = JSONObject().put("model", "vision").put("temperature", 0.0).put("max_tokens", maxTokens).put("stream", false)
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content))).toString().toByteArray()
+        val t0 = System.currentTimeMillis()
+        for (attempt in 1..2) try {
+            val conn = URL(visionUrl(c) + "/v1/chat/completions").openConnection() as HttpURLConnection
+            conn.connectTimeout = 6000; conn.readTimeout = 180_000
+            conn.requestMethod = "POST"; conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            if (key(c).isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer " + key(c))
+            conn.outputStream.use { it.write(req) }
+            val code = conn.responseCode
+            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
+            if (code !in 200..299) { lastVision = "the picture helper answered with error $code"; Log.w(TAG, "vision answered $code: ${body.take(200)}"); return null }
+            val text = JSONObject(body).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "")
+            lastVision = "answered in ${(System.currentTimeMillis() - t0) / 1000} s"
+            Log.i(TAG, "vision: ${text.take(200)}")
+            return text
+        } catch (e: java.net.ConnectException) { visionDownUntil = System.currentTimeMillis() + 20_000; lastVision = "the picture helper (port ${prefs(c).getInt("vision_port", 8081)}) does not run"; return null
+        } catch (e: java.net.SocketTimeoutException) { markBusy(c); lastVision = "the home server was too slow (more than 3 minutes)"; return null
+        } catch (e: Exception) { lastVision = "the connection broke: ${e.message}"; Log.w(TAG, "vision failed ($attempt): ${e.message}"); forget() }
+        return null
+    }
+
     /** The look of a picture, asked of the vision model: "photo", "painting", "anime" or "pixel". Null when it cannot say. */
-    fun look(c: Context, bmp: android.graphics.Bitmap): String? {
-        if (!enabled(c) || System.currentTimeMillis() < visionDownUntil || busy() || !detect(c)) return null
-        return try {
-            val data = pictureData(c, bmp)
-            val ask = "What is the visual style of this picture? Reply with one word only, from this list: photo, painting, anime, pixel." +
-                " photo = a real photograph or photorealistic render. painting = digital painting, illustration, concept art, 3D game art." +
-                " anime = anime, manga or cartoon drawing. pixel = pixel art."
-            val content = JSONArray()
-                .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", data)))
-                .put(JSONObject().put("type", "text").put("text", ask))
-            val req = JSONObject().put("model", "vision").put("temperature", 0.0).put("max_tokens", 8).put("stream", false)
-                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
-            val conn = URL(visionUrl(c) + "/v1/chat/completions").openConnection() as HttpURLConnection
-            conn.connectTimeout = 4000; conn.readTimeout = 90_000
-            conn.requestMethod = "POST"; conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json")
-            if (key(c).isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer " + key(c))
-            conn.outputStream.use { it.write(req.toString().toByteArray()) }
-            if (conn.responseCode !in 200..299) return null
-            val text = JSONObject(conn.inputStream.bufferedReader().readText()).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "").lowercase()
-            Log.i(TAG, "look: ${text.take(40)}")
-            parseLook(text)
-        } catch (e: Exception) { Log.w(TAG, "look failed: ${e.message}"); null }
-    }
+    fun look(c: Context, bmp: android.graphics.Bitmap): String? = askVision(c, bmp, "What is the visual style of this picture? Reply with one word only, from this list: photo, painting, anime, pixel." +
+        " photo = a real photograph or photorealistic render. painting = digital painting, illustration, concept art, 3D game art." +
+        " anime = anime, manga or cartoon drawing. pixel = pixel art.", 8)?.let { parseLook(it) }
+
+    /** 2.34: a marked area repainted without words: what is there, as picture words, so the repaint makes the same thing again, better. */
+    fun describeArea(c: Context, crop: android.graphics.Bitmap): String? = askVision(c, crop, "This is a cut-out from a larger picture. Name what is in the MIDDLE of it for a painter, as one line of short phrases separated by commas:" +
+        " the thing or body part, its colours and material, then the light. Describe it as it should look when it is painted correctly, with no faults. No sentences. At most 20 words.", 50)?.let { cleanLooks(it)?.split(' ')?.take(24)?.joinToString(" ") }
+
     /** 2.33: the looks of the person in a picture as short picture words (hair, face, clothes with colours), read by the vision model. Null when it cannot answer. */
-    fun describePerson(c: Context, bmp: android.graphics.Bitmap): String? {
-        if (!enabled(c) || busy() || !detect(c)) return null
-        return try {
-            val ask = "Describe the person in this picture for a painter, as one line of short phrases separated by commas. Order: age group and sex, hair colour, length and style, eye colour, skin, " +
-                "marks on the face, then each piece of clothing with its colour. No background, no pose, no mood, no names. At most 35 words."
-            val content = JSONArray()
-                .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", pictureData(c, bmp))))
-                .put(JSONObject().put("type", "text").put("text", ask))
-            val req = JSONObject().put("model", "vision").put("temperature", 0.0).put("max_tokens", 90).put("stream", false)
-                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
-            val conn = URL(visionUrl(c) + "/v1/chat/completions").openConnection() as HttpURLConnection
-            conn.connectTimeout = 4000; conn.readTimeout = 120_000
-            conn.requestMethod = "POST"; conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json")
-            if (key(c).isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer " + key(c))
-            conn.outputStream.use { it.write(req.toString().toByteArray()) }
-            if (conn.responseCode !in 200..299) return null
-            cleanLooks(JSONObject(conn.inputStream.bufferedReader().readText()).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", ""))
-        } catch (e: Exception) { Log.w(TAG, "describe failed: ${e.message}"); null }
-    }
+    fun describePerson(c: Context, bmp: android.graphics.Bitmap): String? = askVision(c, bmp,
+        "Describe the person in this picture for a painter, as one line of short phrases separated by commas. Order: age group and sex, hair colour, length and style, eye colour, skin, " +
+            "marks on the face, then each piece of clothing with its colour. No background, no pose, no mood, no names. At most 35 words.", 90)?.let { cleanLooks(it) }
     fun cleanLooks(text: String): String? = text.substringAfterLast("</think>").replace(Regex("[\\n\\r*\"`]+"), " ").replace(Regex("^\\s*(sure|here|the person|description)[^:]{0,40}:\\s*", RegexOption.IGNORE_CASE), "")
         .replace(Regex("\\s+"), " ").trim().trimEnd('.', ',').split(' ').take(40).joinToString(" ").takeIf { it.length > 8 && it.contains(',') }
     fun parseLook(text: String): String? = listOf("photo", "painting", "anime", "pixel").map { it to text.lowercase().indexOf(it) }.filter { it.second >= 0 }.minByOrNull { it.second }?.first
 
     fun locate(c: Context, bmp: android.graphics.Bitmap, instruction: String, target: String, adding: String = ""): FloatArray? {
-        if (!enabled(c) || System.currentTimeMillis() < visionDownUntil || busy() || !detect(c)) return null
         return try {
-            val data = pictureData(c, bmp)
             // 1.69: adding a thing is a different question. Asked "where is it", the model boxed the thing the new object
             // hangs on (a whole tree for "a lantern hanging from the tree"). So for an add it is asked for the spot, at object size.
             val ask = if (adding.isNotBlank())
@@ -338,26 +341,10 @@ object EaselHome {
                 " Find the one object or area that must be changed." +
                 " Reply with JSON only: {\"bbox_2d\":[x1,y1,x2,y2],\"label\":\"name\"}." +
                 " Coordinates are whole numbers from 0 to 1000, relative to the picture width and height. If it is not in the picture, reply {\"bbox_2d\":null}."
-            val content = JSONArray()
-                .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", data)))
-                .put(JSONObject().put("type", "text").put("text", ask))
-            val req = JSONObject().put("model", "vision").put("temperature", 0.0).put("max_tokens", 120).put("stream", false)
-                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
-            val conn = URL(visionUrl(c) + "/v1/chat/completions").openConnection() as HttpURLConnection
-            conn.connectTimeout = 4000; conn.readTimeout = 90_000
-            conn.requestMethod = "POST"; conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json")
-            if (key(c).isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer " + key(c))
-            conn.outputStream.use { it.write(req.toString().toByteArray()) }
-            val code = conn.responseCode
-            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
-            if (code !in 200..299) { Log.w(TAG, "vision answered $code: ${body.take(200)}"); return null }
-            val text = JSONObject(body).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "")
-            Log.i(TAG, "vision: ${text.take(200)}")
+            val text = askVision(c, bmp, ask, 120) ?: return null
             val kk = visionSide(c).toFloat() / maxOf(bmp.width, bmp.height)   // the size the picture was sent at
             parseBox(text, if (kk < 1f) (bmp.width * kk).toInt() else bmp.width, if (kk < 1f) (bmp.height * kk).toInt() else bmp.height)
-        } catch (e: java.net.ConnectException) { visionDownUntil = System.currentTimeMillis() + 60_000; Log.i(TAG, "no vision model: ${e.message}"); null
-        } catch (e: java.net.SocketTimeoutException) { visionDownUntil = System.currentTimeMillis() + 60_000; markBusy(c); Log.i(TAG, "vision timeout: ${e.message}"); null
+                .also { if (it == null) lastVision += ", but it did not see the thing" }
         } catch (e: Exception) { Log.w(TAG, "vision failed: ${e.message}"); null }
     }
 

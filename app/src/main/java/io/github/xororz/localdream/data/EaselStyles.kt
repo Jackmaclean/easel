@@ -51,6 +51,16 @@ object EaselStyles {
     fun enhance(c: Context) = prefs(c).getBoolean(KEY_ENHANCE, false)
     fun setEnhance(c: Context, on: Boolean) = prefs(c).edit().putBoolean(KEY_ENHANCE, on).apply()
 
+    /**
+     * 2.34: a style for painting only a PART of a picture (an edit, a face): only the words that name the look ("digital painting"). Its other
+     * words ("full body", "large wings", "icon of"), its LoRAs and its negative are for whole pictures and would spoil a small area.
+     */
+    fun partOf(style: JSONObject?): JSONObject? {
+        if (style == null) return null
+        val look = io.github.xororz.localdream.service.EaselStoryEngine.lookPhrases(style.optString("prefix")).take(2).joinToString(", ")
+        return JSONObject().put("prefix", look)
+    }
+
     /** prefix + prompt + suffix, without doubled commas. */
     fun wrap(prompt: String, style: JSONObject?): String {
         if (style == null) return prompt

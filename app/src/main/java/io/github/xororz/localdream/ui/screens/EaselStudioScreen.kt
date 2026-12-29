@@ -116,6 +116,8 @@ import kotlin.math.roundToInt
 enum class EaselMode { CREATE, EDIT, VIDEO }
 
 object EaselStudioFlags {
+    /** 2.34: true while an edit (not a new picture) is painted. */
+    @Volatile var repairPass = false
     @Volatile var switching = false
     /** Set by the Stop button; ends the current pass and the rest of a batch. */
     val stopped = kotlinx.coroutines.flow.MutableStateFlow(false)
@@ -202,7 +204,8 @@ private val SCHEDULERS = listOf("dpm_karras", "dpm", "euler_a", "euler", "dpm_sd
 
 /** Easel studio: one model, big canvas, big prompt editor. */
 /** 2.5: an edit with no words paints what fits the area. It never uses the Create prompt (a battleship arm). */
-private const val EDIT_FILL = "natural continuation of the surrounding area, same lighting, seamless, photo"
+// 2.34: no "photo" (it turned drawings into photos) and no "seamless" (Auto read it as "a texture" and added the ground-texture LoRA)
+private const val EDIT_FILL = "natural continuation of the surrounding area, same light, same style"
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -339,6 +342,7 @@ fun EaselStudioScreen(
     // 1.72: on SDXL, "Automatic" picks the model and LoRA for each edit (see chooseForEdit)
     var editPick by remember { mutableStateOf<io.github.xororz.localdream.data.EaselCards.EditPick?>(null) }
     val lookCache = remember { HashMap<Int, String>() }
+    var homeSaid by remember { mutableStateOf("") }   // 2.34: what the home server did for this edit, shown with the selection
     // 1.76: a picture made here keeps the model that made it. Only a photo opened from the phone gets a model by its look.
     var pictureForeign by remember { mutableStateOf(false) }
     /** The repair model: the user's pick, else the inpainting model whose name best matches this model. */
@@ -468,8 +472,12 @@ fun EaselStudioScreen(
                 putExtra("negative_prompt", neg ?: negative)
                 val useFast = fast && hasLcm
                 val ep = editPick?.takeIf { io.github.xororz.localdream.service.EaselEdit.loraOverride != null }
-                putExtra("steps", if (useFast) 6 else ep?.steps ?: steps)
-                putExtra("cfg", if (useFast) 1.5f else ep?.cfg ?: cfg)
+                // 2.34: an edit on a normal model (25 steps, CFG 5 = about 20 minutes) is painted in 8 steps with the speed LoRA (added by EaselTune)
+                val eSteps = ep?.steps ?: steps
+                val quick = !useFast && isXl && EaselStudioFlags.repairPass && eSteps > 12 && io.github.xororz.localdream.data.EaselFlags.speedLora &&
+                    !io.github.xororz.localdream.data.EaselCards.isSpeed(engineModelId) && io.github.xororz.localdream.service.EaselTune.speedLora(context) != null
+                putExtra("steps", if (useFast) 6 else if (quick) 8 else eSteps)
+                putExtra("cfg", if (useFast) 1.5f else if (quick) 1f else ep?.cfg ?: cfg)
                 if (useFast) putExtra("fast", true)
                 seed?.let { putExtra("seed", it) }
                 putExtra("width", cs.w)
@@ -478,7 +486,7 @@ fun EaselStudioScreen(
                 putExtra("effective_height", cs.h)
                 putExtra("denoise_strength", str)
                 putExtra("use_opencl", gpu)
-                putExtra("scheduler", if (useFast) "lcm" else ep?.scheduler ?: scheduler)
+                putExtra("scheduler", if (useFast || quick) "lcm" else ep?.scheduler ?: scheduler)
                 putExtra("backend_host", BackgroundGenerationService.LOCAL_BACKEND_HOST)
                 putExtra("live_preview", true)
                 if (src != null) putExtra("has_image", true)
@@ -598,7 +606,7 @@ fun EaselStudioScreen(
         val models = repo.models.filter { it.isDownloaded && it.runOnCpu && !EaselModels.isInpaint(context, it.id) && it.id !in EaselModels.hidden(context) &&
             runCatching { EaselModels.isSdxl(context, it.id) }.getOrDefault(false) }.map { it.id to it.name }
         val loras = LoraLibrary.list(context).filter { runCatching { LoraLibrary.isSdxl(context, it) }.getOrDefault(false) }.map { it.nameWithoutExtension }
-        val pl = io.github.xororz.localdream.data.EaselCards.planEdit(context, text.ifBlank { EDIT_FILL }, if (pictureForeign) lookCache[key] else null, models, modelId, loras, steps, cfg, scheduler) ?: return
+        val pl = io.github.xororz.localdream.data.EaselCards.planEdit(context, text, if (pictureForeign) lookCache[key] else null, models, modelId, loras, steps, cfg, scheduler) ?: return
         editPick = pl
         io.github.xororz.localdream.service.EaselEdit.loraOverride = pl.loras
         note = pl.why
@@ -622,7 +630,9 @@ fun EaselStudioScreen(
             prepareEngine(repair)
             // 2.33: an edit is painted in the look of the picture (drawn stays drawn), whatever words the tool uses
             val words = if (repair && src != null) io.github.xororz.localdream.service.EaselTune.editWords(text, if (pictureForeign) "" else prompt, if (pictureForeign) (result ?: source)?.let { lookCache[System.identityHashCode(it)] } else null) else text
-            runPassLocked(src, mask, str, words, seed, soft, neg, ctrl)
+            EaselStudioFlags.repairPass = repair && src != null
+            io.github.xororz.localdream.service.EaselTune.partPass = src != null && (soft || repair)
+            try { runPassLocked(src, mask, str, words, seed, soft, neg, ctrl) } finally { EaselStudioFlags.repairPass = false; io.github.xororz.localdream.service.EaselTune.partPass = false }
         }
     }
 
@@ -876,7 +886,21 @@ fun EaselStudioScreen(
         running = true; error = null; fixMsg = null; progress = 0f; preview = null
         note = "Painting \"${text.ifBlank { "the area" }.take(60)}\"…"
         editLaunch launch@{
-            chooseForEdit(base0, text)
+            // 2.34: marked, but no words: the home server says what is there, so the same thing is painted again, better. Before, only filler
+            // words went to the painter, and it painted anything.
+            var seenWords = ""
+            if (text.isBlank() && io.github.xororz.localdream.data.EaselHome.enabled(context)) {
+                note = "No words given. The home server is looking at the marked area…"
+                seenWords = withContext(Dispatchers.IO) { runCatching {
+                    val mb = T.maskBounds(mask) ?: return@runCatching ""
+                    val m1 = if (mask.width == base0.width) mb else android.graphics.Rect(mb.left * base0.width / mask.width, mb.top * base0.height / mask.height, mb.right * base0.width / mask.width, mb.bottom * base0.height / mask.height)
+                    val r0 = T.fixRegion(base0.width, base0.height, m1, 1f)
+                    io.github.xororz.localdream.data.EaselHome.describeArea(context, Bitmap.createBitmap(base0, r0.left, r0.top, r0.width(), r0.height())).orEmpty()
+                }.getOrDefault("") }
+                io.github.xororz.localdream.service.EaselTools.EditLog.add("marked area without words: " + seenWords.ifBlank { "home server gave none (${io.github.xororz.localdream.data.EaselHome.lastVision})" })
+            }
+            val said = text.ifBlank { seenWords }
+            chooseForEdit(base0, said)
             val pickWhy = editPick?.why
             prepareEngine(repair = true)
             withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
@@ -898,7 +922,7 @@ fun EaselStudioScreen(
             } else null
             // the body part by name, so the model paints a forearm and not a lump of skin
             val part = if (skinFix && bodyKp != null) T.maskBounds(mask)?.let { io.github.xororz.localdream.data.EaselPose.limbAt(bodyKp, it.exactCenterX(), it.exactCenterY()) }.orEmpty() else ""
-            @Suppress("NAME_SHADOWING") val text = if (part.isNotEmpty() && !text.contains(part.substringBefore(" "))) "bare $part, slim natural human $part, realistic anatomy, $text, photo" else text
+            @Suppress("NAME_SHADOWING") val text = if (part.isNotEmpty() && !said.contains(part.substringBefore(" "))) "bare $part, slim natural human $part, realistic anatomy, $said, photo" else said
             val job = withContext(Dispatchers.Default) {
                 val b0 = T.maskBounds(mask) ?: return@withContext null
                 // skin on a limb: a wider view (the joints at both ends), so the model sees what the limb joins
@@ -1579,7 +1603,7 @@ fun EaselStudioScreen(
             }
             if (any) hand = bmp(hm)
         } }
-        note = "Selected the ${e.label} (red)" + (if (longer || bigger) ", grown for the new size" else "") + (if (hand != null) ", with the hand holding it" else "") + ". Check it, then paint."
+        note = "Selected the ${e.label} (red)" + (if (longer || bigger) ", grown for the new size" else "") + (if (hand != null) ", with the hand holding it" else "") + ". Check it, then paint." + (if (homeSaid.isNotEmpty()) "\n$homeSaid." else "")
         wordPlan = WordPlan(img, e, finalMask, e.newText, under, hand)
     }
     /** Paints a confirmed word edit. */
@@ -1627,7 +1651,8 @@ fun EaselStudioScreen(
     }
     fun doWords(img: Bitmap, raw: String, paint: String? = null, askHome: Boolean = true) {
         if (running || wordsBusy) return
-        if (paint.isNullOrBlank() && askHome && doIntent(img, raw)) return
+        if (askHome) homeSaid = ""
+        if (paint.isNullOrBlank() && askHome && doIntent(img, raw)) { io.github.xororz.localdream.service.EaselTools.EditLog.add("\"${raw.take(80)}\" -> a ready tool on the phone did this; the home server was not needed"); return }
         val W = io.github.xororz.localdream.data.EaselWords
         val T = io.github.xororz.localdream.service.EaselTools
         val e = W.parse(raw).let { if (!paint.isNullOrBlank()) it.copy(newText = paint) else it }
@@ -1647,8 +1672,11 @@ fun EaselStudioScreen(
                 }
                 val plan = withContext(Dispatchers.IO) { runCatching { io.github.xororz.localdream.service.EaselEdit.plan(context, raw) }.getOrNull() }
                     // the user said remove: the model may not change that into an edit (it gave "edit", paint "arm her")
+                    .also { p -> homeSaid = if (p?.byModel == true) "The home server read it" else "Read by the phone (home server: ${io.github.xororz.localdream.data.EaselLlm.lastBy})" }
                     ?.let { if (Regex("^\\s*(please\\s+)?(remove|erase|delete|get rid of|take out|take away)\\b", RegexOption.IGNORE_CASE).containsMatchIn(raw) && it.op != "remove") it.copy(op = "remove", paint = "") else it }
                 val vb = if (plan == null || plan.op == "style") null else { note = "The home server is looking for ${plan.target.ifBlank { "it" }}…"; visionBox(img, raw, plan.target) }
+                if (plan != null && plan.op != "style") homeSaid += if (vb != null) " and found ${plan.target.ifBlank { "it" }}" else ". It did not find it (${io.github.xororz.localdream.data.EaselHome.lastVision}), so the phone looks for it"
+                io.github.xororz.localdream.service.EaselTools.EditLog.add("\"${raw.take(80)}\" -> ${plan?.op} | find: ${plan?.target} | paint: ${plan?.paint} | wear: ${plan?.wear} | $homeSaid | picture helper: ${io.github.xororz.localdream.data.EaselHome.lastVision}")
                 if (vb != null && plan != null) {
                     val act = if (plan.op == "remove") io.github.xororz.localdream.data.EaselWords.Action.REMOVE else io.github.xororz.localdream.data.EaselWords.Action.REPAINT
                     // 1.81: the language model says if this is worn clothing and which part of the body the new clothing covers.
@@ -1657,7 +1685,7 @@ fun EaselStudioScreen(
                     val pbox = if (wearG != null) withContext(Dispatchers.IO) { io.github.xororz.localdream.service.EaselEdit.personBox(context, backendUrl, img, vb) } else null
                     applyWordEdit(img, e.copy(part = if (wearG != null) io.github.xororz.localdream.data.EaselWords.Part.CLOTHES else io.github.xororz.localdream.data.EaselWords.Part.WHOLE,
                         garment = wearG, action = act,
-                        newText = (if (!paint.isNullOrBlank()) paint else plan.paint.ifBlank { e.newText }), targetWord = plan.target.ifBlank { e.targetWord }), pbox ?: vb, plan.under)
+                        newText = (if (!paint.isNullOrBlank()) paint else plan.paint.ifBlank { e.newText }.ifBlank { if (plan.op == "remove") "" else raw.trim() }), targetWord = plan.target.ifBlank { e.targetWord }), pbox ?: vb, plan.under)
                 } else { wordsBusy = false; doWords(img, raw, paint, askHome = false) }
             }
             return
@@ -3227,7 +3255,7 @@ pictureForeign = true
             onDismissRequest = { showStyles = false },
             title = { Text("Style") },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {   // 2.34: long lists were cut off
                     (listOf<String?>(null) + names).forEach { n ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,

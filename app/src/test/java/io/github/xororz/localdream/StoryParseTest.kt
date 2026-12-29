@@ -387,3 +387,19 @@ class Groups233Test {
         val a = Array(17) { floatArrayOf(100f + it, 50f * it, 0.9f) }; eq(0f, T.bodyDrift(a, a)); eq(1f, T.bodyDrift(a, null))
         org.junit.Assert.assertTrue(T.bodyDrift(a, Array(17) { floatArrayOf(a[it][0] + (if (it < 8) 300f else 0f), a[it][1], 0.9f) }) > 0.34f) }
 }
+
+class EditFill234Test {
+    @org.junit.Test fun fillerWordsPickNoSubject() {
+        // the words Easel itself adds to an edit must never look like a subject, or a LoRA for that subject is added
+        org.junit.Assert.assertEquals(emptyMap<String, Int>(), io.github.xororz.localdream.data.EaselCards.read("natural continuation of the surrounding area, same light, same style"))
+        org.junit.Assert.assertEquals(emptyMap<String, Int>(), io.github.xororz.localdream.data.EaselCards.read("")) }
+}
+
+class StylePart234Test {
+    @org.junit.Test fun aPartGetsOnlyTheLook() {
+        val st = org.json.JSONObject().put("prefix", "dragon, fantasy illustration, digital painting").put("suffix", "full body, large wings").put("negative", "photo").put("loras", org.json.JSONArray().put(org.json.JSONObject().put("name", "western_dragons_xl")))
+        val p = io.github.xororz.localdream.data.EaselStyles.partOf(st)
+        val w = io.github.xororz.localdream.data.EaselStyles.wrap("green eyes", p)
+        org.junit.Assert.assertEquals("fantasy illustration, digital painting, green eyes", w)
+        org.junit.Assert.assertFalse(p!!.has("loras")); org.junit.Assert.assertNull(io.github.xororz.localdream.data.EaselStyles.partOf(null)) }
+}

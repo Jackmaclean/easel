@@ -93,6 +93,8 @@ object EaselPeople {
 
 /** 2.33: the same model rules for every painter: a normal model painted fast gets its speed LoRA, a drawn picture is held to its look. */
 object EaselTune {
+    /** 2.34: true while a part of a picture (an edit, a face) is painted, not a whole picture. */
+    @Volatile var partPass = false
     private val DRAWN_NEG = "photo, photorealistic, realistic skin, camera, film grain"
     private val PHOTO_NEG = "drawing, painting, cartoon, anime, illustration, 3d render"
 
