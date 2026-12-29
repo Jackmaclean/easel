@@ -1531,6 +1531,12 @@ fun EaselStudioScreen(
             io.github.xororz.localdream.data.EaselWords.Box(it[0] * img.width, it[1] * img.height, it[2] * img.width, it[3] * img.height, 1f, -1)
         }
     }
+    /** 2.35: the found box as a selection. */
+    fun boxMask(img: Bitmap, b: io.github.xororz.localdream.data.EaselWords.Box): Bitmap = Bitmap.createBitmap(img.width, img.height, Bitmap.Config.ARGB_8888).also { m ->
+        val r = minOf(b.x2 - b.x1, b.y2 - b.y1) * 0.18f
+        android.graphics.Canvas(m).apply { drawColor(android.graphics.Color.BLACK)
+            drawRoundRect(android.graphics.RectF(b.x1, b.y1, b.x2, b.y2), r, r, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE }) }
+    }
     suspend fun selectFor(img: Bitmap, e: io.github.xororz.localdream.data.EaselWords.Edit, box: io.github.xororz.localdream.data.EaselWords.Box): Bitmap? {
         val T = io.github.xororz.localdream.service.EaselTools
         return withContext(Dispatchers.IO) {
@@ -1569,7 +1575,12 @@ fun EaselStudioScreen(
             }.onFailure { error = "Select: ${it.message}" }.getOrNull()
         }
         wordsBusy = false
-        if (mask == null || T.maskBounds(mask) == null) { note = "I could not select the ${e.label}. Use Fix or remove and tap it."; return }
+        if (mask == null || T.maskBounds(mask) == null) {
+            io.github.xororz.localdream.service.EaselTools.EditLog.add("outline of the ${e.label} came out empty: brush screen opened with the found box")
+            fixMask = boxMask(img, box); fixPrefill = e.newText
+            fixMsg = "I found the ${e.label} but could not outline it well. A box around it is selected (red). Change it if needed, then Repaint or Remove."; note = fixMsg; fixing = true
+            return
+        }
         val M = io.github.xororz.localdream.data.EaselMaskOps
         val w = img.width; val h = img.height
         fun bools(b: Bitmap): BooleanArray { val bb = if (b.width == w && b.height == h) b else Bitmap.createScaledBitmap(b, w, h, true); val a = IntArray(w * h); bb.getPixels(a, 0, w, 0, 0, w, h); return BooleanArray(w * h) { (a[it] shr 16 and 255) > 127 } }
@@ -1825,7 +1836,14 @@ fun EaselStudioScreen(
             else {
             // clothing is never erased (that wipes the body under it): it is repainted, and Easel asks with what if it was not said
             val erase = st.tool == io.github.xororz.localdream.data.EaselDirector.Tool.REMOVE && e.garment == null && e.part == WPart.WHOLE
-            if (b != null) { foundBy = "home server"; e = e.copy(part = WPart.WHOLE, action = if (erase) WAction.REMOVE else WAction.REPAINT) }
+            if (b != null) {
+                foundBy = "home server"
+                // 2.35: clothes stay clothes: the area is the garment on that person (from the skeleton). Before, the server's box turned
+                // "her jacket" into the whole outline of the person.
+                val worn = e.garment != null && e.part == WPart.CLOTHES
+                if (worn) withContext(Dispatchers.IO) { runCatching { io.github.xororz.localdream.service.EaselEdit.personBox(context, backendUrl, img, b!!) }.getOrNull() }?.let { b = it }
+                e = e.copy(part = if (worn) WPart.CLOTHES else WPart.WHOLE, action = if (erase) WAction.REMOVE else WAction.REPAINT)
+            }
             }
         }
         if (b == null && e.classes.isNotEmpty()) {
@@ -1837,12 +1855,19 @@ fun EaselStudioScreen(
             wordsBusy = false; fixPrefill = e0.newText; fixMsg = "I can't find the ${e0.targetWord} by myself. Brush over it, then Repaint."; note = fixMsg; fixing = true
             dirOffBody = true; return true
         }
-        if (b == null) { wordsBusy = false; return false }
+        val said = if (foundBy == "home server") "The home server found the ${e.label}" else if (b != null) "The phone found the ${e.label}" + (if (io.github.xororz.localdream.data.EaselHome.enabled(context)) " (home server: ${io.github.xororz.localdream.data.EaselHome.lastVision})" else "") else "Not found"
+        io.github.xororz.localdream.service.EaselTools.EditLog.add("\"${st.clause.take(80)}\" -> ${st.tool} | paint: ${e.newText.ifBlank { st.text }.ifBlank { "(no words)" }} | area: ${e.part}${e.garment?.let { " $it" } ?: ""} | $said")
+        if (b == null) {
+            // 2.35: open the brush screen with your words in it, not only a message
+            wordsBusy = false; fixPrefill = e.newText.ifBlank { st.text }; fixMask = null
+            fixMsg = "I could not find the ${e.label}" + (if (io.github.xororz.localdream.data.EaselHome.enabled(context)) " (home server: ${io.github.xororz.localdream.data.EaselHome.lastVision})" else "") + ". Tap it or brush over it, then Repaint or Remove."
+            note = fixMsg; fixing = true; return true
+        }
         dirFoundBy = foundBy
         note = "Selecting the ${e.label}…"
-        val mask = selectFor(img, e, b)
+        // 2.35: what was found is never thrown away: when the outline fails, the found box itself is the area
+        val mask = selectFor(img, e, b!!) ?: boxMask(img, b!!).also { io.github.xororz.localdream.service.EaselTools.EditLog.add("outline of the ${e.label} came out empty: using the found box") }
         wordsBusy = false
-        if (mask == null) return false
         // what to paint: for clothing, add the body area so the model keeps the scale ("shorts" alone can come out giant)
         val paintText = e.newText.ifBlank { st.text }.let { t ->
             if (t.isBlank()) t else when (e.garment) {
@@ -1854,8 +1879,10 @@ fun EaselStudioScreen(
         }
         if (!(e.action == WAction.REMOVE && e.part == WPart.WHOLE) && paintText.isBlank()) {
             // nothing to paint in its place: do not repaint with an empty prompt; ask
-            wordsBusy = false; fixPrefill = ""; fixMsg = "What should be there instead of the ${e.label}? Type it, then Repaint."; note = fixMsg; fixing = true
-            return false
+            // 2.35: ... with the found area already selected. Before, the brush screen opened empty and the message said "I could not find it".
+            wordsBusy = false; fixPrefill = ""; fixMask = mask
+            fixMsg = "$said; it is selected (red). What should be there instead? Type it, then Repaint. You can also change the selection."; note = fixMsg; fixing = true
+            return true
         }
         if (e.action == WAction.REMOVE && e.part == WPart.WHOLE) doErase(img, mask)
         else if (e.classes.isEmpty() && e.part == WPart.WHOLE && paintText.endsWith("same pose") && e.newText.endsWith("same pose")) doErase(img, mask, paintText.removeSuffix(", same pose"))
@@ -1909,7 +1936,7 @@ fun EaselStudioScreen(
                     if (!directEdit(img!!, st)) { dirStatus = "I could not find what \"${st.clause}\" is about. Use Fix or remove and tap it."; break }
                     // "remove her cast, show her normal arm": the second part is already done by the first
                     if (dirOffBody) list.getOrNull(i + 1)?.let { nx -> if (nx.clause.lowercase().split(Regex("[^a-z]+")).any { it in io.github.xororz.localdream.data.EaselWords.BODY }) skipNext = true }
-                    if (fixing) break
+                    if (fixing) { dirStatus = fixMsg; break }
                     awaitIdle()
                 }
                 DTool.BACKGROUND -> { background(img!!, "new", 0, st.text); awaitIdle() }
