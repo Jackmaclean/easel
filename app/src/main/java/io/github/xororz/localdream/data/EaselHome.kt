@@ -314,6 +314,10 @@ object EaselHome {
         " photo = a real photograph or photorealistic render. painting = digital painting, illustration, concept art, 3D game art." +
         " anime = anime, manga or cartoon drawing. pixel = pixel art.", 8)?.let { parseLook(it) }
 
+    /** 2.34: a whole picture as painter's words without the art style (for Restyle: the style comes from the picked style). */
+    fun describeScene(c: Context, bmp: android.graphics.Bitmap): String? = askVision(c, bmp, "Describe what this picture shows for a painter, as one line of short phrases separated by commas: who or what is in it," +
+        " hair and clothes with colours, what they do, the place, the light. Do not name the art style or the camera. No sentences, no names. At most 35 words.", 90)?.let { cleanLooks(it) }
+
     /** 2.34: a marked area repainted without words: what is there, as picture words, so the repaint makes the same thing again, better. */
     fun describeArea(c: Context, crop: android.graphics.Bitmap): String? = askVision(c, crop, "This is a cut-out from a larger picture. Name what is in the MIDDLE of it for a painter, as one line of short phrases separated by commas:" +
         " the thing or body part, its colours and material, then the light. Describe it as it should look when it is painted correctly, with no faults. No sentences. At most 20 words.", 50)?.let { cleanLooks(it)?.split(' ')?.take(24)?.joinToString(" ") }

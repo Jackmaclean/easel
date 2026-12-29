@@ -2089,7 +2089,7 @@ fun EaselStudioScreen(
             val n = homePrefs.getInt("handoff_count", 1); homePrefs.edit().remove("handoff_count").apply()
             steps = prefs.getInt("steps", steps); cfg = prefs.getFloat("cfg", cfg); scheduler = prefs.getString("scheduler", scheduler) ?: scheduler
             faceFix = prefs.getBoolean("face_fix", faceFix); loraCount = LoraLibrary.selection(context).size
-            generate(n)
+            if (n > 0) generate(n)   // 2.34: 0 = only the style (and its model) was changed: nothing is painted until you press the button
             val pend = EaselShared.pendingDirector
             if (pend.isNotEmpty()) {
                 EaselShared.pendingDirector = emptyList()
@@ -2945,6 +2945,19 @@ pictureForeign = true
                         Text("Edit tools", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = SInk)
                         EaselToolGrid(listOf(
                             EaselTool("Edit with words", "\"make her dress red\", \"change it to pants\", \"remove the man\"", ok, editTool == "words") { editTool = if (editTool == "words") null else "words" },
+                            EaselTool("Restyle", "Repaint the whole picture in one of your styles", ok, editTool == "restyle") {
+                                editTool = "restyle"; source = result ?: source
+                                // an opened photo has no words of its own: the home server describes it, you can change the words
+                                val pic = result ?: source
+                                if (pictureForeign && pic != null && io.github.xororz.localdream.data.EaselHome.enabled(context)) {
+                                    note = "The home server is describing the picture…"
+                                    scope.launch {
+                                        val d = withContext(Dispatchers.IO) { runCatching { io.github.xororz.localdream.data.EaselHome.describeScene(context, pic) }.getOrNull() }
+                                        if (d != null) { prompt = d; note = "Described by the home server. Change the words if needed, pick a style, then press Restyle." }
+                                        else note = "Describe the picture in your own words (home server: ${io.github.xororz.localdream.data.EaselHome.lastVision}), pick a style, then press Restyle."
+                                    }
+                                } else note = "Pick a style, then press Restyle."
+                            },
                             EaselTool("Open a photo", "Edit a picture from your phone", !running) { picker.launch("image/*") },
                             EaselTool("Fix or remove", "Brush or tap a part, then repaint or remove it", ok) { fixMsg = null; fixPrefill = ""; fixing = true },
                             EaselTool("Fix face", "Repaint faces sharper, same person", ok) { result?.let { fixFaceTool(it) } },
@@ -3283,6 +3296,7 @@ pictureForeign = true
                                             .putString("prompt", prompt).putInt("steps", st.optInt("steps", steps)).putFloat("cfg", st.optDouble("cfg", cfg.toDouble()).toFloat())
                                             .putString("scheduler", st.optString("scheduler").ifBlank { scheduler }).putInt("size", si)
                                             .apply { st.optString("negative_base").takeIf { it.isNotBlank() }?.let { putString("negative", it) } }.apply()
+                                        homePrefs.edit().putInt("handoff_count", 0).apply()
                                         EaselHandoff.set(target, prompt)
                                         EaselCurrent.set(context, target)
                                     }
