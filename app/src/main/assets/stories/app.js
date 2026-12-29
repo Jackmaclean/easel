@@ -352,7 +352,8 @@ function mock(kind, id, p) {
       if (p.keep_shape) window.__evolve = p;
       if (p.scene_edit) window.__sceneEdit = p;
     } else if (kind === 'summarize') done({ summary: 'You took over the café and met Dylan.', memory: '- Dylan has a key' });
-    else if (kind === 'worldGen') done({ premise: p.idea + ' (expanded)', background: 'Long ago...', hero: 'Mara', look: 'old woman, grey braid', objective: 'Find the truth', skills: 'Wits = 6\nStrength = 3', track: 'Health = 10\nOil = 5', characters: 'Edda = young woman, red hair; assistant', events: 'When the lamp goes out -> a ship crashes', writing: 'Moody', style: 'dark' });
+    else if (kind === 'worldGen' && (window.__lastGen = p) && p.only) done({ [p.only]: 'New ' + p.only });
+    else if (kind === 'worldGen') done({ title: 'The Last Light', firstAction: 'Climb the tower', victory: 'The ships are safe', defeat: 'The lamp dies', premise: p.idea + ' (expanded)', background: 'Long ago...', hero: 'Mara', look: 'old woman, grey braid', objective: 'Find the truth', skills: 'Wits = 6\nStrength = 3', track: 'Health = 10\nOil = 5', characters: 'Edda = young woman, red hair; assistant', events: 'When the lamp goes out -> a ship crashes', writing: 'Moody', style: 'dark' });
     else if (kind === 'keysSave') done({ civitai: !!p.civitai });
     else if (kind === 'homePermission') done({ granted: true });
     else if (kind === 'homeTest') done({ ok: true, model: 'mock-30b', reply: 'Hello! I like slow-burn mystery.', ping_ms: 40, chat_ms: 3000 });
@@ -386,7 +387,8 @@ window.easelBack = () => {
     if (!$(m).classList.contains('hidden')) { $(m).classList.add('hidden'); return true; }
   }
   if ($('sheet').classList.contains('open')) { closeSheet(); return true; }
-  if ($('screen-editor').classList.contains('active')) { goHome(); return true; }
+  if ($('screen-maker').classList.contains('active')) { goHome('worlds'); return true; }
+  if ($('screen-editor').classList.contains('active')) { if (state.fromMaker) { state.fromMaker = false; openMaker(); } else goHome(); return true; }
   if ($('screen-chat').classList.contains('active')) { goHome('stories'); return true; }
   if (state.tab !== 'stories') { goHome('stories'); return true; }
   return false;
@@ -542,6 +544,7 @@ function modelSelect(sel, value) {
 const FIELDS = ['title', 'premise', 'hero', 'look', 'background', 'objective', 'firstAction', 'skills', 'track', 'characters', 'events', 'victory', 'victoryText', 'defeat', 'defeatText', 'writing', 'rules', 'extra', 'negative'];
 
 function openEditor(id, data) {
+  state.fromMaker = false;
   if (!data) state.importedExtra = null;
   let w = id ? findWorld(id) : defaults(Object.assign({ title: '' }, data || {}));
   state.editing = id && !isExample(id) ? id : null;
@@ -623,10 +626,181 @@ function saveEditor() {
   } else {
     state.worlds.push(Object.assign({ id: 'w' + uid(), seed: Math.floor(Math.random() * 2e9), model: '', emoji: '📖' }, d));
   }
+  if (state.fromMaker) makerClear();
   saveWorlds();
   state.seg = 'yours';
   goHome('worlds');
   toast('World saved');
+}
+
+// ------------------------------------------------------------------ 2.37 world maker: the easy way
+// Four short questions. Only the idea (or a genre) is needed; the story AI fills in the rest. Then every part can be
+// changed or written again on its own. The full editor stays for people who want every box.
+
+const GENRES = {
+  fantasy: ['🐉 Fantasy', 'Sword = 5\nMagic = 4\nCharm = 5', 'Health = 10\nGold = 10\nInventory = cloak, knife', '🐉'],
+  scifi: ['🚀 Sci-fi', 'Tech = 6\nPiloting = 5\nShooting = 4', 'Health = 10\nCredits = 50\nInventory = scanner', '🚀'],
+  mystery: ['🔍 Mystery', 'Observation = 7\nCharm = 5\nSneaking = 4', 'Clues = none\nTrust = 3', '🔍'],
+  horror: ['👻 Horror', 'Courage = 5\nRunning = 5\nObservation = 6', 'Health = 10\nFear = 0\nInventory = flashlight', '👻'],
+  romance: ['💗 Romance', 'Charm = 6\nHumor = 5\nHonesty = 5', 'Closeness = 0\nReputation = 5', '💗'],
+  adventure: ['🧭 Adventure', 'Climbing = 6\nFighting = 4\nWits = 6', 'Health = 10\nMoney = 20\nInventory = rope, map', '🧭'],
+  survival: ['🔥 Survival', 'Crafting = 5\nHunting = 5\nEndurance = 6', 'Health = 10\nFood = 3\nInventory = knife', '🔥'],
+  hero: ['⚡ Superhero', 'Power = 6\nFighting = 5\nStealth = 4', 'Health = 10\nFame = 0', '⚡'],
+  history: ['🏰 Historical', 'Riding = 5\nDiplomacy = 6\nFencing = 4', 'Health = 10\nHonor = 5\nCoins = 12', '🏰'],
+  modern: ['🏙 Modern life', 'Charm = 6\nWork = 5\nLuck = 4', 'Money = 100\nMood = good', '🏙'],
+};
+const MOODS = ['Cozy', 'Exciting', 'Dark', 'Funny', 'Romantic', 'Mysterious', 'Epic', 'Sad'];
+const IDEAS = ['A lighthouse keeper finds that every ship log ends on the same day: tomorrow.', 'I inherit an inn where each guest comes from a different century.',
+  'The last dragon hires me as its lawyer.', 'A mining crew on a frozen moon digs up a door.', 'I wake up as the villain of a story everyone else has read.',
+  'A small town votes every year on who gets to remember the truth.', 'I deliver letters between two kingdoms at war, and I have started to read them.', 'A traveling circus hides a school for thieves.',
+  'The sea went out one morning and did not come back.', 'I run a repair shop for broken magic items, and today one of them talks.'];
+const MAKER_PARTS = [['title', 'Title'], ['premise', 'The world'], ['hero', 'You'], ['background', 'What happened before'], ['objective', 'Your goal'], ['firstAction', 'How it starts'],
+  ['characters', 'People'], ['events', 'What can happen'], ['skills', 'Your skills (0 to 10)'], ['track', 'Things to keep count of'], ['victory', 'You win when'], ['defeat', 'You lose when'], ['writing', 'How it is written']];
+const emptyMaker = () => ({ genre: '', idea: '', hero: '', look: '', people: [], mood: [], style: '', world: null });
+const makerSave = () => store.set('es2-maker', state.maker);
+function makerClear() { state.maker = emptyMaker(); state.fromMaker = false; store.del('es2-maker'); }
+
+function openMaker() {
+  state.maker = Object.assign(emptyMaker(), state.maker || store.get('es2-maker', null) || {});
+  show('screen-maker'); renderMaker(); $('maker-body').scrollTop = 0;
+}
+function newWorldMenu() {
+  actionSheet('New world', [
+    { icon: '✨', label: ((state.maker || store.get('es2-maker', null) || {}).world) ? 'Open the world you just made' : 'Easy: a few questions, the AI does the rest', run: openMaker },
+    { icon: '📝', label: 'Full editor: fill in every box', run: () => openEditor(null) },
+    { icon: '📥', label: 'Bring in a world (paste or file)', run: importMenu },
+  ]);
+}
+
+function renderMaker() {
+  const m = state.maker, box = $('maker-body');
+  $('maker-heading').textContent = m.world ? 'Your new world' : 'Make a world';
+  if (m.world) return renderMakerWorld();
+  const chips = (name, items, on) => `<div class="chips">${items.map(([v, l]) => `<button type="button" class="chip${on(v) ? ' on' : ''}" data-mk="${name}" data-v="${esc(v)}">${esc(l)}</button>`).join('')}</div>`;
+  box.innerHTML = `
+    <section class="card"><h4><span class="mk-num">1</span>What is it about?</h4>
+      ${chips('genre', Object.entries(GENRES).map(([k, g]) => [k, g[0]]), v => m.genre === v)}
+      <textarea id="mk-idea" rows="4" style="margin-top:10px" placeholder="Your idea in your own words. One sentence is enough.">${esc(m.idea)}</textarea>
+      <button class="soft-btn" id="mk-dice">🎲 Give me an idea</button></section>
+    <section class="card"><h4><span class="mk-num">2</span>Who are you?</h4>
+      <p class="muted small">Leave this empty and the AI makes someone.</p>
+      <input type="text" id="mk-hero" maxlength="80" placeholder="Name" value="${esc(m.hero)}">
+      <textarea id="mk-look" rows="2" placeholder="Looks: age, hair, clothes">${esc(m.look)}</textarea></section>
+    <section class="card"><h4><span class="mk-num">3</span>Who else is there?</h4>
+      <p class="muted small">Optional. The AI adds more people if you name fewer than three.</p>
+      ${m.people.map((p, i) => `<div class="mk-person"><div><input type="text" data-pn="${i}" maxlength="60" placeholder="Name" value="${esc(p.name)}"><textarea data-pa="${i}" rows="2" placeholder="Looks, and who they are to you">${esc(p.about)}</textarea></div><button class="icon-btn" data-pdel="${i}">✕</button></div>`).join('')}
+      <button class="soft-btn" id="mk-add">+ Add a person</button></section>
+    <section class="card"><h4><span class="mk-num">4</span>How should it feel and look?</h4>
+      <label>Mood (pick any)</label>${chips('mood', MOODS.map(x => [x, x]), v => m.mood.includes(v))}
+      <label>Pictures</label>${chips('style', [['', 'AI chooses'], ...STYLES.filter(s => s[0] !== 'custom')], v => m.style === v)}</section>
+    <button class="pill-btn mk-big" id="mk-build" ${state.makerBusy ? 'disabled' : ''}>${state.makerBusy ? 'Building your world…' : '✨ Build my world'}</button>
+    <p id="mk-msg" class="muted small">${esc(state.makerMsg || '')}</p>`;
+  const bind = (id, f) => { $(id).oninput = () => { m[f] = $(id).value; makerSave(); }; };
+  bind('mk-idea', 'idea'); bind('mk-hero', 'hero'); bind('mk-look', 'look');
+  const redraw = () => { const y = box.scrollTop; makerSave(); renderMaker(); box.scrollTop = y; };
+  box.querySelectorAll('[data-mk]').forEach(b => { b.onclick = () => {
+    const k = b.dataset.mk, v = b.dataset.v;
+    if (k === 'mood') m.mood = m.mood.includes(v) ? m.mood.filter(x => x !== v) : [...m.mood, v]; else m[k] = k === 'genre' && m[k] === v ? '' : v;
+    redraw(); }; });
+  box.querySelectorAll('[data-pn]').forEach(e => { e.oninput = () => { m.people[+e.dataset.pn].name = e.value; makerSave(); }; });
+  box.querySelectorAll('[data-pa]').forEach(e => { e.oninput = () => { m.people[+e.dataset.pa].about = e.value; makerSave(); }; });
+  box.querySelectorAll('[data-pdel]').forEach(b => { b.onclick = () => { m.people.splice(+b.dataset.pdel, 1); redraw(); }; });
+  $('mk-add').onclick = () => { m.people.push({ name: '', about: '' }); redraw(); };
+  $('mk-dice').onclick = async () => {
+    if (m.idea.trim() && !IDEAS.includes(m.idea) && !await confirmBox('Replace what you wrote with a new idea?', 'Replace')) return;
+    m.idea = IDEAS.filter(x => x !== m.idea)[Math.floor(Math.random() * (IDEAS.length - 1))]; redraw(); };
+  $('mk-build').onclick = buildMakerWorld;
+}
+
+const makerPeople = m => m.people.filter(p => p.name.trim() || p.about.trim()).map((p, i) => ({ name: (p.name.trim() || 'Stranger ' + (i + 1)).replace(/=/g, ' '), about: p.about.trim().replace(/\s*\n\s*/g, ', ') }));
+const makerRequest = m => ({ title: '', idea: m.idea.trim(), genre: m.genre ? GENRES[m.genre][0].replace(/^\S+ /, '') : '', mood: m.mood.join(', '), hero: m.hero.trim(), look: m.look.trim(),
+  people: makerPeople(m).map(p => p.name + (p.about ? ' = ' + p.about : '')).join('\n'), llm: state.prefs.llm });
+
+// What the user wrote always wins over what the AI wrote. Works without any AI answer too (r = {}).
+function makerWorld(m, r) {
+  const g = GENRES[m.genre] || GENRES.adventure, idea = m.idea.trim(), gname = m.genre ? g[0].replace(/^\S+ /, '') : '';
+  const people = makerPeople(m), ai = String(r.characters || '').split('\n').filter(l => l.includes('='));
+  const nameOf = l => l.split('=')[0].trim().toLowerCase();
+  // the AI may add to a person, but what the user wrote about them is never lost
+  const LOOKS = /\b(hair|haired|eyes|beard|bald|tall|short|old|young|years?|man|woman|boy|girl|wear\w*|coat|dress|scales|fur|blond\w*|\d+)\b/i;
+  const lines = people.map(p => {
+    const l = ai.find(x => nameOf(x) === p.name.toLowerCase());
+    if (!l) return `${p.name} = ${p.about || 'a person in this story'}`;
+    const rest = l.slice(l.indexOf('=') + 1).trim(), words = p.about.toLowerCase().match(/[a-zà-ž]{4,}/g) || [];
+    if (!p.about || (words.length && words.every(x => rest.toLowerCase().includes(x)))) return l;
+    const [look, ...role] = rest.split(';').map(x => x.trim());
+    return LOOKS.test(p.about) ? `${p.name} = ${p.about}, ${look}${role.length ? '; ' + role.join('; ') : ''}` : `${p.name} = ${look}; ${[p.about, ...role].join('; ')}`;
+  });
+  ai.forEach(l => { if (lines.length < Math.max(3, people.length) && !lines.some(x => nameOf(x) === nameOf(l)) && nameOf(l) !== (m.hero.trim() || r.hero || '').toLowerCase()) lines.push(l); });
+  const words = idea.replace(/[.!?].*$/s, '').split(/\s+/).slice(0, 5).join(' ');
+  return defaults({
+    title: (r.title || words || gname + ' story').slice(0, 120), premise: r.premise || [gname && gname + ' story.', idea].filter(Boolean).join(' '),
+    background: r.background || '', objective: r.objective || '', firstAction: r.firstAction || '',
+    hero: m.hero.trim() || r.hero || 'you', look: m.look.trim() || r.look || '',
+    skills: r.skills || g[1], track: r.track || g[2], characters: lines.join('\n'), events: r.events || '', victory: r.victory || '', defeat: r.defeat || '',
+    writing: [m.mood.join(', '), r.writing].filter(Boolean).join('. '), style: m.style || r.style || 'painted', emoji: g[3],
+  });
+}
+
+async function buildMakerWorld() {
+  const m = state.maker; if (state.makerBusy) return;
+  if (!m.idea.trim() && !m.genre) { toast('Pick a genre or write an idea first'); return; }
+  if (!engineStatus().llm) {
+    m.world = makerWorld(m, {}); makerSave(); renderMaker();
+    toast('No story AI found: only your own words are used'); return;
+  }
+  state.makerBusy = true; state.makerMsg = 'The story AI is writing your world. This can take a few minutes. You can leave this screen; it keeps going.'; renderMaker();
+  try { m.world = makerWorld(m, await nativeCall('worldGen', makerRequest(m))); state.makerMsg = ''; if (!$('screen-maker').classList.contains('active')) toast('Your new world is ready. Tap + in Worlds'); }
+  catch (e) { state.makerMsg = 'It did not work: ' + e.message + ' Your answers are kept. Try again.'; }
+  state.makerBusy = false;
+  if (state.maker === m) { makerSave(); if ($('screen-maker').classList.contains('active')) { renderMaker(); if (m.world) $('maker-body').scrollTop = 0; } }
+}
+
+function renderMakerWorld() {
+  const m = state.maker, w = m.world, box = $('maker-body'), text = k => k === 'hero' ? [w.hero === 'you' ? '' : w.hero, w.look].filter(Boolean).join(': ') : w[k];
+  box.innerHTML = `<p class="muted small">Tap ✎ to change a part, or 🔄 to let the AI write only that part again.</p>` +
+    MAKER_PARTS.map(([k, l]) => `<div class="mk-part${state.makerPart === k ? ' busy' : ''}"><header><b>${esc(l)}</b><button data-ed="${k}" aria-label="Change">✎</button>${k === 'title' ? '' : `<button data-re="${k}" aria-label="Write again">🔄</button>`}</header><p>${esc(text(k)) || '<span class="muted">(empty)</span>'}</p></div>`).join('') +
+    `<section class="card"><label>Pictures</label><div id="mk-style" class="chips"></div></section>
+    <button class="pill-btn mk-big" id="mk-play">▶ Save and play</button>
+    <div class="mk-row"><button class="soft-btn" id="mk-save">Save</button><button class="ghost-btn" id="mk-full">All details</button><button class="ghost-btn" id="mk-again">‹ My answers</button></div>`;
+  chipRow('mk-style', STYLES.filter(s => s[0] !== 'custom'), w.style);
+  $('mk-style').addEventListener('click', () => { w.style = $('mk-style').dataset.value; makerSave(); });
+  box.querySelectorAll('[data-ed]').forEach(b => { b.onclick = async () => {
+    const k = b.dataset.ed, l = MAKER_PARTS.find(p => p[0] === k)[1];
+    if (k === 'hero') {
+      const n = await askText('Your name', w.hero === 'you' ? '' : w.hero); if (n == null) return;
+      const lk = await askText('Your looks: age, hair, clothes', w.look); w.hero = n.trim() || 'you'; if (lk != null) w.look = lk.trim();
+    } else {
+      const hint = { characters: ' (one per line: Name = looks; who they are)', skills: ' (one per line: Skill = number)', track: ' (one per line: Thing = value)', events: ' (one per line: When this -> then that)' }[k] || '';
+      const v = await askText(l + hint, w[k]); if (v == null) return; w[k] = v.trim();
+    }
+    makerSave(); makerRedraw(); }; });
+  box.querySelectorAll('[data-re]').forEach(b => { b.onclick = () => redoMakerPart(b.dataset.re); });
+  $('mk-again').onclick = async () => { if (!await confirmBox('Go back to your answers? This world is thrown away unless you save it first.', 'Go back')) return; m.world = null; makerSave(); renderMaker(); };
+  $('mk-save').onclick = () => { makerStore(); state.seg = 'yours'; goHome('worlds'); toast('World saved'); };
+  $('mk-play').onclick = () => { const id = makerStore(); state.seg = 'yours'; startGame(id); };
+  $('mk-full').onclick = () => { openEditor(null, clone(w)); state.fromMaker = true; };
+}
+function makerRedraw() { if (!$('screen-maker').classList.contains('active')) return; const y = $('maker-body').scrollTop; renderMaker(); $('maker-body').scrollTop = y; }
+
+async function redoMakerPart(k) {
+  const m = state.maker, w = m.world; if (state.makerPart) { toast('One part at a time, please'); return; }
+  if (!engineStatus().llm) { toast('The story AI is not available now'); return; }
+  state.makerPart = k; makerRedraw();
+  try {
+    const now = {}; MAKER_PARTS.forEach(([f]) => { if (f !== k) now[f] = w[f]; }); if (k !== 'hero') now.look = w.look;
+    const r = await nativeCall('worldGen', Object.assign(makerRequest(m), { only: k, now }));
+    if (k === 'hero') { if (r.hero) w.hero = r.hero; if (r.look) w.look = r.look; if (!r.hero && !r.look) throw new Error('the AI gave no answer for this part.'); }
+    else if (r[k]) w[k] = r[k]; else throw new Error('the AI gave no answer for this part.');
+    if (state.maker === m) makerSave();
+  } catch (e) { toast('It did not work: ' + e.message); }
+  state.makerPart = null; makerRedraw();
+}
+function makerStore() {
+  const w = clone(state.maker.world), id = 'w' + uid();
+  w.description = w.premise.slice(0, 150) + (w.premise.length > 150 ? '…' : '');
+  state.worlds.push(Object.assign(w, { id, seed: Math.floor(Math.random() * 2e9), model: '' }));
+  saveWorlds(); makerClear(); return id;
 }
 
 // ------------------------------------------------------------------ share / import worlds
@@ -2051,13 +2225,15 @@ function copyText(text) {
 document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('.nav-btn').forEach(b => { b.onclick = () => goHome(b.dataset.tab); });
   document.querySelectorAll('.seg-btn').forEach(b => { b.onclick = () => { state.seg = b.dataset.seg; renderWorlds(); }; });
-  $('fab').onclick = () => state.tab === 'stories' ? goHome('worlds') : openEditor(null);
+  $('fab').onclick = () => state.tab === 'stories' ? goHome('worlds') : newWorldMenu();
+  $('maker-back').onclick = () => goHome('worlds');
+  $('maker-clear').onclick = async () => { if (await confirmBox('Clear everything on this screen and start again?', 'Clear')) { makerClear(); renderMaker(); } };
   $('import-btn').onclick = importMenu;
   $('world-sheet').onclick = e => { if (e.target.id === 'world-sheet') $('world-sheet').classList.add('hidden'); };
   $('action-sheet').onclick = e => { if (e.target.id === 'action-sheet') $('action-sheet').classList.add('hidden'); };
   $('as-cancel').onclick = () => $('action-sheet').classList.add('hidden');
 
-  $('editor-back').onclick = () => goHome();
+  $('editor-back').onclick = () => window.easelBack();
   $('settings-btn').onclick = openSettings;
   $('settings-back').onclick = () => goHome();
   $('settings-save').onclick = saveSettings;

@@ -376,44 +376,82 @@ object EaselStoryEngine {
     }
 
     /** World Toolkit: fills in a world from a title and a short idea. */
-    fun worldGen(c: Context, req: JSONObject): JSONObject {
-        val sys = "You design worlds for an interactive story game. From the title and idea, write these lines, " +
-            "exactly in this form:\n" +
-            "SETTING: <3 to 5 sentences: genre, place, era, what is going on>\n" +
-            "BACKGROUND: <2 sentences: what happened before the story starts>\n" +
-            "HERO: <name of the player's character>\n" +
-            "LOOKS: <the hero's looks: age, gender, hair, clothes>\n" +
-            "GOAL: <the hero's goal>\n" +
-            "SKILLS: <3 skills with values 0-10, like Fighting=4; Charm=7; Magic=2>\n" +
-            "TRACK: <2 or 3 things to track with start values, like Health=10; Gold=5>\n" +
-            "CHARACTER: <Name> = <looks and role>   (3 lines like this)\n" +
-            "EVENT: <When something happens -> what follows>   (2 lines like this)\n" +
-            "STYLE: <one line about the writing style>\n" +
-            "ART: painted or realistic or anime or comic or storybook or dark"
-        val user = "TITLE: ${req.optString("title")}\nIDEA: ${req.optString("idea").take(1200)}"
-        val tier = "big"   // 1.94: the phone writes stories only with the big story AI (the user: never the small ones)
-        val raw = EaselLlm.chat(c, sys, user, maxTokens = 520, timeoutSec = limit(c, tier, 300), greedy = false,
-            sampling = JSONObject().put("temperature", 0.7).put("top_k", 30).put("penalty", 1.1), tier = tier)
-            ?: throw IllegalStateException("The story AI did not answer.")
-        val o = JSONObject()
-        val chars = JSONArray(); val events = JSONArray()
-        for (line0 in raw.lines()) {
-            val line = line0.trim().trim('*').trim()
-            val key = line.substringBefore(':').trim().uppercase()
-            val v = line.substringAfter(':', "").trim()
-            if (v.isEmpty()) continue
-            when (key) {
-                "SETTING" -> o.put("premise", v); "BACKGROUND" -> o.put("background", v)
-                "HERO" -> o.put("hero", v); "LOOKS" -> o.put("look", v); "GOAL" -> o.put("objective", v)
-                "SKILLS" -> o.put("skills", v.replace(";", "\n").replace(",", "\n"))
-                "TRACK" -> o.put("track", v.replace(";", "\n"))
-                "CHARACTER" -> chars.put(v); "EVENT" -> events.put(v)
-                "STYLE" -> o.put("writing", v)
-                "ART" -> STYLES.keys.firstOrNull { v.lowercase().contains(it) }?.let { o.put("style", it) }
-            }
+    /** The parts of a world: our field name, the word the AI writes in front of it, what it should be. One list for asking and for reading. */
+    private val WORLD_PARTS = listOf(
+        Triple("title", "TITLE", "<a short name for the world>"),
+        Triple("premise", "SETTING", "<3 to 5 sentences: genre, place, era, what is going on, what makes it special>"),
+        Triple("background", "BACKGROUND", "<2 sentences: what happened before the story starts>"),
+        Triple("hero", "HERO", "<name of the player's character>"),
+        Triple("look", "LOOKS", "<the hero's looks: age in years, gender, hair, clothes>"),
+        Triple("objective", "GOAL", "<the hero's goal>"),
+        Triple("firstAction", "START", "<one sentence: what the hero does in the first scene>"),
+        Triple("skills", "SKILLS", "<3 skills with values 0-10, like Fighting=4; Charm=7; Magic=2>"),
+        Triple("track", "TRACK", "<2 or 3 things to track with start values, like Health=10; Gold=5>"),
+        Triple("characters", "CHARACTER", "<Name> = <age, gender, hair, clothes>; <who they are and what they want>   (3 lines like this)"),
+        Triple("events", "EVENT", "<When something happens -> what follows>   (3 lines like this)"),
+        Triple("victory", "WIN", "<one sentence: when the player has won>"),
+        Triple("defeat", "LOSE", "<one sentence: when the player has lost>"),
+        Triple("writing", "STYLE", "<one line about the writing style>"),
+        Triple("style", "ART", "realistic or cinematic or anime or comic or digital or painted or storybook or watercolor or dark or cyberpunk or noir"))
+
+    /** 2.37: [WORLD_PARTS] back out of the AI's answer. Forgives numbering, stars, dashes, and an answer that goes on over several lines. */
+    fun readWorld(raw: String): JSONObject {
+        val got = LinkedHashMap<String, StringBuilder>()
+        val word = WORLD_PARTS.associate { it.second to it.first }
+        val head = Regex("^[\\s*#>\\-\\d.)]*(" + word.keys.joinToString("|") + ")S?\\s*\\d*\\s*[*]*\\s*:\\s*[*]*\\s*(.*)$", RegexOption.IGNORE_CASE)
+        var at: String? = null
+        for (l0 in raw.substringAfterLast("</think>").lines()) {
+            val m = head.find(l0)
+            val text = (m?.groupValues?.get(2) ?: l0).trim().trim('*').trim()
+            if (m != null) at = word.entries.first { it.key.trimEnd('S') == m.groupValues[1].uppercase().trimEnd('S') }.value
+            val k = at ?: continue
+            if (text.isEmpty() || text == "---") continue
+            val many = k == "characters" || k == "events" || k == "skills" || k == "track"
+            // a line under CHARACTER: that is not "Name = ..." belongs to the line before it
+            val b = got.getOrPut(k) { StringBuilder() }
+            val item = text.trimStart('-', '•', ' ')
+            if (b.isNotEmpty()) b.append(if (many && (m != null || "=" in item || "->" in item)) "\n" else " ")
+            b.append(item)
         }
-        o.put("characters", (0 until chars.length()).joinToString("\n") { chars.getString(it) })
-        o.put("events", (0 until events.length()).joinToString("\n") { events.getString(it) })
+        val o = JSONObject()
+        for ((k, b) in got) {
+            var v = b.toString().trim()
+            when (k) {
+                "skills" -> v = v.replace(";", "\n").replace(",", "\n").lines().map { it.trim() }.filter { "=" in it }.joinToString("\n")
+                "track" -> v = v.replace(";", "\n").lines().map { it.trim() }.filter { "=" in it }.joinToString("\n")
+                "characters" -> v = v.lines().map { l -> if ("=" !in l && Regex("^[^:]{2,40}: ").containsMatchIn(l)) l.replaceFirst(":", " =") else l }.filter { "=" in it }.joinToString("\n")
+                "style" -> v = STYLES.keys.filter { it in v.lowercase() }.minByOrNull { v.lowercase().indexOf(it) } ?: ""
+                "title", "hero" -> v = v.trim('"', '“', '”', '.').take(120)
+            }
+            if (v.isNotEmpty()) o.put(k, v)
+        }
+        return o
+    }
+
+    /**
+     * A world from an idea. Optional: genre, mood, hero, look, people ("Name = about" lines) = kept as the user wrote them.
+     * only = write just this part again, to fit the world in [now].
+     */
+    fun worldGen(c: Context, req: JSONObject): JSONObject {
+        val only = req.optString("only"); val now = req.optJSONObject("now")
+        val parts = WORLD_PARTS.filter { only.isEmpty() || it.first == only || (only == "hero" && it.first == "look") }
+        require(parts.isNotEmpty()) { "Unknown part" }
+        val sys = "You design worlds for an interactive story game. " +
+            (if (only.isEmpty()) "Use everything the user gives you and keep their names and facts exactly. Invent the rest so it all fits together. " else "The world below exists already. Write only the part asked for: new, different from before, and fitting the rest. ") +
+            "Be specific: real names, places and problems, no empty phrases. Write these lines, exactly in this form, and nothing else:\n" + parts.joinToString("\n") { "${it.second}: ${it.third}" }
+        val user = StringBuilder()
+        fun line(k: String, v: String) { if (v.isNotBlank()) user.append(k).append(": ").append(v.trim()).append('\n') }
+        line("TITLE", req.optString("title")); line("IDEA", req.optString("idea").take(1500)); line("GENRE", req.optString("genre")); line("MOOD", req.optString("mood"))
+        if (only.isEmpty()) {
+            line("THE HERO IS CALLED", req.optString("hero")); line("THE HERO LOOKS LIKE", req.optString("look"))
+            req.optString("people").takeIf { it.isNotBlank() }?.let { user.append("PEOPLE WHO MUST BE IN IT (add what is missing about them):\n").append(it.take(1500)).append('\n') }
+        } else if (now != null) { user.append("\nTHE WORLD:\n"); for (p in WORLD_PARTS) line(p.second, now.optString(p.first).take(900)) }
+        val tier = "big"   // 1.94: the phone writes stories only with the big story AI (the user: never the small ones)
+        val raw = EaselLlm.chat(c, sys, user.toString(), maxTokens = if (only.isEmpty()) 900 else 260, timeoutSec = limit(c, tier, if (only.isEmpty()) 480 else 240), greedy = false,
+            sampling = JSONObject().put("temperature", if (only.isEmpty()) 0.7 else 0.9).put("top_k", 30).put("penalty", 1.1), tier = tier)
+            ?: throw IllegalStateException("The story AI did not answer.")
+        val o = readWorld(raw)
+        if (o.length() == 0) throw IllegalStateException("The story AI answered in a form Easel could not read.")
         return o
     }
 

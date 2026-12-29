@@ -325,3 +325,16 @@ img.live-prev { position: absolute; inset: 0; width: 100%; height: 100%; object-
 
 /* 2.33: the character buttons wrap (the approve button ran off the sheet) */
 .person .acts { flex-wrap: wrap; }
+
+/* 2.37 world maker */
+.mk-num { display: inline-block; width: 24px; height: 24px; line-height: 24px; text-align: center; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font: 600 .85rem var(--sans); margin-right: 8px; }
+.mk-person { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 10px; }
+.mk-person > div { flex: 1; min-width: 0; }
+.mk-big { width: 100%; padding: 14px; font-size: 1.05rem; border-radius: 26px; margin-bottom: 10px; }
+.mk-part { background: var(--card); border-radius: 16px; padding: 12px 14px; margin-bottom: 10px; box-shadow: var(--shadow); }
+.mk-part header { display: flex; align-items: center; gap: 4px; }
+.mk-part header b { flex: 1; color: var(--muted); font-size: .82rem; }
+.mk-part header button { background: none; border: none; min-width: 40px; min-height: 36px; font-size: 1rem; color: var(--ink); }
+.mk-part p { margin: 4px 0 0; white-space: pre-wrap; }
+.mk-part.busy { opacity: .5; }
+.mk-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 20px; }

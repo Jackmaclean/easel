@@ -234,7 +234,7 @@ object EaselTools {
     fun segmentPerson(context: Context, backend: String, img: Bitmap, b: io.github.xororz.localdream.data.EaselWords.Box): Bitmap {
         val m1 = segmentBox(context, backend, img, b)
         val c1 = boxCoverage(m1, b)
-        if (c1 >= 0.45f) { EditLog.add("person outline: box only, covers ${"%.0f".format(c1 * 100)}% of the box (ok)"); return m1 }
+        if (c1 in 0.45f..0.9f) { EditLog.add("person outline: box only, covers ${"%.0f".format(c1 * 100)}% of the box (ok)"); return m1 }
         val P = io.github.xororz.localdream.data.EaselPose
         val pp = runCatching { P.find(context, backend, img) }.getOrNull().orEmpty().maxByOrNull { p ->
             val ix = maxOf(0f, minOf(p.box[2], b.x2) - maxOf(p.box[0], b.x1)); val iy = maxOf(0f, minOf(p.box[3], b.y2) - maxOf(p.box[1], b.y1)); ix * iy
@@ -253,12 +253,42 @@ object EaselTools {
             val cx = (b.x1 + b.x2) / 2; val bh = b.y2 - b.y1
             pts.add(Triple(cx, b.y1 + bh * 0.35f, 1)); pts.add(Triple(cx, b.y1 + bh * 0.6f, 1))
         }
+        // 2.37: with a skeleton, each try is measured against the body itself, not only against the box: how much of the body it covers and how
+        // much of it is somewhere else (a wall). If the best try still misses much of the body, the body's own shape is added.
+        val kp = pp?.kp; val W0 = img.width; val H0 = img.height
+        val B = io.github.xororz.localdream.data.EaselBody
+        if (kp != null && B.scale(kp) >= 8f) {
+            val body = pts.filter { it.third == 1 }
+            val tries = ArrayList<Pair<String, Bitmap>>(); tries.add("box" to m1)
+            fun score(m: Bitmap) = B.fit(maskBools(m, W0, H0), kp, W0, H0, b.y2)
+            fun add(n: String, p: List<Triple<Float, Float, Int>>) { runCatching { segment(context, backend, img, p) }.getOrNull()?.let { tries.add(n to it) } }
+            add("box + body points", pts)
+            if (tries.none { score(it.second)?.good == true } && body.isNotEmpty()) {
+                add("body points", body)
+                // "not this": just outside the reach of the body, left and right of the torso
+                val s = B.scale(kp); val cy = body.first().second; val cx = body.first().first
+                val off = listOf(cx - s * 1.5f, cx + s * 1.5f).filter { it > 4 && it < W0 - 4 }.map { Triple(it, cy, 0) }
+                if (off.isNotEmpty()) add("body points + background points", pts + off)
+            }
+            val (name, best) = tries.maxByOrNull { score(it.second)?.score ?: -9f }!!
+            val f = score(best)!!
+            val head = "person outline: tried ${tries.size}, best is $name (covers ${"%.0f".format(f.inside * 100)}% of the body, ${"%.0f".format(f.spill * 100)}% outside it)"
+            if (f.good) { EditLog.add(head); return best }
+            val m = maskBools(best, W0, H0); val shape = B.shape(kp, W0, H0)!!; val far = B.reach(kp, W0, H0, true, b.y2)!!
+            val cut = f.spill > 0.2f
+            EditLog.add("$head -> body shape added" + if (cut) ", parts far from the body removed" else "")
+            val s = B.scale(kp); val nose = kp[0]
+            return boolsMask(BooleanArray(W0 * H0) { shape[it] || (m[it] && (!cut || far[it] || (nose[2] >= 0.3f && Math.hypot((it % W0 - nose[0]).toDouble(), (it / W0 - nose[1]).toDouble()) < s * 0.6))) }, W0, H0)
+        }
         val m2 = runCatching { segment(context, backend, img, pts) }.getOrNull() ?: return m1.also { EditLog.add("person outline: box only, covers ${"%.0f".format(c1 * 100)}% (second try failed)") }
         val c2 = boxCoverage(m2, b)
         val use2 = c2 > c1 && c2 <= 0.95f
         EditLog.add("person outline: box only ${"%.0f".format(c1 * 100)}%, with ${pts.size - 2} body points ${"%.0f".format(c2 * 100)}% -> using " + if (use2) "body points" else "box only")
         return if (use2) m2 else m1
     }
+
+    private fun maskBools(m: Bitmap, w: Int, h: Int): BooleanArray { val a = IntArray(w * h); (if (m.width == w && m.height == h) m else Bitmap.createScaledBitmap(m, w, h, true)).getPixels(a, 0, w, 0, 0, w, h); return BooleanArray(w * h) { (a[it] shr 16 and 255) > 127 } }
+    private fun boolsMask(m: BooleanArray, w: Int, h: Int): Bitmap = Bitmap.createBitmap(IntArray(w * h) { if (m[it]) Color.WHITE else Color.BLACK }, w, h, Bitmap.Config.ARGB_8888)
 
     /** Keeps only the part of [mask] that a word edit is about (clothes, hair, face). */
     fun partMask(mask: Bitmap, img: Bitmap, b: io.github.xororz.localdream.data.EaselWords.Box, part: io.github.xororz.localdream.data.EaselWords.Part): Bitmap {
@@ -384,12 +414,26 @@ object EaselTools {
         }
         for (y in 0 until h) for (x in gx1 until gx2) { val i = y * w + x; wide[i] = if (fy1 >= 0) y >= fy1 && y < fy2 else allow[i] }
         val seeds = pts.filter { it.third == 1 }.map { it.first.toInt() to it.second.toInt() }
-        val flood = io.github.xororz.localdream.data.EaselMaskOps.garmentFlood(img0, w, h, seeds, wide)
+        // 2.37: the fill also stops at the body. Before, only a rectangle stopped it, so a red dress ran on over a red wall.
+        val B = io.github.xororz.localdream.data.EaselBody
+        val bs = if (k != null && needsBody) B.scale(k) else 0f
+        var limit: io.github.xororz.localdream.data.EaselBody.Limit? = null
+        var bodyN = 0
+        if (k != null && bs >= 8f) {
+            val pb = BooleanArray(w * h) { (pp2[it] shr 16 and 255) > 127 }
+            val skirt = g == io.github.xororz.localdream.data.EaselWords.Garment.LOWER || g == io.github.xororz.localdream.data.EaselWords.Garment.FULL
+            val body = B.shape(k, w, h)!!; val reach = B.reach(k, w, h, skirt, b.y2)!!
+            val cloths = seeds.mapNotNull { io.github.xororz.localdream.data.EaselMaskOps.clothAt(img0, w, h, it.first, it.second) }
+            val l = B.clothesLimit(pb, B.fit(pb, k, w, h, b.y2)?.good == true, body, reach, wide, w, h, bs) { i -> cloths.any { c -> c(img0[i]) } }
+            limit = l
+            for (i in wide.indices) { if (body[i] && wide[i]) bodyN++; wide[i] = wide[i] && l.area[i] }
+        }
+        val flood = io.github.xororz.localdream.data.EaselMaskOps.garmentFlood(img0, w, h, seeds, wide, limit?.strict == true)
         val floodN = flood.count { it }
         var bandN = 0; for (i in 0 until w * h) if (allow[i] && (!inPersonNeeded || (pp2[i] shr 16 and 255) > 127)) bandN++
         if (floodN >= maxOf(200, bandN / 12)) {
             val samGood = sam != null && run { var hh = 0; var rr = 0; for (i in 0 until w * h) if (allow[i]) { rr++; if ((sp[i] shr 16 and 255) > 127) hh++ }; rr > 0 && hh >= rr / 2 }
-            val m = BooleanArray(w * h) { flood[it] || (samGood && allow[it] && (sp[it] shr 16 and 255) > 127 && !io.github.xororz.localdream.data.EaselMaskOps.skinLike(img0[it])) }
+            val m = BooleanArray(w * h) { flood[it] || (samGood && allow[it] && (limit == null || limit.area[it]) && (sp[it] shr 16 and 255) > 127 && !io.github.xororz.localdream.data.EaselMaskOps.skinLike(img0[it])) }
             val r = maxOf(2, (torso * 0.015f).toInt())
             var grown = io.github.xororz.localdream.data.EaselMaskOps.dilate(m, w, h, r)
             // 2.26: a bottom swap must not touch the top: where the grown edge overlaps the shirt hem, the model
@@ -406,7 +450,7 @@ object EaselTools {
                 }
             }
             val top = (0 until h).firstOrNull { y -> (0 until w).any { m[y * w + it] } } ?: 0
-            EditLog.add("clothes ${io.github.xororz.localdream.data.EaselWords.wearName(g).ifEmpty { "top" }}: found by colour from ${seeds.size} tap(s), ${floodN * 100 / maxOf(1, bandN)}% of the area, top edge y $top" +
+            EditLog.add("clothes ${io.github.xororz.localdream.data.EaselWords.wearName(g).ifEmpty { "top" }}: found by colour from ${seeds.size} tap(s), ${floodN * 100 / maxOf(1, bandN, bodyN)}% of the area, top edge y $top" + (limit?.let { ", " + it.why } ?: "") +
                 (if (samGood) " + outline tool" else "") + (if (fy1 >= 0) " (band rule started at y ${(if (g == io.github.xororz.localdream.data.EaselWords.Garment.LOWER) shY + torso * 0.78f else shY - torso * 0.15f).toInt()})" else ""))
             return tidyMask(Bitmap.createBitmap(IntArray(w * h) { if (grown[it]) Color.WHITE else Color.BLACK }, w, h, Bitmap.Config.ARGB_8888))
         }
