@@ -1,11 +1,11 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older that API 31
-   See https://developer.android.com/about/versions/12/backup-restore
--->
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 2.36: only settings, styles and cards. With the models included the backup was far over Android's 25 MB limit, so nothing was ever saved. -->
 <full-backup-content>
+    <include domain="sharedpref" path="."/>
+    <include domain="file" path="easel_cards.json"/>
+    <include domain="file" path="easel_subjects.json"/>
+    <include domain="file" path="easel_learn.json"/>
     <!-- Where models are kept is a fact about this device (ModelStorage). -->
     <exclude domain="sharedpref" path="model_storage.xml"/>
+    <exclude domain="sharedpref" path="easel_diag.xml"/>
 </full-backup-content>

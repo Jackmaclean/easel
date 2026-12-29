@@ -27,7 +27,7 @@ object EaselHome {
 
     @Volatile private var picked: String? = null
     @Volatile private var pickedAt = 0L
-    private fun forget() { picked = null; pickedAt = 0L }
+    fun forget() { picked = null; pickedAt = 0L }
 
     /** The address that answers right now: the last good one first, then the others. Any HTTP answer counts. */
     fun url(c: Context): String {

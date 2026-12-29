@@ -1,12 +1,13 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
--->
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 2.36: only settings, styles and cards (see backup_rules.xml). A move to a new phone may still take everything. -->
 <data-extraction-rules>
-    <!-- Where models are kept is a fact about this device (ModelStorage). -->
     <cloud-backup>
+        <include domain="sharedpref" path="."/>
+        <include domain="file" path="easel_cards.json"/>
+        <include domain="file" path="easel_subjects.json"/>
+        <include domain="file" path="easel_learn.json"/>
         <exclude domain="sharedpref" path="model_storage.xml"/>
+        <exclude domain="sharedpref" path="easel_diag.xml"/>
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="model_storage.xml"/>

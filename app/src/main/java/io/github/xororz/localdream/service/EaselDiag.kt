@@ -47,6 +47,7 @@ object EaselDiag {
         val am = c.getSystemService(ActivityManager::class.java) ?: return out
         runCatching {
             for (e in am.getHistoricalProcessExitReasons(c.packageName, 0, n)) {
+                if (e.timestamp <= c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("exits_after", 0L)) continue
                 val o = JSONObject()
                     .put("time", fmt.format(Date(e.timestamp)))
                     .put("process", e.processName)
@@ -67,6 +68,11 @@ object EaselDiag {
     }
 
     private fun logFile(c: Context) = File(c.filesDir, "engine_log_last.txt")
+
+    fun engineLogFile(c: Context) = logFile(c)
+    fun clearEngineExits(c: Context) { c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove("engine_exits").apply() }
+    /** Android keeps its own list and an app cannot delete it, so the old entries are only hidden. */
+    fun hideExitsUntilNow(c: Context) { c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong("exits_after", System.currentTimeMillis()).apply() }
 
     /** Writes the current engine log to disk (cheap; called at job start and on progress). */
     fun saveEngineLog(c: Context) {

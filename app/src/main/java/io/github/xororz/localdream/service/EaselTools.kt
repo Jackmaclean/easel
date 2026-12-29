@@ -211,6 +211,7 @@ object EaselTools {
             while (lines.size > 40) lines.removeFirst()
         }
         @Synchronized fun all(): List<String> = lines.toList()
+        @Synchronized fun clear() = lines.clear()
     }
 
     /** 2.20: share of the box that a mask covers. */

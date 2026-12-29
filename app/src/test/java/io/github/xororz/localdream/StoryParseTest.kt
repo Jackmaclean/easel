@@ -403,3 +403,17 @@ class StylePart234Test {
         org.junit.Assert.assertEquals("fantasy illustration, digital painting, green eyes", w)
         org.junit.Assert.assertFalse(p!!.has("loras")); org.junit.Assert.assertNull(io.github.xororz.localdream.data.EaselStyles.partOf(null)) }
 }
+
+class Manage236Test {
+    private val M = io.github.xororz.localdream.data.EaselManage
+    @org.junit.Test fun typedValuesKeepTheirType() {
+        org.junit.Assert.assertEquals(true, M.parse(false, "on")); org.junit.Assert.assertNull(M.parse(false, "maybe"))
+        org.junit.Assert.assertEquals(12, M.parse(3, " 12 ")); org.junit.Assert.assertNull(M.parse(3, "1.5")); org.junit.Assert.assertEquals(0.5f, M.parse(1f, "0,5"))
+        org.junit.Assert.assertEquals(setOf("a", "b"), M.parse(setOf("x"), "a\n\nb")); org.junit.Assert.assertEquals("hello", M.parse("old", "hello"))
+        org.junit.Assert.assertNull("broken JSON must not replace the styles", M.parse("{\"a\":1}", "{\"a\":")); org.junit.Assert.assertEquals("{}", M.parse("{\"a\":1}", "{}")) }
+    @org.junit.Test fun secretsAreHidden() { for (k in listOf("relay_token", "civitai", "server_key", "home_key")) org.junit.Assert.assertTrue(k, M.secret("easel_home", k)); org.junit.Assert.assertFalse(M.secret("easel_home", "watch_folder")) }
+    @org.junit.Test fun jsonFilesStayReadable() { org.junit.Assert.assertFalse(M.checkText(java.io.File("a.json"), "{oops")); org.junit.Assert.assertTrue(M.checkText(java.io.File("a.json"), "[1]")); org.junit.Assert.assertTrue(M.checkText(java.io.File("a.txt"), "{oops")) }
+    @org.junit.Test fun savedValuesComeBackAsTheyWere() {
+        for (v in listOf<Any>(true, 5, 7L, 0.5f, "text", setOf("a"))) { val t = when (v) { is Boolean -> "b"; is Int -> "i"; is Long -> "l"; is Float -> "f"; is Set<*> -> "s"; else -> "t" }
+            val o = org.json.JSONObject(org.json.JSONObject().put("t", t).put("v", if (v is Set<*>) org.json.JSONArray(v.toList()) else v).toString()); org.junit.Assert.assertEquals(v, M.fromTag(o.getString("t"), o)) } }
+}

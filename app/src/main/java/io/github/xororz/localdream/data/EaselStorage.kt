@@ -62,13 +62,16 @@ object EaselStorage {
             Group("ControlNets", "Guides for drawing from sketches and outlines.", controls),
             Group("Embeddings", "", emb),
             Group("Pictures", "Pictures saved to your Gallery are not in here.", pictures),
+            // 2.36: the part that was counted nowhere before, so the total here is the same as in Android's app info
+            Group("Easel itself", "Stories, the Gallery list, styles and settings. To clear parts of it, use Manage.",
+                listOf(Item("Stories, settings and lists", listOf("app_webview", "databases", "shared_prefs", "code_cache", "no_backup").sumOf { size(File(c.dataDir, it)) }, emptyList(), "Not deleted here")).filter { it.bytes > 0 }),
             Group("Leftovers", "Safe to clean: Easel makes these again when it needs them.", leftovers),
         ).filter { it.items.isNotEmpty() }
     }
 
     /** Total app data, so the screen can show what is not in a group. */
     fun appTotal(c: Context): Long {
-        val roots = mutableSetOf(c.filesDir, c.cacheDir, ModelStorage.root(c))
+        val roots = mutableSetOf(c.dataDir, ModelStorage.root(c))
         c.getExternalFilesDir(null)?.let { roots.add(it) }
         // filesDir may contain the models root (internal storage): count each file once
         return roots.flatMap { r -> r.walkTopDown().filter { it.isFile }.map { it.canonicalPath to it.length() }.toList() }

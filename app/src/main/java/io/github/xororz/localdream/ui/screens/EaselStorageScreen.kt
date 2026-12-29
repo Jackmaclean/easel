@@ -204,7 +204,7 @@ fun EaselStorageDialog(onClose: () -> Unit) {
                                         .filter { it.isNotBlank() }.joinToString(" · ")
                                     Text(sub, color = SSoft, fontSize = 12.sp)
                                 }
-                                Text(
+                                if (item.files.isNotEmpty()) Text(
                                     "Delete", color = SDanger, fontSize = 13.sp,
                                     modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { confirm = item }.padding(horizontal = 10.dp, vertical = 6.dp),
                                 )

@@ -67,6 +67,8 @@ class BackendService : Service() {
             if (line.startsWith("LoRA")) { loraTail.addLast(line.take(300)); while (loraTail.size > 24) loraTail.removeFirst() }
         }
         private val loraTail = ArrayDeque<String>()
+        fun clearLogs() = synchronized(logTail) { logTail.clear() }
+        fun clearLoraLog() = synchronized(logTail) { loraTail.clear() }
         fun loraLog(): List<String> = synchronized(logTail) { loraTail.toList() }
 
         private const val TAG = "BackendService"

@@ -518,6 +518,10 @@ private fun LibraryTab(navController: NavController, goCreate: () -> Unit) {
 
     var showMix by remember { mutableStateOf(false) }
     var showStorage by remember { mutableStateOf(false) }
+    var showManage by remember { mutableStateOf(false) }
+    // 2.36: a full phone stops Easel (and Android may ask to remove apps): say it early
+    val freeNow = remember(showStorage, showManage) { context.filesDir.usableSpace }
+    if (showManage) EaselManageDialog(onStorage = { showManage = false; showStorage = true }, onClose = { showManage = false; styles = EaselStyles.names(context); activeStyle = EaselStyles.active(context); scope.launch { repo.refreshAllModels() }; loras = LoraLibrary.list(context) })
     if (showStorage) EaselStorageDialog(onClose = { showStorage = false; scope.launch { repo.refreshAllModels() }; loras = LoraLibrary.list(context) })
     var cardTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     var cardTick by remember { mutableIntStateOf(0) }
@@ -557,8 +561,12 @@ private fun LibraryTab(navController: NavController, goCreate: () -> Unit) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Header("Models") {
+            OutlinedButton(onClick = { showManage = true }) { Text("Manage", color = Teal) }
+            Spacer(Modifier.width(6.dp))
             OutlinedButton(onClick = { showStorage = true }) { Text("Storage", color = Teal) }
         }
+        if (freeNow < 6_000_000_000L) Text("Only ${io.github.xororz.localdream.data.EaselStorage.mb(freeNow)} free on the phone. Easel needs about 6 GB free to add a model. Tap Storage to clean up.", color = Color(0xFFB3261E), fontSize = 13.sp,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp).clickable { showStorage = true })
         Row(
             modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
                 .background(Color(0xFFEEF2FB)).padding(4.dp),
