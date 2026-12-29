@@ -44,6 +44,8 @@ inline GenerationRequest parseGenerationRequest(const nlohmann::json &json,
   req.negative_prompt = json.value("negative_prompt", "");
   req.steps = json.value("steps", 20);
   req.cfg = json.value("cfg", 7.5f);
+  req.guide_steps = json.value("guide_steps", 0);   // Easel 2.32
+  req.guide_cfg = json.value("guide_cfg", 1.0f);
   req.scheduler_type = json.value("scheduler", "dpm");
   req.use_opencl = json.value("use_opencl", false);
   req.show_diffusion_process = json.value("show_diffusion_process", false);

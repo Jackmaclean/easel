@@ -320,3 +320,29 @@ class StoryStyleLoraFaceTest {
         org.junit.Assert.assertFalse(ph.contains("old")); org.junit.Assert.assertFalse(ph.contains("black hair"))
     }
 }
+
+class FaceFix232Test {
+    private val T = io.github.xororz.localdream.service.EaselTools
+    private fun head(cx: Float, cy: Float, e: Float, nose: Float = 0f) = Array(17) { floatArrayOf(0f, 0f, 0f) }.also {
+        it[0] = floatArrayOf(cx + nose * e, cy + 0.6f * e, 0.9f)
+        it[1] = floatArrayOf(cx + e / 2, cy, 0.9f); it[2] = floatArrayOf(cx - e / 2, cy, 0.9f)
+        it[3] = floatArrayOf(cx + 1.15f * e, cy + 0.1f * e, 0.8f); it[4] = floatArrayOf(cx - 1.15f * e, cy + 0.1f * e, 0.8f)
+    }
+    private fun near(a: Float, b: Float, d: Float) = org.junit.Assert.assertTrue("$a vs $b", Math.abs(a - b) <= d)
+    @org.junit.Test fun frontFace() { val f = T.faceFromPoints(head(500f, 120f, 30f))!!; near(f.eyes, 30f, 1.5f); near(f.cx, 500f, 1f); near(f.yaw!!, 0f, 0.05f); near(f.roll, 0f, 1f) }
+    @org.junit.Test fun backOfHeadIsNoFace() { val k = head(500f, 120f, 30f); k[0][2] = 0.05f; k[1][2] = 0.05f; k[2][2] = 0.05f; org.junit.Assert.assertNull(T.faceFromPoints(k)) }
+    @org.junit.Test fun profileKeepsItsSize() {   // one eye, one ear, nose
+        val k = head(500f, 120f, 30f); k[2][2] = 0f; k[4][2] = 0f; k[0] = floatArrayOf(475f, 138f, 0.9f); k[1] = floatArrayOf(484f, 120f, 0.9f); k[3] = floatArrayOf(524f, 125f, 0.8f)
+        val f = T.faceFromPoints(k)!!; near(f.eyes, 30f, 4f); org.junit.Assert.assertTrue(f.yaw!! > 0.3f) }
+    @org.junit.Test fun repaintThatMovesOrLosesTheFaceIsRefused() {
+        val a = T.faceFromPoints(head(512f, 480f, 190f))
+        org.junit.Assert.assertTrue(T.faceHeld(a, T.faceFromPoints(head(520f, 490f, 185f))))
+        org.junit.Assert.assertFalse(T.faceHeld(a, T.faceFromPoints(head(640f, 480f, 190f))))   // moved
+        org.junit.Assert.assertFalse(T.faceHeld(a, T.faceFromPoints(head(512f, 480f, 110f))))   // a small head squeezed in
+        org.junit.Assert.assertFalse(T.faceHeld(a, null)); org.junit.Assert.assertTrue(T.faceHeld(null, null)) }
+    @org.junit.Test fun speedLoraOnlyForNormalModelsAtFewSteps() {
+        val E = io.github.xororz.localdream.service.EaselStoryEngine
+        for (m in listOf("WaiIllustrious_XL", "JuggernautRagnarok_XL", "LomoXL_V2", "CyberRealistic_Pony_v18")) org.junit.Assert.assertTrue(m, E.needsSpeedLora(m, 6, 1f, false))
+        for (m in listOf("DreamShaperXL_Lightning", "RealVisXL_V5_Lightning", "PonyV6_Turbo_XL", "Lustify_Endgame_DMD2")) org.junit.Assert.assertFalse(m, E.needsSpeedLora(m, 8, 1f, false))
+        org.junit.Assert.assertFalse(E.needsSpeedLora("WaiIllustrious_XL", 25, 5f, false)); org.junit.Assert.assertFalse(E.needsSpeedLora("WaiIllustrious_XL", 8, 1f, true)) }
+}

@@ -62,6 +62,8 @@ struct GenerationRequest {
   std::string negative_prompt;
   int steps = 20;
   float cfg = 7.5f;
+  int guide_steps = 0;     // Easel 2.32: the first steps that use guide_cfg (with the negative prompt) instead of cfg
+  float guide_cfg = 1.0f;
   unsigned seed = 0;
   std::string scheduler_type = "dpm";
   bool use_opencl = false;
@@ -1258,7 +1260,8 @@ inline GenerationResult Pipeline::generate(
       xt::xarray<float> latents_scaled =
           scheduler->scale_model_input(latents, current_ts);
 
-      const bool skip_uncond = canSkipUncond() && (req.cfg == 1.0f);
+      const float step_cfg = (i - start_step) < req.guide_steps ? req.guide_cfg : req.cfg;
+      const bool skip_uncond = canSkipUncond() && (step_cfg == 1.0f);
 
       xt::xarray<float> noise_pred;
       if (unet_tiled) {
@@ -1291,7 +1294,7 @@ inline GenerationResult Pipeline::generate(
               xt::adapt(unet_out_latents, shape_batch2);
           xt::xarray<float> uncond = xt::view(noise_pred_batch, 0);
           xt::xarray<float> txt = xt::view(noise_pred_batch, 1);
-          noise_pred = xt::eval(uncond + req.cfg * (txt - uncond));
+          noise_pred = xt::eval(uncond + step_cfg * (txt - uncond));
         }
       }
 

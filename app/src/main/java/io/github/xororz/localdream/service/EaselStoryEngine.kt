@@ -48,7 +48,7 @@ object EaselStoryEngine {
         "realistic" to "photo, realistic, natural light, sharp focus, detailed skin",
         "cinematic" to "cinematic film still, dramatic lighting, shallow depth of field, color graded",
         "drawn" to "pencil and ink drawing, hand drawn, sketch lines, cross hatching",
-        "painted" to "digital painting, fantasy illustration, painterly, rich colors",
+        "painted" to "2d digital painting, fantasy book illustration, painterly, visible brush strokes, rich colors",
         "watercolor" to "watercolor painting, soft washes, paper texture, gentle colors",
         "storybook" to "storybook illustration, children's book art, soft colors, whimsical",
         "anime" to "anime, anime screencap, clean lines, vibrant colors",
@@ -65,9 +65,9 @@ object EaselStoryEngine {
         "colorful" to "colorful fantasy art, vibrant saturated colors, magical glow",
         "cyberpunk" to "cyberpunk art, neon lights, futuristic city, rain, high tech",
         "noir" to "noir ink drawing, black and white, heavy shadows, film noir",
-        "digital" to "digital illustration, clean shading, concept illustration",
+        "digital" to "2d digital illustration, hand-painted digital art, visible brush strokes, stylized, clean line art",
         "vector" to "vector art, flat shapes, clean outlines, minimal shading",
-        "concept" to "concept art, matte painting, cinematic composition, detailed environment",
+        "concept" to "2d concept art, painted illustration, visible brush strokes, detailed environment",
         "popart" to "pop art poster, halftone dots, bold primary colors, thick outlines",
         "lego" to "lego minifigure, lego bricks, toy photography, plastic",
         "voxel" to "minecraft style, voxel art, blocky cubes, pixelated textures",
@@ -78,8 +78,13 @@ object EaselStoryEngine {
         "realistic" to "drawing, painting, cartoon, anime, illustration, 3d render",
         "cinematic" to "drawing, cartoon, anime, illustration",
         "drawn" to "photo, realistic, 3d render, color photo",
-        "painted" to "photo, 3d render",
-        "watercolor" to "photo, 3d render, harsh lines",
+        "painted" to "photo, photorealistic, realistic skin, 3d render",
+        "digital" to "photo, photorealistic, realistic skin, camera, film grain, 3d render",
+        "concept" to "photo, photorealistic, realistic skin, camera, 3d render",
+        "dark" to "photo, photorealistic, 3d render",
+        "pulp" to "photo, photorealistic, 3d render",
+        "colorful" to "photo, photorealistic, 3d render",
+        "watercolor" to "photo, photorealistic, 3d render, harsh lines",
         "storybook" to "photo, realistic, gore",
         "anime" to "photo, realistic, 3d render",
         "comic" to "photo, realistic, 3d render",
@@ -578,12 +583,16 @@ object EaselStoryEngine {
         val fr = w.optJSONObject("framing")
         val framing = when {
             solo -> fr?.optString("solo", null) ?: FRAME_SOLO
+            looks.size >= 2 -> "two people together, " + (fr?.optString("group", null) ?: FRAME_GROUP)   // 2.32: say how many, else one is often left out
             looks.isNotEmpty() -> fr?.optString("group", null) ?: FRAME_GROUP
             else -> fr?.optString("scene", null) ?: FRAME_SCENE
         }
         return (if (looks.size >= 2) listOf(style, framing, scene, people, extra, w.optString("quality", QUALITY)) else listOf(style, framing, people, scene, extra, w.optString("quality", QUALITY)))
             .filter { it.isNotBlank() }.joinToString(", ")
     }
+
+    /** 2.32: true when the model is not a fast one but would be painted like one (few steps, CFG about 1) and no speed LoRA is in the set. */
+    fun needsSpeedLora(model: String, steps: Int, cfg: Float, speedLoraIn: Boolean) = !speedLoraIn && !EaselCards.isSpeed(model) && steps <= 12 && cfg <= 1.5f
 
     // ---- child safety, only for sexual pictures: children in normal scenes are fine
     private val EXPLICIT = Regex("\\b(nude|nudity|naked|nsfw|sex|sexy|sexual|topless|bottomless|nipples?|breasts?|boobs?|genitals?|penis|vagina|pussy|" +
@@ -764,6 +773,17 @@ object EaselStoryEngine {
                 cfg = set.optDouble("sdxl_cfg", 1.0).toFloat().coerceIn(1f, 12f)
                 sch = set.optString("sdxl_scheduler", "lcm").ifBlank { "lcm" }
             }
+            // 2.32: a normal (not fast) SDXL model at a few steps and CFG 1 gives a half-painted picture: grey, soft, melted faces.
+            // Its speed LoRA (DMD2) makes few steps work. Setting: speed_lora (on by default). Without the LoRA on the phone the
+            // model gets its card's own CFG and at least 14 steps: slower, but painted to the end.
+            val listed = (0 until loras.length()).any { EaselCards.isSpeed(loras.getJSONObject(it).optString("name")) }
+            if (needsSpeedLora(plan.modelId, steps, cfg, listed)) {
+                val speed = LoraLibrary.names(c).firstOrNull { it.lowercase().contains("dmd") && LoraLibrary.resolve(c, it)?.let { f -> LoraLibrary.isSdxl(c, f) } == true }
+                if (speed != null && set.optBoolean("speed_lora", true)) {
+                    loras.put(JSONObject().put("name", speed).put("weight", 1.0))
+                    steps = maxOf(steps, 8); cfg = 1f; sch = "lcm"
+                } else { steps = maxOf(steps, 14); cfg = if (plan.cfg > 1.5f) plan.cfg else 5f; sch = "dpm_karras" }
+            }
         }
         // keep_shape (a character picture being edited): the picture keeps its own shape, not the world's
         val keepShape = if (!req.optBoolean("keep_shape")) null else req.optString("init_file").takeIf { it.isNotBlank() }?.let { f ->
@@ -790,7 +810,7 @@ object EaselStoryEngine {
         if (eStyle != null) prompt = io.github.xororz.localdream.data.EaselStyles.wrap(prompt, eStyle)
         val (safePrompt, guard) = safety(prompt, set)
         prompt = clothed(safePrompt, set)
-        val negative = listOf(if (guard) (set.optString("safety_negative").takeIf { set.has("safety_negative") } ?: SAFETY_NEG) else "", baseNeg.take(600), styleNeg, w.optString("negative").take(300), eStyle?.optString("negative").orEmpty().take(300))
+        val negative = listOf(if (guard) (set.optString("safety_negative").takeIf { set.has("safety_negative") } ?: SAFETY_NEG) else "", styleNeg, baseNeg.take(600), w.optString("negative").take(300), eStyle?.optString("negative").orEmpty().take(300))
             .filter { it.isNotBlank() }.joinToString(", ")
         val started = System.currentTimeMillis()
         var peopleBoxes: List<List<Float>> = emptyList()
@@ -810,6 +830,11 @@ object EaselStoryEngine {
                 .put("denoise_strength", 0.55).put("output_format", "png").put("preview_format", "jpeg")
                 .put("show_diffusion_process", set.optBoolean("live_preview", true)).put("show_diffusion_stride", 1).put("seed", s)   // 2.1: live preview
                 .apply { loraReq?.let { put("loras", it) } }
+                // 2.32: fast models run at CFG 1, where the negative prompt ("photo, realistic") does nothing, so a drawn story drifted
+                // to a photo. The look is decided in the first steps: guide only those. Setting: style_guide_steps (0 = off).
+                .apply { if (isSdxl && cfg <= 1.01f && styleNeg.isNotBlank() && storyLookNow != Look.ANY) {
+                    val g = set.optInt("style_guide_steps", 2).coerceIn(0, 6)
+                    if (g > 0) put("guide_steps", g).put("guide_cfg", set.optDouble("style_guide", 2.0).coerceIn(1.0, 5.0)) } }
                 .apply { if (set.optBoolean("fast_decode", true)) put("fast_decode", true) }
                 .apply { if (set.optBoolean("fast_encode", true)) put("fast_encode", true) }   // 2.2
             // Same safety nets as Easel's Create screen: if the engine was restarting, wait for it and try once
@@ -831,6 +856,27 @@ object EaselStoryEngine {
                     progress("The GPU failed. Trying again on the CPU")
                     return generate(g.put("use_opencl", false), label, progress)
                 }
+            }
+            /**
+             * 2.32: repaints one face. The box is square and holds the whole head, and the pass is painted at the engine's own
+             * square size whatever the picture shape is. The result is used only when the face is still the same face in the
+             * same place; null = keep what was there.
+             */
+            suspend fun repaintFace(src: Bitmap, box: android.graphics.Rect, f: EaselTools.Face, strength: Double, ft: String, fn: String): Bitmap? {
+                val side = if (isSdxl) 1024 else 512
+                val cut = EaselTools.crop(src, box)
+                val up = if (box.width() >= side * 0.6f) null else withContext(Dispatchers.IO) { runCatching { EaselTools.upscale(c, backend, cut) }.getOrNull() }
+                val crop = Bitmap.createScaledBitmap(up ?: cut, side, side, true)
+                // a face needs the full-quality reader and writer: the quick ones smear eyes and teeth
+                val res = EaselTools.decodeB64(gen(request(ft, seed + 31).put("negative_prompt", fn).put("width", side).put("height", side)
+                    .put("image", EaselTools.pngB64(crop)).put("mask", EaselTools.pngB64(EaselTools.ovalMask(side, side, EaselTools.FACE_SOLID, EaselTools.FACE_EDGE)))
+                    .put("soft_inpaint", true).put("denoise_strength", strength).put("guide_steps", 0)
+                    .put("fast_encode", false).put("fast_decode", false), "Face").getString("image"))
+                val held = withContext(Dispatchers.IO) {
+                    EaselTools.faceHeld(EaselTools.faceSpots(c, backend, crop).firstOrNull(), EaselTools.faceSpots(c, backend, res).firstOrNull()) }
+                if (!held) return null
+                val n = EaselTools.facesKept
+                return EaselTools.pasteFace(src, res, box).takeIf { EaselTools.facesKept == n }
             }
             // Image to image: start from an earlier picture (same place, a redo with a strength, or the user's own picture)
             var preEdited: Bitmap? = null
@@ -1009,6 +1055,7 @@ object EaselStoryEngine {
                             val res = gen(request(pp, seed + 1 + i).put("width", 1024).put("height", 1024)
                                 .put("image", EaselTools.pngB64(crop)).put("mask", EaselTools.pngB64(m)).put("soft_inpaint", true)
                                 .apply { pose?.let { put("control_image", P.b64(it.image)).put("control_dir", it.dir).put("control_scale", it.scale.toDouble()) } }
+                                .apply { if (optInt("guide_steps", 0) > 1) put("guide_steps", 1) }   // a short pass: one guided step is enough
                                 .put("denoise_strength", set.optDouble("per_person_strength", 0.6).coerceIn(0.3, 0.9)), "Person")
                             img = EaselTools.pasteSoft(img, Bitmap.createScaledBitmap(EaselTools.decodeB64(res.getString("image")), side, side, true), r)
                         }
@@ -1030,44 +1077,34 @@ object EaselStoryEngine {
                     }
                 }
                 if (placed.isNotEmpty()) {
-                    val faces = EaselTools.findFaces(img, 6)
+                    val faces = withContext(Dispatchers.IO) { EaselTools.faceSpots(c, backend, img) }
                     val key0 = w.optString("style")
                     val ov0 = set.optJSONObject("styles")?.optJSONObject(key0) ?: w.optJSONObject("style_overrides")?.optJSONObject(key0)
                     val (ft, fn) = facePrompt(prompt, listOf(ov0?.optString("words")?.takeIf { ov0.has("words") } ?: STYLES[key0] ?: "", eStyle?.optString("prefix").orEmpty()).filter { it.isNotBlank() }.joinToString(", "), negative)
-                    val oval = EaselTools.ovalMask(width, height, 0.55f, 0.97f)
                     for ((who, pb) in placed.entries.take(2)) {
                         if (cancelled) break
                         val f = faces.filter { it.cx in pb.left..pb.right && it.cy in pb.top..(pb.top + pb.height() * 0.6f) }.maxByOrNull { it.eyes } ?: continue
-                        val box = EaselTools.faceBoxAspect(f, img.width, img.height)
-                        if (box.width() < 64) continue
+                        val box = EaselTools.faceBoxAspect(f, img.width, img.height, 1f)
+                        if (f.eyes < 14f) continue
                         val refFile = refs.optString(who)
                         val ref = refFile.takeIf { it.isNotBlank() }?.let { android.graphics.BitmapFactory.decodeFile(File(picsDir(c), File(it).name).absolutePath) }
                         if (ref == null) {
                             // no reference yet: keep this face (a little wider than the box) for the next pictures
-                            if (box.width() >= 96) runCatching {
-                                val fb = EaselTools.faceBox(f, img.width, img.height)
+                            if (f.eyes >= 26f && Math.abs(f.yaw ?: 1f) < 0.2f) runCatching {   // 2.32: only a clear face that looks at the camera, with the whole head
+                                val fb = box
                                 val fname = req.optString("file").replace(Regex("[^A-Za-z0-9_-]"), "_") + "_face_" + who.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".png"
                                 FileOutputStream(File(picsDir(c), fname)).use { EaselTools.crop(img, fb).compress(Bitmap.CompressFormat.PNG, 100, it) }
                                 faceRefsNew.put(who, fname)
                             }
                             continue
                         }
-                        // 2.28: a face turned away from the camera gets a ghost (the reference is frontal): keep the painted one
-                        val yaw = runCatching { headYaw(c, img, f) }.getOrNull()
-                        if (yaw != null && Math.abs(yaw) > 0.4f) { android.util.Log.i("EaselStory", "face lock skipped for $who: head turned (yaw ${"%.2f".format(yaw)})"); continue }
-                        val rf = EaselTools.findFaces(ref, 2).maxByOrNull { it.eyes } ?: continue
+                        val rf = withContext(Dispatchers.IO) { EaselTools.faceSpots(c, backend, ref) }.firstOrNull() ?: EaselTools.findFaces(ref, 2).maxByOrNull { it.eyes } ?: continue
+                        // 2.32: lined up by the eyes; heads that point another way keep the painted face
+                        val laid = EaselTools.alignFace(img, f, ref, rf)
+                        if (laid == null) { android.util.Log.i("EaselStory", "face lock skipped for $who: the heads do not match"); continue }
                         progress("Keeping " + (if (who == "hero") "your character's" else "$who's") + " face")
-                        // the reference face, cut to the same shape as the target box, put in with colours matched
-                        val rb = EaselTools.faceBoxAspect(rf, ref.width, ref.height)
-                        img = EaselTools.pasteFace(img, EaselTools.crop(ref, rb), box, guard = false)
-                        // light repaint so the face sits in the picture (light, edges, style)
-                        val cropB = EaselTools.crop(img, box)
-                        val up = Bitmap.createScaledBitmap(if (maxOf(cropB.width, cropB.height) >= width * 0.6f) cropB
-                            else runCatching { EaselTools.upscale(c, backend, cropB) }.getOrNull() ?: cropB, width, height, true)
-                        val fixed = EaselTools.decodeB64(gen(request(ft, seed).put("negative_prompt", fn).put("image", EaselTools.pngB64(up))
-                            .put("mask", EaselTools.pngB64(oval)).put("soft_inpaint", true)
-                            .put("denoise_strength", set.optDouble("face_lock_strength", 0.3).coerceIn(0.1, 0.7)), "Face").getString("image"))
-                        img = EaselTools.pasteFace(img, fixed, box)
+                        // light repaint so the face sits in the picture (light, edges, style). If the repaint loses the face, the painted picture stays as it was.
+                        img = repaintFace(laid, box, f, set.optDouble("face_lock_strength", 0.3).coerceIn(0.1, 0.7), ft, fn) ?: continue
                         lockedBoxes.add(box)
                     }
                 }
@@ -1082,28 +1119,19 @@ object EaselStoryEngine {
                 val ov = set.optJSONObject("styles")?.optJSONObject(key) ?: w.optJSONObject("style_overrides")?.optJSONObject(key)
                 val styleWords = ov?.optString("words")?.takeIf { ov.has("words") } ?: STYLES[key] ?: ""
                 val (ft, fn) = facePrompt(prompt, listOf(styleWords, eStyle?.optString("prefix").orEmpty()).filter { it.isNotBlank() }.joinToString(", "), negative)
-                fun sharp(c0: Bitmap): Bitmap {
-                    val up = if (maxOf(c0.width, c0.height) >= width * 0.6f) null
-                        else runCatching { EaselTools.upscale(c, backend, c0) }.getOrNull()
-                    return Bitmap.createScaledBitmap(up ?: c0, width, height, true)
-                }
-                val oval = EaselTools.ovalMask(width, height, 0.55f, 0.97f)
-                val boxes = EaselTools.findFaces(img).take(2).map { EaselTools.faceBoxAspect(it, img.width, img.height) }
-                    .filter { it.width() <= img.width * 0.7f }
-                    .ifEmpty { headBoxes(c, img, width, height) }
-                    .filter { !isSdxl || set.optBoolean("face_all", false) || it.width() <= img.width * 0.3f }
-                    .filter { b -> lockedBoxes.none { android.graphics.Rect.intersects(it, b) } }
-                    .let { if (isSdxl) it.take(1) else it }
-                for (box in boxes) {
+                // 2.32: small faces only (a near face is painted well already); "face_all" repaints every face. Up to 2 faces (4 with face_all).
+                val all = set.optBoolean("face_all", false)
+                val spots = withContext(Dispatchers.IO) { EaselTools.faceSpots(c, backend, img) }
+                    .filter { it.eyes >= 7f && it.eyes * EaselTools.FACE_BOX <= minOf(img.width, img.height) * 0.95f }
+                    .filter { !isSdxl || all || it.eyes <= img.width * 0.075f }
+                    .map { it to EaselTools.faceBoxAspect(it, img.width, img.height, 1f) }
+                    .filter { (_, b) -> lockedBoxes.none { android.graphics.Rect.intersects(it, b) } }
+                    .take(if (all) 4 else 2)
+                for ((f, box) in spots) {
                     if (cancelled) break
                     progress("Fixing a face")
-                    val crop = sharp(EaselTools.crop(img, box))
-                    val fixed2 = EaselTools.decodeB64(
-                        gen(request(ft, seed).put("negative_prompt", fn).put("image", EaselTools.pngB64(crop))
-                            .put("mask", EaselTools.pngB64(oval)).put("soft_inpaint", true)
-                            .put("denoise_strength", set.optDouble("face_denoise", 0.45)), "Face").getString("image"),
-                    )
-                    img = EaselTools.pasteFace(img, fixed2, box)
+                    val r = repaintFace(img, box, f, set.optDouble("face_denoise", 0.4).coerceIn(0.1, 0.8), ft, fn)
+                    if (r != null) img = r else editNote += " (face fix: the repaint changed the face, so the painted one was kept)"
                 }
             }
             // Character pictures the user added: put the cut-out where the painted character stands
@@ -1265,16 +1293,6 @@ object EaselStoryEngine {
     }
 
     /** Face-only prompt for the face fix: the picture's style, plus the face words from the scene prompt. */
-    /** 0 = looking at the camera, about +-0.5 = turned to the side: the nose's offset from the middle of the eyes, in eye distances. Null = unknown. */
-    private fun headYaw(c: Context, img: Bitmap, f: EaselTools.Face): Float? {
-        val p = io.github.xororz.localdream.data.EaselPose.find(c, backend, img)
-            .filter { f.cx in it.box[0]..it.box[2] && f.cy in it.box[1]..it.box[3] }.maxByOrNull { (it.box[2] - it.box[0]) * (it.box[3] - it.box[1]) } ?: return null
-        val n = p.kp[0]; val a = p.kp[1]; val b = p.kp[2]
-        if (n[2] < 0.3f || a[2] < 0.3f || b[2] < 0.3f) return null
-        val d = Math.abs(a[0] - b[0]); if (d < 4f) return null
-        return (n[0] - (a[0] + b[0]) / 2f) / d
-    }
-
     // 2.30: the face fix prompt is built from WHOLE phrases of the picture words, never from cut-out words
     // ("a 19 year old ... jet-black straight hair" used to become "old, pale, skin, black hair, curly hair").
     // A phrase is kept when it describes the person (face, hair, eyes, age, skin...) and does not describe clothes or the scene.
@@ -1294,7 +1312,7 @@ object EaselStoryEngine {
             .distinctBy { it.lowercase() }.take(4)
 
     private fun facePrompt(prompt: String, styleWords: String, negative: String): Pair<String, String> {
-        val text = (listOf(styleWords, "close-up portrait of a face").filter { it.isNotBlank() } + lookPhrases(prompt) + facePhrases(prompt) +
+        val text = (listOf(styleWords, "head and shoulders portrait").filter { it.isNotBlank() } + lookPhrases(prompt) + facePhrases(prompt) +
             listOf("detailed face", "sharp eyes", "sharp focus")).joinToString(", ")
         val neg = listOf(negative.trim().trimEnd(','), "body, torso, hands, fingers, extra face, two faces, deformed, blurry")
             .filter { it.isNotBlank() }.joinToString(", ")
@@ -1330,25 +1348,6 @@ object EaselStoryEngine {
         }
     }
     fun lookFits(story: Look, lora: Look) = story == Look.ANY || lora == Look.ANY || story == lora
-
-    /** When no face is found (often because it came out broken): the heads of the people the detector finds. */
-    private fun headBoxes(c: Context, img: Bitmap, width: Int, height: Int): List<android.graphics.Rect> {
-        val people = runCatching { EaselTools.detect(c, backend, img) }.getOrElse { emptyList() }
-            .filter { it.cls == 0 && (it.y2 - it.y1) > img.height * 0.25f }
-            .sortedByDescending { (it.x2 - it.x1) * (it.y2 - it.y1) }.take(2)
-        val aspect = height / width.toFloat()
-        return people.mapNotNull { p ->
-            val pw = p.x2 - p.x1; val ph = p.y2 - p.y1
-            val head = maxOf(pw * 0.45f, ph / 7f)
-            var bw = (head * 2.2f).toInt().coerceIn(64, img.width)
-            var bh = (bw * aspect).toInt()
-            if (bh > img.height) { bh = img.height; bw = (bh / aspect).toInt() }
-            if (bw > img.width * 0.75f) return@mapNotNull null
-            val cx = ((p.x1 + p.x2) / 2f).toInt(); val cy = (p.y1 + head * 0.6f).toInt()
-            val x0 = (cx - bw / 2).coerceIn(0, img.width - bw); val y0 = (cy - bh / 2).coerceIn(0, img.height - bh)
-            android.graphics.Rect(x0, y0, x0 + bw, y0 + bh)
-        }
-    }
 
     fun saveToGallery(c: Context, file: String): String? {
         val f = File(picsDir(c), File(file).name)

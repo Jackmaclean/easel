@@ -261,6 +261,9 @@
       <label class="check"><input type="checkbox" id="s-face"> Fix faces (small or far-away faces are repainted; adds about 4 minutes when it runs)</label>
       <label>Settings for a model whose card has none (or when the box above is off)</label>
       <div class="row2"><span>Steps</span><input type="number" id="s-sdxl-steps" min="1" max="40"><span>CFG</span><input type="number" id="s-sdxl-cfg" min="1" max="12" step="0.1"></div>
+      <label class="check"><input type="checkbox" id="s-speed-lora"> Speed LoRA for normal models: a model that is not fast (Wai, Juggernaut, Lomo) needs it to finish a picture in 8 steps. Off = 14 steps or more at the model's own CFG, about 4 times slower.</label>
+      <div class="row2"><span>Hold the style, steps</span><input type="number" id="s-style-steps" min="0" max="6" step="1"><span>Strength</span><input type="number" id="s-style-guide" min="1" max="5" step="0.1"></div>
+      <p class="muted">The first steps decide if the picture is drawn or a photo. In these steps the style's "avoid" words are used too. Each step adds about 30 s. 0 = off.</p>
       <label>Scheduler</label>
       <select id="s-sdxl-scheduler"></select>
     </section>

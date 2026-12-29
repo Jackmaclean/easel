@@ -822,7 +822,61 @@ object EaselTools {
 
     // ------------------------------------------------------------ faces
 
-    data class Face(val cx: Float, val cy: Float, val eyes: Float)
+    /** [eyes] = distance between the eyes as seen from the front. [roll] in degrees, [yaw] = nose offset in eye distances (null = not known). */
+    data class Face(val cx: Float, val cy: Float, val eyes: Float, val roll: Float = 0f, val yaw: Float? = null)
+
+    /**
+     * 2.32: one face from the pose finder's head points (nose, eyes, ears), or null when the head shows no face
+     * (a person seen from behind). Works for turned and tilted heads: the size is the largest of the eye, ear and
+     * nose-to-ear distances, each changed to the frontal eye distance. Android's own finder knows only frontal eyes and
+     * often measures them wrong or sees a face in leaves.
+     */
+    fun faceFromPoints(kp: Array<FloatArray>, minScore: Float = 0.45f): Face? {
+        fun ok(i: Int) = kp[i][2] >= minScore
+        fun d(a: Int, b: Int) = Math.hypot((kp[a][0] - kp[b][0]).toDouble(), (kp[a][1] - kp[b][1]).toDouble()).toFloat()
+        val twoEyes = ok(1) && ok(2)
+        if (!ok(0) || !(ok(1) || ok(2))) return null
+        var e = 0f
+        if (twoEyes) e = maxOf(e, d(1, 2))
+        if (ok(3) && ok(4)) e = maxOf(e, d(3, 4) / 2.3f)
+        for (i in 3..4) if (ok(i)) e = maxOf(e, d(0, i) / 1.7f)
+        if (e < 3f) return null
+        val seen = (0..4).filter { ok(it) }
+        val cx = (seen.minOf { kp[it][0] } + seen.maxOf { kp[it][0] }) / 2f
+        val eyeY = if (twoEyes) (kp[1][1] + kp[2][1]) / 2f else kp[if (ok(1)) 1 else 2][1]
+        if (!twoEyes) return Face(cx, eyeY, e, 0f, 1f)
+        // the person's left eye (point 1) is on the right side of the picture
+        val l = if (kp[1][0] <= kp[2][0]) 1 else 2; val r = 3 - l
+        val roll = Math.toDegrees(Math.atan2((kp[r][1] - kp[l][1]).toDouble(), (kp[r][0] - kp[l][0]).toDouble())).toFloat()
+        val ux = (kp[r][0] - kp[l][0]) / d(1, 2).coerceAtLeast(1f); val uy = (kp[r][1] - kp[l][1]) / d(1, 2).coerceAtLeast(1f)
+        val mx = (kp[1][0] + kp[2][0]) / 2f; val my = eyeY
+        return Face(if (seen.any { it >= 3 }) cx else mx, eyeY, e, roll, ((kp[0][0] - mx) * ux + (kp[0][1] - my) * uy) / e)
+    }
+
+    /** 2.32: the faces to repair. The pose finder decides; Android's finder is used only when the pose finder cannot run. Biggest first. */
+    fun faceSpots(c: Context, backend: String, img: Bitmap): List<Face> {
+        val people = runCatching { io.github.xororz.localdream.data.EaselPose.find(c, backend, img) }.getOrNull()
+            ?: return findFaces(img).sortedByDescending { it.eyes }
+        return people.mapNotNull { faceFromPoints(it.kp) }.sortedByDescending { it.eyes }
+    }
+
+    /** Part of the face box (short side) around the whole head: hair, chin and a little neck and background, so the model sees a head and not a cut-off piece. */
+    const val FACE_BOX = 5.4f
+    /** Solid and outer edge of the repaint oval in a face box: the face and hairline are inside, the box border is not touched. */
+    const val FACE_SOLID = 0.62f
+    const val FACE_EDGE = 0.93f
+
+    /**
+     * 2.32: is the repainted face still the same face in the same place? Checked with the pose finder on both crops:
+     * the eyes must stay where they were and keep their distance and tilt.
+     * True = keep it. When the finder saw no face before, there is nothing to compare (true).
+     */
+    fun faceHeld(before: Face?, after: Face?): Boolean {
+        if (before == null) return true
+        if (after == null) return false
+        val move = Math.hypot((before.cx - after.cx).toDouble(), (before.cy - after.cy).toDouble())
+        return move < before.eyes * 0.45 && after.eyes / before.eyes in 0.72f..1.38f && Math.abs(before.roll - after.roll) < 14f
+    }
 
     fun findFaces(bmp: Bitmap, max: Int = 4): List<Face> {
         val w = bmp.width and 1.inv()
@@ -856,13 +910,16 @@ object EaselTools {
     }
 
     /** Crop box around a face with the image's aspect ratio, clamped to the image. */
-    fun faceBoxAspect(f: Face, w: Int, h: Int): Rect {
-        var bw = (f.eyes * 3.6f).roundToInt().coerceAtLeast(48)
-        var bh = (bw * h / w.toFloat()).roundToInt()
-        if (bw > w) { bw = w; bh = (bw * h / w.toFloat()).roundToInt() }
-        if (bh > h) { bh = h; bw = (bh * w / h.toFloat()).roundToInt() }
+    fun faceBoxAspect(f: Face, w: Int, h: Int, aspect: Float = h / w.toFloat()): Rect {
+        // 2.32: the SHORT side holds the whole head. Before, the width was fixed and the height followed the picture
+        // shape, so on a wide picture the box cut off the chin and the forehead and the model squeezed a head into it.
+        val short = (f.eyes * FACE_BOX).coerceAtLeast(64f)
+        var bw = (if (aspect <= 1f) short / aspect else short).roundToInt()
+        var bh = (if (aspect <= 1f) short else short * aspect).roundToInt()
+        if (bw > w) { bw = w; bh = (bw * aspect).roundToInt().coerceAtMost(h) }
+        if (bh > h) { bh = h; bw = (bh / aspect).roundToInt().coerceAtMost(w) }
         val cx = f.cx.roundToInt()
-        val cy = (f.cy + f.eyes * 0.35f).roundToInt()
+        val cy = (f.cy + f.eyes * 0.15f).roundToInt()
         val x0 = (cx - bw / 2).coerceIn(0, w - bw)
         val y0 = (cy - bh / 2).coerceIn(0, h - bh)
         return Rect(x0, y0, x0 + bw, y0 + bh)
@@ -906,7 +963,8 @@ object EaselTools {
         val px = IntArray(w * h)
         val cx = (w - 1) / 2f; val cy = (h - 1) / 2f
         for (y in 0 until h) for (x in 0 until w) {
-            val dx = (x - cx) / (w / 2f); val dy = (y - cy) / (h / 2f)
+            val half = minOf(w, h) / 2f   // 2.32: round, never stretched by a wide box
+            val dx = (x - cx) / half; val dy = (y - cy) / half
             val d = Math.sqrt((dx * dx + dy * dy).toDouble()).toFloat()
             val t = ((edge - d) / (edge - solid)).coerceIn(0f, 1f)
             val v = (t * t * (3 - 2 * t) * 255).roundToInt()   // smooth step
@@ -940,9 +998,37 @@ object EaselTools {
     fun pasteFace(base: Bitmap, patch: Bitmap, box: Rect, guard: Boolean = true): Bitmap {
         val orig = Bitmap.createBitmap(base, box.left, box.top, box.width(), box.height())
         val sized = Bitmap.createScaledBitmap(patch, box.width(), box.height(), true)
-        if (guard && faceSameness(orig, sized) < 0.55) { facesKept++; return base }
+        if (guard) {
+            // compare the middle only: the border is never repainted and would hide a lost face
+            val mw = box.width() / 4; val mh = box.height() / 4
+            val mid = Rect(mw, mh, box.width() - mw, box.height() - mh)
+            if (faceSameness(crop(orig, mid), crop(sized, mid)) < 0.6) { facesKept++; return base }
+        }
         val matched = colorMatch(sized, orig, 0.85f)
-        return pasteMasked(base, matched, box, ovalMask(box.width(), box.height()))
+        return pasteMasked(base, matched, box, ovalMask(box.width(), box.height(), FACE_SOLID, FACE_EDGE))
+    }
+
+    /**
+     * 2.32: puts a reference face onto a painted head, lined up by the eyes (place, size and tilt), inside a tight oval
+     * so the painted hair and head shape stay. Null when the two heads do not point the same way: a front face on a
+     * turned head is what gave a crooked double face.
+     */
+    fun alignFace(base: Bitmap, target: Face, ref: Bitmap, rf: Face): Bitmap? {
+        if (Math.abs((target.yaw ?: 0f) - (rf.yaw ?: 0f)) > 0.18f || Math.abs(target.yaw ?: 0f) > 0.3f) return null
+        if (rf.eyes < target.eyes * 0.6f) return null   // too small: it would be blurry
+        val half = (target.eyes * 2.1f).roundToInt()
+        val box = Rect((target.cx - half).roundToInt(), (target.cy + target.eyes * 0.3f - half).roundToInt(), 0, 0)
+        box.right = box.left + half * 2; box.bottom = box.top + half * 2
+        if (box.left < 0 || box.top < 0 || box.right > base.width || box.bottom > base.height) return null
+        val layer = Bitmap.createBitmap(half * 2, half * 2, Bitmap.Config.ARGB_8888)
+        val s = target.eyes / rf.eyes
+        val m = android.graphics.Matrix().apply {
+            postTranslate(-rf.cx, -rf.cy); postScale(s, s); postRotate(target.roll - rf.roll)
+            postTranslate(target.cx - box.left, target.cy - box.top)
+        }
+        val under = crop(base, box)
+        Canvas(layer).apply { drawBitmap(under, 0f, 0f, null); drawBitmap(ref, m, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)) }
+        return pasteMasked(base, colorMatch(layer, under, 0.9f), box, ovalMask(half * 2, half * 2, 0.42f, 0.86f))
     }
 
     // ------------------------------------------------------------ img2img helpers

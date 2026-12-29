@@ -544,37 +544,34 @@ class RelayBridgeService : Service() {
             notes.put("seamless: tiled pass done (image is shifted by half so its edges wrap)")
         }
         if (p.optBoolean("face_fix")) {
-            if (w != h) {
-                notes.put("face_fix skipped: needs a square image")
-            } else {
-                val faces = EaselTools.findFaces(img)
-                if (faces.isEmpty()) notes.put("face_fix: no face found")
-                for (f in faces.take(3)) {
-                    val box = EaselTools.faceBox(f, w, h)
-                    if (box.width() > w * 0.7f) {
-                        notes.put("face_fix: face already large, skipped")
-                        continue
-                    }
-                    setState("Job $id: fixing a face")
-                    val crop = Bitmap.createScaledBitmap(
-                        Bitmap.createBitmap(img, box.left, box.top, box.width(), box.height()), w, h, true,
-                    )
-                    val gen = baseRequest(p, w, h, seed, loras).apply {
-                        put("prompt", p.optString("face_prompt").ifBlank {
-                            // 2.31: only the person and the look, never the whole scene (a scene prompt paints a small scene inside the face box)
-                            val pr = p.getString("prompt")
-                            (listOf("close-up portrait of a face") + io.github.xororz.localdream.service.EaselStoryEngine.lookPhrases(pr) +
-                                io.github.xororz.localdream.service.EaselStoryEngine.facePhrases(pr) + listOf("detailed face", "sharp eyes")).distinct().joinToString(", ")
-                        })
-                        put("image", EaselTools.pngB64(crop))
-                        put("denoise_strength", p.optDouble("face_denoise", 0.55))
-                    }
-                    val fixed = EaselTools.decodeB64(backendGenerate(relay, id, gen, started, "face fix").getString("image"))
-                    val before = EaselTools.facesKept
-                    img = EaselTools.pasteFace(img, fixed, box)
-                    if (EaselTools.facesKept > before) notes.put("face_fix: repaint at ${box.left},${box.top} lost the face layout, original kept")
-                    else notes.put("face_fix: repainted face at ${box.left},${box.top} size ${box.width()}")
+            // 2.32: any picture shape; the box holds the whole head; a repaint that moves or loses the face is not used
+            val faces = EaselTools.faceSpots(this, backend, img)
+            if (faces.isEmpty()) notes.put("face_fix: no face found")
+            for (f in faces.take(3)) {
+                val box = EaselTools.faceBoxAspect(f, img.width, img.height, 1f)
+                if (box.width() > minOf(img.width, img.height) * 0.75f) { notes.put("face_fix: face already large, skipped"); continue }
+                setState("Job $id: fixing a face")
+                val side = maxOf(w, h)
+                val cut = EaselTools.crop(img, box)
+                val up = if (box.width() >= side * 0.6f) null else runCatching { EaselTools.upscale(this, backend, cut) }.getOrNull()
+                val crop = Bitmap.createScaledBitmap(up ?: cut, side, side, true)
+                val gen = baseRequest(p, side, side, seed + 31, loras).apply {
+                    put("prompt", p.optString("face_prompt").ifBlank {
+                        // 2.31: only the person and the look, never the whole scene (a scene prompt paints a small scene inside the face box)
+                        val pr = p.getString("prompt")
+                        (EaselStoryEngine.lookPhrases(pr) + listOf("head and shoulders portrait") + EaselStoryEngine.facePhrases(pr) + listOf("detailed face", "sharp eyes")).distinct().joinToString(", ")
+                    })
+                    put("image", EaselTools.pngB64(crop))
+                    put("mask", EaselTools.pngB64(EaselTools.ovalMask(side, side, EaselTools.FACE_SOLID, EaselTools.FACE_EDGE)))
+                    put("soft_inpaint", true)
+                    put("denoise_strength", p.optDouble("face_denoise", 0.4))
                 }
+                val fixed = EaselTools.decodeB64(backendGenerate(relay, id, gen, started, "face fix").getString("image"))
+                val held = EaselTools.faceHeld(EaselTools.faceSpots(this, backend, crop).firstOrNull(), EaselTools.faceSpots(this, backend, fixed).firstOrNull())
+                val before = EaselTools.facesKept
+                if (held) img = EaselTools.pasteFace(img, fixed, box)
+                if (!held || EaselTools.facesKept > before) notes.put("face_fix: repaint at ${box.left},${box.top} changed the face, original kept")
+                else notes.put("face_fix: repainted face at ${box.left},${box.top} size ${box.width()}")
             }
         }
         return postprocess(p, img, notes, p.optString("init_svg").takeIf { it.isNotBlank() })

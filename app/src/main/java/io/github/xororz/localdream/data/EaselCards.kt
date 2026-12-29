@@ -277,6 +277,8 @@ object EaselCards {
     fun loraFamily(name: String): String { val n = name.lowercase(); return when {
         "pony" in n -> "pony"; "illustrious" in n || "noob" in n -> "illustrious"; else -> "sdxl" } }
     private val SPEED = Regex("lightning|turbo|hyper|dmd|lcm", RegexOption.IGNORE_CASE)
+    /** A fast model or a speed LoRA, by its name. */
+    fun isSpeed(name: String) = SPEED.containsMatchIn(name)
     /** Why a LoRA does not fit a model, or null when it fits. */
     fun misfit(lora: String, model: String): String? {
         val lf = loraFamily(lora); val mf = modelFamily(model)

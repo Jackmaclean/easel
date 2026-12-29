@@ -40,7 +40,7 @@ object EaselToolSchemas {
     "seamless_denoise": {"type": "number", "default": 0.8},
     "face_fix": {"type": "boolean", "description": "Find small faces and repaint them at full resolution (square images)."},
     "face_prompt": {"type": "string"},
-    "face_denoise": {"type": "number", "default": 0.55},
+    "face_denoise": {"type": "number", "default": 0.4},
     "control_type": {"type": "string", "description": "SDXL models: sketch_xl, lineart_xl, canny_xl or depth_xl (T2I-Adapter; needs width=height=1024; optional control_scale 0.1-1.5 and control_end 0-1). SD 1.5 models: canny, lineart, scribble, softedge or tile. Keeps the layout of the source picture (init_*/source_job_id), which is then used only as the control picture (txt2img; denoise_strength is ignored unless control_also_img2img). Must be installed (install_controlnet; phone_status lists controlnets)."},
     "control_mode": {"type": "string", "description": "How the control picture is made: auto (default), lines or edges. lines = the source is a line drawing (dark strokes on a light page) used as-is; edges = edge-finding (photos, painted pictures). auto picks lines for an init_svg with little dark ink. For SVG guides: draw outlines only (stroke 2-4 px, no dark fills), white page."},
     "control_scale": {"type": "number", "default": 1.0},

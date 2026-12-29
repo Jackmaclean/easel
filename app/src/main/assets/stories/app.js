@@ -1126,7 +1126,7 @@ function friendlyMsg(msg) {
 }
 function jobFor(key) { return painting.jobs.find(j => j.key === key); }
 
-const PIC_DEFAULTS = { cast_blend_mode: 'edges', same_place: true, same_place_strength: 0.7, sdxl_face: false, cast_insert: true, cast_blend: 0.3, auto_engine: 'sdxl', sdxl_steps: 6, sdxl_cfg: 1, sdxl_scheduler: 'lcm', styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, lock_loras: true, max_loras: 2, skip_loras: '', safety_mode: 'explicit', safety_negative: null, safety_triggers: '', safety_swap: true, keep_clothed: false };
+const PIC_DEFAULTS = { cast_blend_mode: 'edges', same_place: true, same_place_strength: 0.7, sdxl_face: false, cast_insert: true, cast_blend: 0.3, auto_engine: 'sdxl', sdxl_steps: 6, sdxl_cfg: 1, sdxl_scheduler: 'lcm', speed_lora: true, style_guide_steps: 2, style_guide: 2, styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, lock_loras: true, max_loras: 2, skip_loras: '', safety_mode: 'explicit', safety_negative: null, safety_triggers: '', safety_swap: true, keep_clothed: false };
 function migrate155() {
   // 1.55: no automatic clothing words; a one-time reset of the old default (the choice stays editable in Settings)
   const pp = state.prefs.pics;
@@ -1739,6 +1739,7 @@ function openSettings() {
   $('s-scheduler').innerHTML = SCHEDULERS.map(x => `<option${x === p.scheduler ? ' selected' : ''}>${x}</option>`).join('');
   $('s-manual').classList.toggle('hidden', p.use_card);
   $('s-face').checked = p.face; $('s-loras-auto').checked = p.loras_auto; $('s-lock-loras').checked = p.lock_loras !== false;
+  $('s-speed-lora').checked = p.speed_lora !== false; $('s-style-steps').value = p.style_guide_steps ?? 2; $('s-style-guide').value = p.style_guide ?? 2;
   $('s-sdxl-steps').value = p.sdxl_steps; $('s-sdxl-cfg').value = p.sdxl_cfg;
   $('s-sdxl-scheduler').innerHTML = ['lcm', ...SCHEDULERS].map(x => `<option${x === p.sdxl_scheduler ? ' selected' : ''}>${x}</option>`).join('');
   chipRow('s-max-loras', [['0', 'None'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']], String(p.max_loras));
@@ -1860,6 +1861,7 @@ function saveSettings() {
     quality: q === (st.default_quality || '') ? '' : q,
     fast_steps: Math.round(num('s-fast-steps', 8)), fast_cfg: num('s-fast-cfg', 1.5),
     use_card: $('s-use-card').checked, steps: Math.round(num('s-steps', 20)), cfg: num('s-cfg', 7), scheduler: $('s-scheduler').value,
+    speed_lora: $('s-speed-lora').checked, style_guide_steps: Math.max(0, Math.min(6, Math.round(num('s-style-steps', 2)))), style_guide: num('s-style-guide', 2),
     sdxl_steps: Math.round(num('s-sdxl-steps', 6)), sdxl_cfg: num('s-sdxl-cfg', 1), sdxl_scheduler: $('s-sdxl-scheduler').value,
     face: $('s-face').checked, loras_auto: $('s-loras-auto').checked, lock_loras: $('s-lock-loras').checked, max_loras: parseInt($('s-max-loras').dataset.value, 10),
     skip_loras: $('s-skip').value.split('\n').map(x => x.trim()).filter(Boolean).join(', '),

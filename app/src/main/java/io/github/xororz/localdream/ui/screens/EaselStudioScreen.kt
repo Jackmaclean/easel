@@ -632,7 +632,7 @@ fun EaselStudioScreen(
     fun facePrompt(): Pair<String, String> {
         // 2.31: whole phrases (not cut-out words), the picture's own look words, and no forced "photo" / "skin texture"
         val E = io.github.xororz.localdream.service.EaselStoryEngine
-        val text = (listOf("close-up portrait of a face") + E.lookPhrases(prompt) + E.facePhrases(prompt) + listOf("detailed face", "sharp eyes", "sharp focus")).distinct().joinToString(", ")
+        val text = (E.lookPhrases(prompt) + listOf("head and shoulders portrait") + E.facePhrases(prompt) + listOf("detailed face", "sharp eyes", "sharp focus")).distinct().joinToString(", ")
         val neg = listOf(negative.trim().trimEnd(','), "body, torso, hands, fingers, breasts, extra face, two faces, deformed, blurry").filter { it.isNotBlank() }.joinToString(", ")
         return text to neg
     }
@@ -646,75 +646,36 @@ fun EaselStudioScreen(
     }
 
     /**
-     * When the face finder sees no face (often because the face came out broken), find the people instead
-     * and repaint the top of each body (the head) at full size. Like ADetailer with a person model.
+     * 2.32: finds faces with the pose finder, cuts out the WHOLE head, repaints an oval over the face and uses the result only
+     * when it is still the same face in the same place. A person seen from behind is left alone (before, a face could be
+     * painted on the back of a head).
      */
-    suspend fun headFixPass(img: Bitmap): Bitmap {
-        val T = io.github.xororz.localdream.service.EaselTools
-        val people = withContext(Dispatchers.IO) { runCatching { T.detect(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, img) }.getOrElse { emptyList() } }
-            .filter { it.cls == 0 && (it.y2 - it.y1) > img.height * 0.25f }
-            .sortedByDescending { (it.x2 - it.x1) * (it.y2 - it.y1) }.take(2)
-        if (people.isEmpty()) { note = "Face fix: no face or person found"; return img }
-        var out = img
-        var fixed = 0
-        val aspect = size.h / size.w.toFloat()
-        for (p in people) {
-            val pw = p.x2 - p.x1; val ph = p.y2 - p.y1
-            // head: about 1/7 of a standing body, at the top; take extra room around it so it blends
-            val head = maxOf(pw * 0.45f, ph / 7f)
-            var bw = (head * 2.2f).toInt().coerceIn(64, img.width)
-            var bh = (bw * aspect).toInt()
-            if (bh > img.height) { bh = img.height; bw = (bh / aspect).toInt() }
-            if (bw > img.width * 0.75f) continue  // the head is already big: no need
-            val cx = ((p.x1 + p.x2) / 2f).toInt()
-            val cy = (p.y1 + head * 0.6f).toInt()
-            val x0 = (cx - bw / 2).coerceIn(0, img.width - bw)
-            val y0 = (cy - bh / 2).coerceIn(0, img.height - bh)
-            val box = android.graphics.Rect(x0, y0, x0 + bw, y0 + bh)
-            val crop = sharpCrop(Bitmap.createBitmap(out, box.left, box.top, box.width(), box.height()))
-            val oval = T.ovalMask(size.w, size.h, 0.55f, 0.97f)
-            val (ft, fn) = facePrompt()
-            val r = runPass(crop, oval, 0.5f, ft.replace("close-up portrait photo of a face", "head and shoulders portrait, face"), neg = fn, soft = true) ?: continue
-            out = T.pasteFace(out, r.first, box)
-            fixed++
-        }
-        note = if (fixed > 0) "Face fix: no clear face, so Easel repainted the head of $fixed person/people at full size" else "Face fix: the head is already large"
-        return out
-    }
-
     suspend fun faceFixPass(img: Bitmap, skipFaces: Boolean): Bitmap {
         if (skipFaces) return img
-        val faces = withContext(Dispatchers.Default) { io.github.xororz.localdream.service.EaselTools.findFaces(img) }
-        if (faces.isEmpty()) return headFixPass(img)
+        val T = io.github.xororz.localdream.service.EaselTools
+        val url = "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST
+        val faces = withContext(Dispatchers.IO) { T.faceSpots(context, url, img) }
+        if (faces.isEmpty()) { note = "Face fix: no face found"; return img }
         var out = img
-        var fixed = 0
-        // 1.100: on SDXL a near face is painted well already, and Android's face finder can measure a large or tilted
-        // face far too small (seen 2026-12-14: a 204 px box on a face about 450 px wide), so the repainted oval cut
-        // across the face and left a seam. SDXL: only faces smaller than 30% of the width, and only when the pose
-        // finder agrees that the head is that small.
-        val heads: List<Float>? = if (!isXl) null else withContext(Dispatchers.IO) {
-            runCatching {
-                io.github.xororz.localdream.data.EaselPose.find(context, "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST, img).map { p ->
-                    val pts = (0..4).map { p.kp[it] }.filter { it[2] > 0.3f }
-                    if (pts.size < 2) (p.box[2] - p.box[0]) * 0.45f else (pts.maxOf { it[0] } - pts.minOf { it[0] }) * 1.8f
-                }
-            }.getOrNull()
-        }
-        for (f in faces.take(2)) {
-            val box = io.github.xororz.localdream.service.EaselTools.faceBoxAspect(f, img.width, img.height)
-            if (box.width() > img.width * 0.7f) continue
-            if (isXl) {
-                if (box.width() > img.width * 0.3f) continue
-                if (heads == null || heads.any { it > box.width() * 1.3f }) continue
-            }
+        var fixed = 0; var kept = 0
+        for (f in faces.filter { it.eyes >= 7f }.sortedByDescending { it.eyes }) {
+            if (fixed + kept >= 3) break
+            if (f.eyes > img.width * (if (isXl) 0.075f else 0.12f)) continue   // a near face is painted well already
+            val box = T.faceBoxAspect(f, img.width, img.height, size.h / size.w.toFloat())
             val crop = sharpCrop(Bitmap.createBitmap(out, box.left, box.top, box.width(), box.height()))
-            val oval = io.github.xororz.localdream.service.EaselTools.ovalMask(size.w, size.h, 0.55f, 0.97f)
+            val oval = T.ovalMask(size.w, size.h, T.FACE_SOLID, T.FACE_EDGE)
             val (ft, fn) = facePrompt()
-            val r = runPass(crop, oval, 0.45f, ft, neg = fn, soft = true) ?: continue
-            out = io.github.xororz.localdream.service.EaselTools.pasteFace(out, r.first, box)
-            fixed++
+            val r = runPass(crop, oval, 0.4f, ft, neg = fn, soft = true) ?: continue
+            val held = withContext(Dispatchers.IO) { T.faceHeld(T.faceSpots(context, url, crop).firstOrNull(), T.faceSpots(context, url, r.first).firstOrNull()) }
+            val before = T.facesKept
+            if (held) out = T.pasteFace(out, r.first, box)
+            if (held && T.facesKept == before) fixed++ else kept++
         }
-        note = if (fixed > 0) "Face fix: repainted $fixed face(s)" else "Face fix: face already large. Tap Upscale for sharper detail."
+        note = when {
+            fixed > 0 -> "Face fix: repainted $fixed face(s)" + if (kept > 0) ", kept $kept as painted" else ""
+            kept > 0 -> "Face fix: the repaint changed the face, so the painted one was kept"
+            else -> "Face fix: face already large. Tap Upscale for sharper detail."
+        }
         return out
     }
 
