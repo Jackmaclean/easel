@@ -446,7 +446,7 @@ fun EaselStudioScreen(
         // ControlNet: an explicit control for this pass, else the active one (normal models only)
         val useCtrl = (ctrl ?: controlType?.let { t -> controlBmp?.let { t to it } })
             ?.takeIf { !isInpaintModel && io.github.xororz.localdream.data.EaselControl.installed(context, it.first) }
-        val poseUse = posePass?.takeIf { isXl && cs.w == 1024 && cs.h == 1024 }
+        val poseUse = posePass?.takeIf { isXl }   // 2.33: any shape: SDXL always paints a 1024 square, and every guide is drawn on that square
         if (poseUse != null) withContext(Dispatchers.IO) { io.github.xororz.localdream.data.EaselControl.writeControlPng(context, poseUse.image) }
         else if (useCtrl != null) withContext(Dispatchers.IO) {
             io.github.xororz.localdream.data.EaselControl.ensureUnetCn(context, modelId)
@@ -620,7 +620,9 @@ fun EaselStudioScreen(
                 note = null
             }
             prepareEngine(repair)
-            runPassLocked(src, mask, str, text, seed, soft, neg, ctrl)
+            // 2.33: an edit is painted in the look of the picture (drawn stays drawn), whatever words the tool uses
+            val words = if (repair && src != null) io.github.xororz.localdream.service.EaselTune.editWords(text, if (pictureForeign) "" else prompt, if (pictureForeign) (result ?: source)?.let { lookCache[System.identityHashCode(it)] } else null) else text
+            runPassLocked(src, mask, str, words, seed, soft, neg, ctrl)
         }
     }
 
@@ -632,7 +634,9 @@ fun EaselStudioScreen(
     fun facePrompt(): Pair<String, String> {
         // 2.31: whole phrases (not cut-out words), the picture's own look words, and no forced "photo" / "skin texture"
         val E = io.github.xororz.localdream.service.EaselStoryEngine
-        val text = (E.lookPhrases(prompt) + listOf("head and shoulders portrait") + E.facePhrases(prompt) + listOf("detailed face", "sharp eyes", "sharp focus")).distinct().joinToString(", ")
+        // 2.33: an opened photo has no prompt of its own: words left from another picture would paint another person
+        val own = if (pictureForeign) (when ((result ?: source)?.let { lookCache[System.identityHashCode(it)] }) { "painting" -> "digital painting"; "anime" -> "anime illustration"; "photo" -> "photo"; else -> "" }) else prompt
+        val text = (E.lookPhrases(own) + listOf("head and shoulders portrait") + E.facePhrases(own) + listOf("detailed face", "sharp eyes", "sharp focus")).distinct().joinToString(", ")
         val neg = listOf(negative.trim().trimEnd(','), "body, torso, hands, fingers, breasts, extra face, two faces, deformed, blurry").filter { it.isNotBlank() }.joinToString(", ")
         return text to neg
     }
@@ -659,13 +663,14 @@ fun EaselStudioScreen(
         var out = img
         var fixed = 0; var kept = 0
         for (f in faces.filter { it.eyes >= 7f }.sortedByDescending { it.eyes }) {
-            if (fixed + kept >= 3) break
+            if (fixed + kept >= 4) break
             if (f.eyes > img.width * (if (isXl) 0.075f else 0.12f)) continue   // a near face is painted well already
             val box = T.faceBoxAspect(f, img.width, img.height, size.h / size.w.toFloat())
             val crop = sharpCrop(Bitmap.createBitmap(out, box.left, box.top, box.width(), box.height()))
             val oval = T.ovalMask(size.w, size.h, T.FACE_SOLID, T.FACE_EDGE)
             val (ft, fn) = facePrompt()
             val r = runPass(crop, oval, 0.4f, ft, neg = fn, soft = true) ?: continue
+            if (EaselStudioFlags.stopped.value) break
             val held = withContext(Dispatchers.IO) { T.faceHeld(T.faceSpots(context, url, crop).firstOrNull(), T.faceSpots(context, url, r.first).firstOrNull()) }
             val before = T.facesKept
             if (held) out = T.pasteFace(out, r.first, box)
@@ -683,6 +688,8 @@ fun EaselStudioScreen(
         // edits go on the Undo list; a new picture from words starts a new history
         if (img2img) { result?.takeIf { it !== bmp }?.let { EaselShared.pushUndo(it) }; redoStack.clear() }
         else { EaselShared.startOver(null, modelId); pictureForeign = false }
+        // the look the home server saw goes on with the edited picture (before, it was asked again for every edit)
+        if (img2img) (result ?: source)?.let { o -> lookCache[System.identityHashCode(o)]?.let { lookCache[System.identityHashCode(bmp)] = it } }
         result = bmp
         resultSeed = seed
         recent.add(0, bmp)
@@ -705,6 +712,7 @@ fun EaselStudioScreen(
     }
 
     // ---- one full picture: optional keep-face mask, generation, optional face fix
+    fun curSizeFor() = sizeAt(sizeIdx)
     suspend fun runOne(): Boolean {
         val T = io.github.xororz.localdream.service.EaselTools
         // Create is words-to-picture only; Edit restyles the working picture
@@ -741,8 +749,28 @@ fun EaselStudioScreen(
         // the engine holds one adapter at a time: a layout guide comes before a pose guide
         val guide = layout ?: if (mode == EaselMode.CREATE && isXl && posePreset.isNotEmpty() && size.w == 1024 && size.h == 1024)
             io.github.xororz.localdream.data.EaselPose.presetControl(context, posePreset) else null
-        if (guide != null) posePass = guide
-        val r = try { runPass(src, mask, strength, prompt) } finally { if (guide != null) posePass = null } ?: return false
+        // 2.33: a group: a skeleton per person, then a count; one more paint when a person is missing
+        val P = io.github.xororz.localdream.service.EaselPeople
+        val want = if (mode == EaselMode.CREATE && isXl && uiPiece == null && io.github.xororz.localdream.data.EaselFlags.groups) P.count(prompt) else 0
+        val group = want in 2..P.MAX && guide == null
+        val gsize = curSizeFor()
+        val guide2 = guide ?: if (group) P.guide(context, want, gsize.w, gsize.h, prompt) else null
+        if (guide2 != null) posePass = guide2
+        var r = try { runPass(src, mask, strength, prompt) } finally { if (guide2 != null) posePass = null } ?: return false
+        if (group && !EaselStudioFlags.stopped.value) {
+            val url = "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST
+            val got = withContext(Dispatchers.IO) { P.seen(context, url, r.first) }
+            if (got != null && got < want) {
+                note = "Only $got of $want people came out. Painting once more…"
+                posePass = P.guide(context, want, gsize.w, gsize.h, prompt, firm = true)
+                val r2 = try { runPass(src, mask, strength, prompt, seed = kotlin.random.Random.nextLong(1, Int.MAX_VALUE.toLong())) } finally { posePass = null }
+                if (r2 != null) {
+                    val got2 = withContext(Dispatchers.IO) { P.seen(context, url, r2.first) } ?: 0
+                    if (P.better(want, got, got2)) r = r2
+                    note = "People: $got of $want, second try $got2. The better picture is shown."
+                }
+            }
+        }
         var img = r.first
         if (src != null) img = withContext(Dispatchers.Default) {
             var out = img
@@ -918,17 +946,41 @@ fun EaselStudioScreen(
             note = "Painting \"${text.take(60)}\"…"
             // 2.6: bare skin where a cast was: say what must not come back
             val skinNeg = if (text.contains("natural skin")) listOf(negative.trim().trimEnd(','), "cast, bandage, wrap, brace, sleeve, glove, cloth, fabric, black fabric, armor, gauntlet").filter { it.isNotBlank() }.joinToString(", ") else null
-            val r = try { runPass(pair.first, pair.second, strength, text.ifBlank { EDIT_FILL } + (if (trig.isNotBlank()) ", $trig" else ""), seed = null, soft = !inpaint, neg = skinNeg, repair = true) }
+            val words = text.ifBlank { EDIT_FILL } + (if (trig.isNotBlank()) ", $trig" else "")
+            var checkNote: String? = null
+            val r = try {
+                var got = runPass(pair.first, pair.second, strength, words, seed = null, soft = !inpaint, neg = skinNeg, repair = true)
+                // 2.33: look at the result. Almost no change: once more, stronger. A body that broke: once more, softer. The better one is kept.
+                if (got != null && io.github.xororz.localdream.data.EaselFlags.checkEdits && !EaselStudioFlags.stopped.value) {
+                    val url = "http://" + BackgroundGenerationService.LOCAL_BACKEND_HOST
+                    val first = got!!
+                    val plain = withContext(Dispatchers.Default) { Bitmap.createScaledBitmap(Bitmap.createBitmap(base0, rect.left, rect.top, rect.width(), rect.height()), size.w, size.h, true) }
+                    val moved = withContext(Dispatchers.Default) { T.changeIn(plain, first.first, pair.second) }
+                    suspend fun bodyIn(b: Bitmap) = withContext(Dispatchers.IO) { runCatching { io.github.xororz.localdream.data.EaselPose.find(context, url, b).maxByOrNull { (it.box[2] - it.box[0]) * (it.box[3] - it.box[1]) }?.kp }.getOrNull() }
+                    val body0 = if (poseFor == null && isXl) bodyIn(plain) else null
+                    val drift0 = body0?.let { T.bodyDrift(it, bodyIn(first.first)) } ?: 0f
+                    val again = when { moved < 6.0 -> (strength + 0.2f).coerceAtMost(1f); drift0 > 0.34f -> (strength - 0.2f).coerceAtLeast(0.35f); else -> null }
+                    if (again != null) {
+                        note = if (moved < 6.0) "Almost nothing changed. Trying once more, stronger…" else "The body changed. Trying once more, softer…"; fixMsg = note
+                        val two = runPass(pair.first, pair.second, again, words, seed = kotlin.random.Random.nextLong(1, Int.MAX_VALUE.toLong()), soft = !inpaint, neg = skinNeg, repair = true)
+                        if (two != null) {
+                            val drift1 = body0?.let { T.bodyDrift(it, bodyIn(two.first)) } ?: 0f
+                            if (moved < 6.0 && drift1 <= maxOf(drift0, 0.34f) || moved >= 6.0 && drift1 < drift0) { got = two; checkNote = "The second try is shown" } else checkNote = "The first try was better, so it is shown"
+                        } else if (!EaselStudioFlags.stopped.value) error = null
+                    }
+                }
+                got
+            }
                 finally { io.github.xororz.localdream.service.EaselEdit.loraOverride = null; posePass = null }   // Create keeps the user's own LoRA picks
             if (r != null) {
                 val out = withContext(Dispatchers.Default) {
-                    var o = T.pasteMasked(base, r.first, rect, soft)
+                    var o = T.pasteClean(base, r.first, rect, soft)
                     protect?.let { pm -> o = T.pasteMasked(o, base, android.graphics.Rect(0, 0, base.width, base.height), pm) }
                     o
                 }
                 lastFix = Triple(base, mask, text to str)
                 record(out, r.second, img2img = true)
-                fixMsg = (done ?: "Fixed. Mark another spot, try again for a different version, or close.") + (pickWhy?.let { "\n$it." } ?: "") + (poseWhy?.let { "\nPose: $it." } ?: "")
+                fixMsg = (done ?: "Fixed. Mark another spot, try again for a different version, or close.") + (pickWhy?.let { "\n$it." } ?: "") + (poseWhy?.let { "\nPose: $it." } ?: "") + (checkNote?.let { "\n$it." } ?: "")
                 note = (done ?: "Fixed. Tap Undo if you don't like it.") + (pickWhy?.let { " $it." } ?: "") + (poseWhy?.let { " Pose: $it." } ?: "")
                 if (after != null) { running = false; preview = null; progress = 0f; after(out); return@launch }
             } else { fixMsg = "Repaint failed: ${error ?: "stopped"}"; note = fixMsg }
@@ -1029,7 +1081,7 @@ fun EaselStudioScreen(
                 "clean natural background, seamless texture, consistent lighting",
                 seed = null, soft = !isInpaintModel, repair = true,
             )?.first ?: filled
-            val out = withContext(Dispatchers.Default) { T.pasteMasked(base, polished, rect, soft) }
+            val out = withContext(Dispatchers.Default) { T.pasteClean(base, polished, rect, soft) }
             lastFix = null
             record(out, null, img2img = true)
             fixMsg = "Removed. Tap Undo if you don't like it, or mark more."
@@ -1181,7 +1233,7 @@ fun EaselStudioScreen(
             val cs = curSize()
             val crop = T.cropRectToAspect(img.width, img.height, cs.w / cs.h.toFloat())
             val src = Bitmap.createScaledBitmap(T.crop(img, crop), cs.w, cs.h, true)
-            val r = runPass(src, null, if (editStrength > 0f) editStrength else 0.42f, "$words, same scene, same people, same composition, photo", seed = null, repair = true)
+            val r = runPass(src, null, if (editStrength > 0f) editStrength else 0.42f, "$words, same scene, same people, same composition", seed = null, repair = true)
             if (r != null) { record(r.first, r.second, true); note = "Relit: \"$words\". Tap Undo if you don't like it." } else note = "Relight failed: ${error ?: "stopped"}"
             running = false; preview = null; progress = 0f
         }
@@ -1417,7 +1469,7 @@ fun EaselStudioScreen(
             withTimeoutOrNull(180_000L) { BackendService.backendState.first { it is BackendService.BackendState.Running } }
             val cs = curSize()
             var w2 = base.width * 2; var h2 = base.height * 2
-            val cap = 1536
+            val cap = if (isXl) 1920 else 1536
             if (maxOf(w2, h2) > cap) { val k = cap / maxOf(w2, h2).toFloat(); w2 = (w2 * k).roundToInt(); h2 = (h2 * k).roundToInt() }
             w2 = maxOf(w2, cs.w); h2 = maxOf(h2, cs.h)
             val big = withContext(Dispatchers.IO) {
@@ -1427,13 +1479,16 @@ fun EaselStudioScreen(
             val xs = T.tileStarts(w2, cs.w, ov); val ys = T.tileStarts(h2, cs.h, ov)
             val seed = kotlin.random.Random.nextLong(1, Int.MAX_VALUE.toLong())
             val tiles = ArrayList<Triple<Bitmap, Int, Int>>()
+            // 2.33: a tile hears how to paint, not what: with the whole prompt each tile tried to paint the whole scene again (small extra people)
+            val E = io.github.xororz.localdream.service.EaselStoryEngine
+            val tileWords = if (isXl) (E.lookPhrases(if (pictureForeign) "" else prompt) + E.DETAIL_WORDS).joinToString(", ") else prompt
             var n = 0; val total = xs.size * ys.size
             for (y in ys) for (x in xs) {
                 n++; note = "Detail ×2: tile $n of $total"
                 val tile = Bitmap.createBitmap(big, x, y, cs.w, cs.h)
                 val tileCn = !isInpaintModel && io.github.xororz.localdream.data.EaselControl.installed(context, "tile")
                 // with the Tile ControlNet the picture holds its shape, so a stronger pass can add real detail
-                val r = runPass(tile, null, if (tileCn) 0.5f else 0.3f, prompt, seed = seed, ctrl = if (tileCn) "tile" to tile else null)
+                val r = runPass(tile, null, if (tileCn) 0.5f else io.github.xororz.localdream.data.EaselFlags.detail, tileWords, seed = seed, ctrl = if (tileCn) "tile" to tile else null)
                 val done = r?.first?.let { withContext(Dispatchers.Default) { T.colorMatch(it, tile, 0.6f) } } ?: tile
                 tiles.add(Triple(done, x, y))
                 if (r == null && error != null) break

@@ -346,3 +346,44 @@ class FaceFix232Test {
         for (m in listOf("DreamShaperXL_Lightning", "RealVisXL_V5_Lightning", "PonyV6_Turbo_XL", "Lustify_Endgame_DMD2")) org.junit.Assert.assertFalse(m, E.needsSpeedLora(m, 8, 1f, false))
         org.junit.Assert.assertFalse(E.needsSpeedLora("WaiIllustrious_XL", 25, 5f, false)); org.junit.Assert.assertFalse(E.needsSpeedLora("WaiIllustrious_XL", 8, 1f, true)) }
 }
+
+class Groups233Test {
+    private val P = io.github.xororz.localdream.service.EaselPeople
+    private val T = io.github.xororz.localdream.service.EaselTools
+    private val E = io.github.xororz.localdream.service.EaselStoryEngine
+    private fun eq(a: Any?, b: Any?, m: String = "") = org.junit.Assert.assertEquals(m, a, b)
+    @org.junit.Test fun countsPeopleInWords() {
+        val want = mapOf("a tall woman with red hair and a bearded man in a tavern" to 2, "two women drinking tea" to 2, "three old armored knights on a hill" to 3, "2girls, 1boy, park" to 3,
+            "a woman, portrait of a woman, red hair" to 1, "a woman and another woman" to 2, "a castle on a hill at night" to 0, "a man in a crowd" to 0, "an elderly couple on a bench" to 2, "1girl, solo" to 1,
+            "a knight, a wizard, an elf and a dwarf at a campfire" to 4)
+        for ((t, n) in want) eq(n, P.count(t), t)
+    }
+    @org.junit.Test fun layoutKeepsPeopleApartAndInside() {
+        for ((w, h) in listOf(1024 to 768, 768 to 1024, 1024 to 1024)) for (n in 2..4) {
+            val l = P.layout(n, w, h, "standing in a hall")!!; eq(n, l.size)
+            for (kp in l) for (q in kp) if (q[2] > 0f) org.junit.Assert.assertTrue("$w $h $n ${q[0]} ${q[1]}", q[0] in 0f..w.toFloat() && q[1] in 0f..h.toFloat())
+            for (i in 0 until n - 1) org.junit.Assert.assertTrue("overlap $w $h $n", l[i].filter { it[2] > 0 }.maxOf { it[0] } <= l[i + 1].filter { it[2] > 0 }.minOf { it[0] } + 2f)
+        }
+        org.junit.Assert.assertNull(P.layout(2, 1024, 768, "two people hugging")); org.junit.Assert.assertNull(P.layout(2, 1024, 768, "close-up of two women")); org.junit.Assert.assertNull(P.layout(5, 1024, 768, "five men"))
+    }
+    @org.junit.Test fun mirroredPersonKeepsSides() {   // person's left shoulder (5) is right of the right one (6) for everyone who faces us
+        for (kp in P.layout(4, 1024, 1024, "standing")!!) org.junit.Assert.assertTrue(kp[5][0] > kp[6][0]) }
+    @org.junit.Test fun fourPeopleInAStory() {
+        val w = org.json.JSONObject().put("style", "painted").put("cast", org.json.JSONObject().put("Mara", "red hair").put("Tom", "tall man").put("Ilse", "old woman").put("Bren", "dwarf").put("Extra", "guard"))
+        eq(4, E.pickPeople(w, "Mara, Tom, Ilse, Bren and Extra at a table").first.size)
+        org.junit.Assert.assertTrue(E.buildPrompt(w, "Mara, Tom, Ilse and Bren at a table").contains("four people together"))
+        eq(2, E.pickPeople(w.put("max_people", 2), "Mara, Tom, Ilse at a table").first.size)
+    }
+    @org.junit.Test fun editKeepsTheLook() {
+        val t = io.github.xororz.localdream.service.EaselTune
+        val drawn = t.editWords("a blue hat, realistic, photo", "2d digital illustration, a woman in a park", null)
+        org.junit.Assert.assertTrue(drawn, drawn.contains("digital illustration") && !drawn.contains("photo") && !drawn.contains("realistic"))
+        org.junit.Assert.assertTrue(t.editWords("a blue hat, photo", "", null).contains("photo"))
+        org.junit.Assert.assertTrue(t.editWords("a blue hat", "", "anime").contains("anime"))
+        eq("a watercolor painting of a hat", t.editWords("a watercolor painting of a hat", "photo of a man", null)) }
+    @org.junit.Test fun seamShiftAndBodyCheck() {
+        val base = IntArray(100) { 0xFF646464.toInt() }; val patch = IntArray(100) { 0xFF5A5A5A.toInt() }; val mask = IntArray(100) { if (it < 50) -1 else 0xFF000000.toInt() }
+        eq(listOf(10, 10, 10), T.ringShift(base, patch, mask)!!.toList()); org.junit.Assert.assertNull(T.ringShift(base, patch, IntArray(100) { -1 }))
+        val a = Array(17) { floatArrayOf(100f + it, 50f * it, 0.9f) }; eq(0f, T.bodyDrift(a, a)); eq(1f, T.bodyDrift(a, null))
+        org.junit.Assert.assertTrue(T.bodyDrift(a, Array(17) { floatArrayOf(a[it][0] + (if (it < 8) 300f else 0f), a[it][1], 0.9f) }) > 0.34f) }
+}

@@ -193,6 +193,14 @@ class StoriesActivity : ComponentActivity() {
 
         @JavascriptInterface fun cancel() = EaselStoryEngine.cancel()
 
+        /** 2.33: the looks of the person in a portrait, read by the home server's vision model ("" when it cannot answer). */
+        @JavascriptInterface fun describe(id: String, json: String) = work(id, "describe") { p ->
+            p("Looking at the portrait")
+            val f = java.io.File(EaselStoryEngine.picsDir(this@StoriesActivity), java.io.File(JSONObject(json).optString("file")).name)
+            val b = android.graphics.BitmapFactory.decodeFile(f.absolutePath) ?: throw IllegalStateException("The portrait file is missing")
+            JSONObject().put("looks", io.github.xororz.localdream.data.EaselHome.describePerson(this@StoriesActivity, b) ?: "")
+        }
+
         /** 2.29: every job still running, or finished while no page was open. */
         @JavascriptInterface fun pending(): String = StoryJobs.snapshot(this@StoriesActivity).toString()
         @JavascriptInterface fun ack(id: String) = StoryJobs.ack(this@StoriesActivity, id)

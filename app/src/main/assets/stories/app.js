@@ -359,6 +359,7 @@ function mock(kind, id, p) {
     else if (kind === 'tags') done({ tags: 'a lighthouse on a rocky island, storm, night' });
     else if (kind === 'importWorld') easelDone(id, 'error', JSON.stringify({ error: 'Only on the phone' }));
     else if (kind === 'pickCastPic') done({ file: 'cast_mock.png' });
+    else if (kind === 'describe') done({ looks: 'young woman, red braided hair, green eyes, green coat' });
     else done({});
   }, 600);
 }
@@ -1008,6 +1009,7 @@ function applyTurn(g, turn, r, meta) {
     for (const [k, v] of Object.entries(r.new_cast || {})) if (!st.cast[k]) { st.cast[k] = v; changes.push('New: ' + k); }
     const evolve = [];
     for (const [k, v] of Object.entries(r.changed || {})) {
+      if (approvedLook(g, /^hero$/i.test(k) || k.toLowerCase() === String(state.world.hero).toLowerCase() ? '__hero' : k)) continue;   // 2.33: an approved look stays
       if (/^hero$/i.test(k) || k.toLowerCase() === String(state.world.hero).toLowerCase()) { if (st.heroLook) changes.push('Your look changed'); evolve.push(['__hero', state.world.hero || 'You', st.heroLook, v]); st.heroLook = v; }
       else { evolve.push([k, k, st.cast[k], v]); st.cast[k] = v; changes.push(k + ' looks different'); }
     }
@@ -1111,12 +1113,16 @@ function progressPct(msg) {
   if (/\(person \d+ of \d+\)/i.test(msg)) { const q = /person (\d+) of (\d+)/i.exec(msg); return Math.round(60 + 28 * (q[1] - 1) / Math.max(1, +q[2])); }
   if (/^Person/i.test(msg)) return Math.round(60 + 28 * frac / 2);
   if (/^Painting/i.test(msg)) return Math.round(10 + 50 * frac);
+  if (/\(part \d+ of \d+\)/i.test(msg)) { const q = /part (\d+) of (\d+)/i.exec(msg); return Math.round(100 * (q[1] - 1) / Math.max(1, +q[2])); }
+  if (/people came out/i.test(msg)) return 10;
   if (/Loading/i.test(msg)) return 8;
   if (/Starting/i.test(msg)) return 3;
   return 1;
 }
 function friendlyMsg(msg) {
   if (/^Person|\(person \d+ of \d+\)/i.test(msg)) { const m = /person (\d+) of (\d+)/i.exec(msg); return m ? `Painting each person (${m[1]} of ${m[2]})` : 'Painting each person'; }
+  if (/\(part \d+ of \d+\)|^Detail/i.test(msg)) { const m = /part (\d+) of (\d+)/i.exec(msg); return m ? `Adding detail (${m[1]} of ${m[2]})` : 'Adding detail'; }
+  if (/people came out/i.test(msg)) return 'A person was missing. Painting again';
   if (/^Painting/i.test(msg)) return 'Painting';
   if (/^Face|Fixing a face/i.test(msg)) return 'Fixing faces';
   if (/Loading/i.test(msg)) return msg.replace(/^Loading /, 'Loading model ');
@@ -1126,7 +1132,7 @@ function friendlyMsg(msg) {
 }
 function jobFor(key) { return painting.jobs.find(j => j.key === key); }
 
-const PIC_DEFAULTS = { cast_blend_mode: 'edges', same_place: true, same_place_strength: 0.7, sdxl_face: false, cast_insert: true, cast_blend: 0.3, auto_engine: 'sdxl', sdxl_steps: 6, sdxl_cfg: 1, sdxl_scheduler: 'lcm', speed_lora: true, style_guide_steps: 2, style_guide: 2, styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, lock_loras: true, max_loras: 2, skip_loras: '', safety_mode: 'explicit', safety_negative: null, safety_triggers: '', safety_swap: true, keep_clothed: false };
+const PIC_DEFAULTS = { cast_blend_mode: 'edges', same_place: true, same_place_strength: 0.7, sdxl_face: false, cast_insert: true, cast_blend: 0.3, auto_engine: 'sdxl', sdxl_steps: 6, sdxl_cfg: 1, sdxl_scheduler: 'lcm', speed_lora: true, group_pose: true, people_check: true, max_people: 4, face_max: 3, check_edits: true, detail_every: false, detail_strength: 0.3, style_guide_steps: 2, style_guide: 2, styles: null, framing: null, skip_lora_words: null, quality: '', negative: null, fast_steps: 8, fast_cfg: 1.5, use_card: true, steps: 20, cfg: 7, scheduler: 'dpm_karras', face: true, loras_auto: true, lock_loras: true, max_loras: 2, skip_loras: '', safety_mode: 'explicit', safety_negative: null, safety_triggers: '', safety_swap: true, keep_clothed: false };
 function migrate155() {
   // 1.55: no automatic clothing words; a one-time reset of the old default (the choice stays editable in Settings)
   const pp = state.prefs.pics;
@@ -1292,7 +1298,7 @@ function queueTurnPic(turnId, redo = false, init = null) {
   // image to image: an explicit start picture (redo with a strength, or the user's own picture), else the
   // previous picture when the story is still in the same place, so the place keeps its look
   const ps = picSettings();
-  if (init && init.file) { payload.init_file = init.file; payload.init_strength = init.strength; if (init.edit) payload.edit = init.edit; }
+  if (init && init.file) { payload.init_file = init.file; payload.init_strength = init.strength; if (init.edit) payload.edit = init.edit; if (init.detail) payload.detail = true; }
   else if (!redo && ps.same_place !== false) {
     const i = g.turns.indexOf(t), prev = g.turns.slice(0, i).reverse().map(cur).find(x => x && x.pic && x.pic.status === 'done' && x.pic.file);
     const place = s => String((s && s.place) || '').trim().toLowerCase();
@@ -1303,9 +1309,10 @@ function queueTurnPic(turnId, redo = false, init = null) {
     }
   }
   const cp = castPicFor(Object.assign({}, w, { castPics: Object.assign({}, w.castPics || {}, g.castPics || {}) }), ver.focus);
-  if (cp && !(init && init.edit)) { payload.cast_pic = cp.file; payload.cast_creature = !!cp.creature; }
+  if (cp && !(init && (init.edit || init.detail))) { payload.cast_pic = cp.file; payload.cast_creature = !!cp.creature; }
   // 1.112: same faces: each character's reference face (its portrait first, else the first clear face Stories kept)
   payload.faces = faceRefsFor(g);
+  useApproved(payload, g);
   state.world = prevWorld;
   picRunning.add(turnId);
   const meta = { what: 'turnpic', gameId: g.id, worldId: g.worldId, turnId, vIndex, oldFile, redo };
@@ -1354,6 +1361,33 @@ async function paintPortrait(name) {
 
 // delete picture files nothing points to any more
 // 1.112: name (as the picture engine names people: "hero" for the player) -> reference face file
+// 2.33: character sheets: an approved portrait fixes the face, the hair and the clothes. g.approved = { '__hero' or name: looks }
+function approvedLook(g, key) {
+  const a = (g && g.approved) || {};
+  const k = Object.keys(a).find(x => x.toLowerCase() === String(key).toLowerCase());
+  return k ? a[k] : '';
+}
+function useApproved(payload, g) {
+  const a = Object.entries(g.approved || {}).filter(([, v]) => v); if (!a.length) return;
+  payload.world.cast = Object.assign({}, payload.world.cast);
+  payload.approved = a.map(([k, v]) => {
+    if (k === '__hero') { payload.world.hero_look = v; return 'hero'; }
+    payload.world.cast[k] = v; return k;
+  });
+}
+async function approveSheet(key) {
+  const g = state.game, st = curState(), hero = key === '__hero', who = hero ? state.world.hero : key;
+  const now = hero ? st.heroLook : st.cast[key];
+  let words = '';
+  toast('Reading the portrait (up to 2 minutes)');
+  try { words = (await nativeCall('describe', { file: g.portraits[key] })).looks || ''; } catch (e) { }
+  const v = await askText(`Looks of ${who} in every picture: hair, face, clothes with colours.` + (words ? ' Read from the portrait; change what is wrong.' : ' The home server could not read the portrait, so these are the words it was painted from.'), words || now || '');
+  if (v == null || !v.trim()) return;
+  g.approved = Object.assign({}, g.approved || {}, { [key]: v.trim() });
+  editState(s => { if (hero) s.heroLook = v.trim(); else s.cast[key] = v.trim(); });
+  toast(`${who} is approved: this face, hair and clothes are used in every picture`);
+}
+
 function faceRefsFor(g) {
   const out = Object.assign({}, g.faceRefs || {});
   Object.entries(g.portraits || {}).forEach(([k, f]) => { if (f) out[k === '__hero' ? 'hero' : k] = f; });
@@ -1590,7 +1624,8 @@ function openViewer(t) {
   $('viewer-save').onclick = () => toast(NATIVE && NATIVE.saveToGallery(p.file) ? 'Saved to Gallery (Easel/Stories)' : 'Could not save');
   $('viewer-redo').onclick = () => { $('viewer').classList.add('hidden'); queueTurnPic(t.id, true); };
   $('viewer-i2i').innerHTML = [['Touch up', 0.3], ['Restyle', 0.5], ['Reimagine', 0.75]].map(([l, v]) => `<button class="soft-btn" data-st="${v}">${l}</button>`).join('') +
-    '<button class="soft-btn" data-mine="1">📷 Start from my picture</button>';
+    '<button class="soft-btn" data-detail="1">✨ More detail</button><button class="soft-btn" data-mine="1">📷 Start from my picture</button>';
+  $('viewer-i2i').querySelector('[data-detail]').onclick = () => { $('viewer').classList.add('hidden'); queueTurnPic(t.id, true, { file: p.file, strength: 0.3, detail: true }); toast('Adding detail: about 10 minutes'); };
   $('viewer-i2i').querySelectorAll('[data-st]').forEach(b => { b.onclick = () => { $('viewer').classList.add('hidden'); queueTurnPic(t.id, true, { file: p.file, strength: parseFloat(b.dataset.st) }); }; });
   $('viewer-i2i').querySelector('[data-mine]').onclick = async () => {
     try { const r = await nativeCall('pickCastPic', {}); $('viewer').classList.add('hidden'); queueTurnPic(t.id, true, { file: r.file, strength: 0.6 }); }
@@ -1639,7 +1674,8 @@ function renderSheet() {
     return `<button data-castpic="${esc(key)}">📷 ${has ? 'New picture' : 'My picture'}</button>` +
       (g.portraits && g.portraits[key] && !has ? `<button data-castport="${esc(key)}">⤴ Use portrait</button>` : '') +
       (has ? `<button data-castdel="${esc(key)}">✕ Picture</button>` : '') +
-      ((g.faceRefs || {})[key === '__hero' ? 'hero' : key] ? `<button data-forgetface="${esc(key)}" title="Pictures keep this face; forget it to get a new one">↺ New face</button>` : '');
+      ((g.faceRefs || {})[key === '__hero' ? 'hero' : key] ? `<button data-forgetface="${esc(key)}" title="Pictures keep this face; forget it to get a new one">↺ New face</button>` : '') +
+      (g.portraits && g.portraits[key] ? (approvedLook(g, key) ? `<button data-unapprove="${esc(key)}" title="The story may change these looks again">🔒 Approved: unlock</button>` : `<button data-approve="${esc(key)}" title="Use this face, hair and clothes in every picture">✓ Approve</button>`) : '');
   };
   const skills = Object.entries(parseKV(w.skills));
   const track = Object.entries(st.track || {});
@@ -1664,6 +1700,8 @@ function renderSheet() {
   if (sto && lastV && lastV.secret) h += `<div class="sec"><h4>Secret info</h4><p>${esc(lastV.secret)}</p></div>`;
   $('sheet-body').innerHTML = h;
   $('sheet-body').querySelectorAll('[data-portrait]').forEach(b => { b.onclick = () => paintPortrait(b.dataset.portrait); });
+  $('sheet-body').querySelectorAll('[data-approve]').forEach(b => { b.onclick = () => approveSheet(b.dataset.approve); });
+  $('sheet-body').querySelectorAll('[data-unapprove]').forEach(b => { b.onclick = () => { const a = Object.assign({}, g.approved || {}); delete a[b.dataset.unapprove]; g.approved = a; saveGame(g); renderSheet(); toast('Unlocked: the story may change these looks'); }; });
   if ($('memory-save')) $('memory-save').onclick = () => { g.memory = $('memory-edit').value.trim(); saveGame(g); toast('Story memory saved'); };
   $('sheet-body').querySelectorAll('[data-forgetface]').forEach(b => { b.onclick = () => {
     const k = b.dataset.forgetface === '__hero' ? 'hero' : b.dataset.forgetface;
@@ -1687,6 +1725,7 @@ function renderSheet() {
     b.onclick = async () => {
       const k = b.dataset.editLook, hero = k === '__hero';
       const v = await askText(`Looks of ${hero ? w.hero : k} (pictures use this)`, hero ? st.heroLook : st.cast[k]);
+      if (v != null && approvedLook(g, k)) g.approved = Object.assign({}, g.approved, { [k]: v.trim() });
       if (v != null) editState(s => { if (hero) s.heroLook = v.trim(); else s.cast[k] = v.trim(); });
     };
   });
@@ -1721,6 +1760,8 @@ function openSettings() {
   $('s-depth-motion').checked = p.depth_motion !== false;
   $('s-keep-layout').checked = p.keep_layout !== false;
   $('s-face-lock').checked = p.face_lock !== false;
+  $('s-group-pose').checked = p.group_pose !== false; $('s-people-check').checked = p.people_check !== false; $('s-check-edits').checked = p.check_edits !== false;
+  $('s-max-people').value = p.max_people || 4; $('s-face-max').value = p.face_max || 3; $('s-detail-every').checked = !!p.detail_every; $('s-detail-k').value = p.detail_strength || 0.3;
   $('s-live-preview').checked = p.live_preview !== false;
   $('s-hero-pics').value = p.hero_pics || 'auto';
   $('s-same-place').checked = p.same_place !== false;
@@ -1872,6 +1913,9 @@ function saveSettings() {
     depth_motion: $('s-depth-motion').checked,
     keep_layout: $('s-keep-layout').checked,
     face_lock: $('s-face-lock').checked,
+    group_pose: $('s-group-pose').checked, people_check: $('s-people-check').checked, check_edits: $('s-check-edits').checked,
+    max_people: Math.max(1, Math.min(4, Math.round(num('s-max-people', 4)))), face_max: Math.max(1, Math.min(4, Math.round(num('s-face-max', 3)))),
+    detail_every: $('s-detail-every').checked, detail_strength: Math.max(0.15, Math.min(0.55, num('s-detail-k', 0.3))),
     live_preview: $('s-live-preview').checked,
     face_all: $('s-face-all').checked, cast_evolve: $('s-cast-evolve').checked, scene_edit: $('s-scene-edit').checked, fast_decode: $('s-fast-decode').checked, fast_encode: $('s-fast-encode').checked,
     sdxl_face: $('s-sdxl-face').checked, same_place: $('s-same-place').checked, same_place_strength: Math.max(0.3, Math.min(0.95, parseFloat($('s-same-place-k').value) || 0.7)), cast_insert: $('s-cast-insert').checked, cast_blend: Math.max(0, Math.min(0.8, parseFloat($('s-cast-blend').value) || 0)), cast_blend_mode: $('s-cast-mode').value,

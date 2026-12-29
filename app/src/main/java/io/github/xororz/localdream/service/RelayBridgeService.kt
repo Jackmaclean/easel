@@ -451,8 +451,28 @@ class RelayBridgeService : Service() {
                     for (k in listOf("cn_winograd", "unet_winograd")) if (p.has(k)) put(k, p.optInt(k))
                 }
             }
-            val r = backendGenerate(relay, id, gen, started, "image ${i + 1}/$batch")
+            // 2.33: the same rules as Create and Stories. "tune": false switches them off for this job.
+            var want = 0
+            if (sdxl && p.optBoolean("tune", true)) {
+                EaselTune.apply(this, model, gen, EaselTools.loraNames(p)).takeIf { it.isNotEmpty() && i == 0 }?.let { notes.put("tuned: $it") }
+                want = if (p.has("people")) p.optInt("people") else if (initForGen == null) EaselPeople.count(p.getString("prompt")) else 0
+                if (want in 2..EaselPeople.MAX && initForGen == null && !gen.has("control_image")) EaselPeople.guide(this, want, width, height, p.getString("prompt"))?.let {
+                    gen.put("control_image", io.github.xororz.localdream.data.EaselPose.b64(it.image)).put("control_dir", it.dir).put("control_scale", it.scale.toDouble()).put("control_end", it.end.toDouble())
+                    if (i == 0) notes.put("people: skeletons for $want people")
+                }
+            }
+            var r = backendGenerate(relay, id, gen, started, "image ${i + 1}/$batch")
             genSeconds += r.optLong("generation_time_ms") / 1000.0
+            if (want in 2..EaselPeople.MAX) EaselPeople.seen(this, backend, EaselTools.decodeB64(r.getString("image")))?.let { got ->
+                // a second paint takes minutes: only when asked for ("people_check": true)
+                if (got < want && p.optBoolean("people_check", false)) {
+                    EaselPeople.guide(this, want, width, height, p.getString("prompt"), firm = true)?.let { gen.put("control_scale", it.scale.toDouble()).put("control_end", it.end.toDouble()) }
+                    val r2 = backendGenerate(relay, id, gen.put("seed", seed + 104_729L), started, "second try (a person was missing)")
+                    val got2 = EaselPeople.seen(this, backend, EaselTools.decodeB64(r2.getString("image"))) ?: 0
+                    if (EaselPeople.better(want, got, got2)) r = r2
+                    notes.put("people: $got of $want, second try $got2")
+                } else notes.put("people: $got of $want seen")
+            }
             var img = EaselTools.decodeB64(r.getString("image"))
             img = afterGenerate(relay, id, p, img, seed, loras, notes, started)
             images.add(img)

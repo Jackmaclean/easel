@@ -625,7 +625,7 @@ private fun LibraryTab(navController: NavController, goCreate: () -> Unit) {
                     }
                     OutlinedButton(onClick = { loraPicker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("Add LoRA file") }
                 }
-                3 -> { EditToggleRow(); ClothingWordsPanel(); ClearLoraCacheRow(); EaselAddOns() }
+                3 -> { EditToggleRow(); PaintRulesPanel(); ClothingWordsPanel(); ClearLoraCacheRow(); EaselAddOns() }
                 else -> {
                     if (styles.isEmpty()) Text("No styles yet. Save one in Style & LoRAs, or ask Claude.", color = InkSoft)
                     styles.forEach { s ->
@@ -917,6 +917,28 @@ private fun EditToggleRow() {
             Text(if (on) "On: Edit tab and Fix button are shown." else "Off: Edit tab and Fix button are hidden.", fontSize = 12.sp, color = soft)
         }
         androidx.compose.material3.Switch(checked = on, onCheckedChange = { io.github.xororz.localdream.data.EaselFlags.setEdit(context, it) })
+    }
+}
+
+/** 2.33: the painting rules for Create, Edit and the connector. Stories has the same ones in its own settings. */
+@Composable
+private fun PaintRulesPanel() {
+    val c = LocalContext.current
+    val F = io.github.xororz.localdream.data.EaselFlags
+    val ink = Color(0xFF1F2430); val soft = Color(0xFF5B6475)
+    @Composable fun sw(title: String, text: String, on: Boolean, set: (Boolean) -> Unit) = Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.SemiBold, color = ink); Text(text, fontSize = 12.sp, color = soft) }
+        androidx.compose.material3.Switch(checked = on, onCheckedChange = set)
+    }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFF5F7FC)).padding(12.dp)) {
+        sw("Groups of people", "Two to four people: a skeleton for each before painting, and one more try when a person is missing. Needs Keep pose (Edit tab, 316 MB) for the skeletons.", F.groups) { F.setGroupHelp(c, it) }
+        sw("Check edits", "Looks at an edit when it is done. Nothing changed, or a body broke: one more try, and the better one is shown. Adds a repaint only when needed.", F.checkEdits) { F.setCheck(c, it) }
+        sw("Speed LoRA for normal models", "Wai, Juggernaut and Lomo need it to finish a picture in 12 steps or fewer.", F.speedLora) { F.setSpeed(c, it) }
+        Text("Hold the look: first ${F.guideSteps} steps" + if (F.guideSteps == 0) " (off)" else "", fontWeight = FontWeight.SemiBold, color = ink)
+        Text("Keeps a drawn picture drawn and a photo a photo. Each step adds about 30 s.", fontSize = 12.sp, color = soft)
+        androidx.compose.material3.Slider(value = F.guideSteps.toFloat(), onValueChange = { F.setGuide(c, Math.round(it)) }, valueRange = 0f..6f, steps = 5)
+        Text("Detail pass strength: ${(F.detail * 100).toInt()}%", fontWeight = FontWeight.SemiBold, color = ink)
+        androidx.compose.material3.Slider(value = F.detail, onValueChange = { F.setDetailStrength(c, it) }, valueRange = 0.15f..0.55f)
     }
 }
 

@@ -402,6 +402,11 @@ class BackgroundGenerationService : Service() {
                     }
                     if (arr.length() > 0) put("loras", arr)
                 }
+                // 2.33: the same model rules as Stories (speed LoRA for a normal model at few steps, look held in the first steps)
+                val served = BackendService.servingModelId.value
+                if (easelLocal && served != null && !ultrafix && runCatching { io.github.xororz.localdream.data.EaselModels.isSdxl(applicationContext, served) }.getOrDefault(false)) runCatching {
+                    EaselTune.apply(applicationContext, served, this, easelLoras.keys.toList()).takeIf { it.isNotEmpty() }?.let { android.util.Log.i("EaselTune", it) }
+                }
             }
 
             val request = Request.Builder()

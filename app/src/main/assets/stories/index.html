@@ -215,7 +215,13 @@
       <label class="row"><input type="checkbox" id="s-face-lock"> Same faces: each character keeps one face in every picture (from their portrait, or the first clear face Stories sees). Adds about a minute per character shown. In the character sheet, "New face" forgets a face.</label>
       <label class="row"><input type="checkbox" id="s-keep-layout"> Keep layout on whole-picture changes: when you ask for night, winter, a storm or a new art style, a depth map holds where everything is, so the change can be stronger (needs Depth control in Easel: Create &gt; Layout guide &gt; Depth, 316 MB)</label>
       <label class="row"><input type="checkbox" id="s-depth-motion"> Depth motion: each new picture gets a depth map, so near things move more than far ones in the living motion (about 1 second per picture)</label>
-      <label class="row"><input type="checkbox" id="s-per-person"> Paint each person on their own when two are in view, so their looks do not mix (adds about 4 minutes per person)</label>
+      <label class="row"><input type="checkbox" id="s-per-person"> Paint each person on their own when two or more are in view, so their looks do not mix (adds about 4 minutes per person)</label>
+      <label class="row"><input type="checkbox" id="s-group-pose"> Skeletons for groups: each person gets a place and a pose before painting, so bodies do not merge (needs Keep pose in Easel: Edit tab, 316 MB)</label>
+      <label class="row"><input type="checkbox" id="s-people-check"> Count the people after painting, and paint once more when one is missing (adds about 5 minutes, only when needed)</label>
+      <div class="row2"><span>Most people</span><input type="number" id="s-max-people" min="1" max="4" step="1"><span>Most faces fixed</span><input type="number" id="s-face-max" min="1" max="4" step="1"></div>
+      <label class="row"><input type="checkbox" id="s-check-edits"> Check picture edits, and try once more when nothing changed</label>
+      <label class="row"><input type="checkbox" id="s-detail-every"> Detail pass on every picture: 1.5 times bigger and sharper (adds about 10 minutes a picture). For one picture: open it and tap More detail.</label>
+      <div class="row2"><span>Detail strength</span><input type="number" id="s-detail-k" min="0.15" max="0.55" step="0.05"></div>
       <label class="row"><input type="checkbox" id="s-face-all"> Fix every face, not only small ones (adds about 4 minutes a picture)</label>
       <input type="checkbox" id="s-sdxl-face" style="display:none">
       <h3>Same place, same look</h3>

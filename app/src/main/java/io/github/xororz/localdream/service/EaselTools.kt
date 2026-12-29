@@ -856,7 +856,7 @@ object EaselTools {
     /** 2.32: the faces to repair. The pose finder decides; Android's finder is used only when the pose finder cannot run. Biggest first. */
     fun faceSpots(c: Context, backend: String, img: Bitmap): List<Face> {
         val people = runCatching { io.github.xororz.localdream.data.EaselPose.find(c, backend, img) }.getOrNull()
-            ?: return findFaces(img).sortedByDescending { it.eyes }
+            ?: return findFacesOld(img).sortedByDescending { it.eyes }
         return people.mapNotNull { faceFromPoints(it.kp) }.sortedByDescending { it.eyes }
     }
 
@@ -878,7 +878,84 @@ object EaselTools {
         return move < before.eyes * 0.45 && after.eyes / before.eyes in 0.72f..1.38f && Math.abs(before.roll - after.roll) < 14f
     }
 
+    /** LoRA names in a connector job ("loras" as a list of {name} or names, or as JSON text). */
+    fun loraNames(p: JSONObject): List<String> = runCatching {
+        val a = when (val v = p.opt("loras")) { is org.json.JSONArray -> v; is String -> org.json.JSONArray(v); else -> return emptyList() }
+        (0 until a.length()).map { i -> (a.opt(i) as? JSONObject)?.optString("name") ?: a.optString(i) }
+    }.getOrDefault(emptyList())
+
+    /** Set when the app starts, so the face finder can use the pose model everywhere. */
+    @Volatile var app: Context? = null
+    @Volatile private var lastFaces: Triple<java.lang.ref.WeakReference<Bitmap>, Int, List<Face>>? = null
+
+    /**
+     * 2.33: the one face finder of the whole app (Create, Edit, Stories, the connector). It asks the pose model, which knows turned and
+     * tilted heads and does not see faces in leaves. Android's old finder is used only when the pose model cannot answer.
+     */
     fun findFaces(bmp: Bitmap, max: Int = 4): List<Face> {
+        lastFaces?.let { (r, g, l) -> if (r.get() === bmp && g == bmp.generationId) return l.take(max) }
+        val c = app
+        val out = if (c == null) null else {
+            var got: List<Face>? = null
+            // some callers are on the screen's own thread, where a network call is not allowed
+            val t = Thread { got = runCatching { io.github.xororz.localdream.data.EaselPose.find(c, "http://127.0.0.1:8081", bmp).mapNotNull { faceFromPoints(it.kp) }.sortedByDescending { it.eyes } }.getOrNull() }
+            t.start(); t.join(if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) 3500L else 20_000L)
+            got
+        } ?: return findFacesOld(bmp, max)
+        // a very close face may show no body to the pose model: for finding and protecting a face, the old finder may still answer
+        if (out.isEmpty()) return findFacesOld(bmp, max)
+        lastFaces = Triple(java.lang.ref.WeakReference(bmp), bmp.generationId, out)
+        return out.take(max)
+    }
+
+    /**
+     * 2.33: pastes a repainted area back through its mask. The engine's colours shift a little on every repaint; the part around the mask was
+     * not meant to change, so it shows the shift, and the patch is corrected by it. No visible patch edge.
+     */
+    fun pasteClean(base: Bitmap, patch: Bitmap, rect: Rect, softCrop: Bitmap): Bitmap {
+        val w = rect.width(); val h = rect.height(); val n = w * h
+        val p = Bitmap.createScaledBitmap(patch, w, h, true).copy(Bitmap.Config.ARGB_8888, true)
+        val m = if (softCrop.width == w && softCrop.height == h) softCrop else Bitmap.createScaledBitmap(softCrop, w, h, true)
+        val a = IntArray(n); base.getPixels(a, 0, w, rect.left, rect.top, w, h)
+        val b = IntArray(n); p.getPixels(b, 0, w, 0, 0, w, h)
+        val k = IntArray(n); m.getPixels(k, 0, w, 0, 0, w, h)
+        val off = ringShift(a, b, k) ?: return pasteMasked(base, p, rect, m)
+        for (i in 0 until n) b[i] = Color.rgb(((b[i] shr 16 and 255) + off[0]).coerceIn(0, 255), ((b[i] shr 8 and 255) + off[1]).coerceIn(0, 255), ((b[i] and 255) + off[2]).coerceIn(0, 255))
+        p.setPixels(b, 0, w, 0, 0, w, h)
+        return pasteMasked(base, p, rect, m)
+    }
+    /** Mean colour shift (r, g, b) of the pixels outside the mask, or null when too few are outside. */
+    fun ringShift(base: IntArray, patch: IntArray, mask: IntArray): IntArray? {
+        var c = 0; val s = LongArray(3)
+        for (i in base.indices) if ((mask[i] shr 16 and 255) < 8) { c++
+            s[0] += ((base[i] shr 16 and 255) - (patch[i] shr 16 and 255)).toLong(); s[1] += ((base[i] shr 8 and 255) - (patch[i] shr 8 and 255)).toLong(); s[2] += ((base[i] and 255) - (patch[i] and 255)).toLong() }
+        if (c < base.size / 33) return null
+        return IntArray(3) { (s[it] / c).toInt().coerceIn(-20, 20) }
+    }
+
+    /** 2.33: mean colour change (0..255) inside the white part of a mask. */
+    fun changeIn(a: Bitmap, b: Bitmap, mask: Bitmap): Double {
+        val k = 256f / maxOf(a.width, a.height); val w = (a.width * k).toInt().coerceAtLeast(8); val h = (a.height * k).toInt().coerceAtLeast(8); val n = w * h
+        fun px(x: Bitmap) = IntArray(n).also { Bitmap.createScaledBitmap(x, w, h, true).getPixels(it, 0, w, 0, 0, w, h) }
+        val p = px(a); val q = px(b); val m = px(mask); var c = 0; var s = 0L
+        for (i in 0 until n) if ((m[i] shr 16 and 255) > 127) { c++
+            s += Math.abs((p[i] shr 16 and 255) - (q[i] shr 16 and 255)) + Math.abs((p[i] shr 8 and 255) - (q[i] shr 8 and 255)) + Math.abs((p[i] and 255) - (q[i] and 255)) }
+        return if (c == 0) 255.0 else s / (3.0 * c)
+    }
+
+    /**
+     * 2.33: did a body break in an edit? Joints that were clear before must still be there and near the same place.
+     * Returns the part (0..1) of the joints that were lost or moved more than an eighth of the body.
+     */
+    fun bodyDrift(before: Array<FloatArray>, after: Array<FloatArray>?): Float {
+        val clear = before.indices.filter { before[it][2] >= 0.6f }
+        if (clear.size < 5) return 0f
+        if (after == null) return 1f
+        val size = maxOf(clear.maxOf { before[it][1] } - clear.minOf { before[it][1] }, clear.maxOf { before[it][0] } - clear.minOf { before[it][0] })
+        return clear.count { after[it][2] < 0.25f || Math.hypot((after[it][0] - before[it][0]).toDouble(), (after[it][1] - before[it][1]).toDouble()) > size / 8.0 } / clear.size.toFloat()
+    }
+
+    private fun findFacesOld(bmp: Bitmap, max: Int = 4): List<Face> {
         val w = bmp.width and 1.inv()
         val src = if (w == bmp.width) bmp else Bitmap.createBitmap(bmp, 0, 0, w, bmp.height)
         val rgb565 = src.copy(Bitmap.Config.RGB_565, false)
@@ -1013,10 +1090,12 @@ object EaselTools {
      * so the painted hair and head shape stay. Null when the two heads do not point the same way: a front face on a
      * turned head is what gave a crooked double face.
      */
-    fun alignFace(base: Bitmap, target: Face, ref: Bitmap, rf: Face): Bitmap? {
+    fun alignFace(base: Bitmap, target: Face, ref: Bitmap, rf: Face, hair: Boolean = false): Bitmap? {
         if (Math.abs((target.yaw ?: 0f) - (rf.yaw ?: 0f)) > 0.18f || Math.abs(target.yaw ?: 0f) > 0.3f) return null
         if (rf.eyes < target.eyes * 0.6f) return null   // too small: it would be blurry
-        val half = (target.eyes * 2.1f).roundToInt()
+        // an approved character sheet also gives the hair: a wider oval, only when both heads look at the camera
+        val withHair = hair && Math.abs(target.yaw ?: 1f) < 0.12f && Math.abs(rf.yaw ?: 1f) < 0.12f
+        val half = (target.eyes * (if (withHair) 2.7f else 2.1f)).roundToInt()
         val box = Rect((target.cx - half).roundToInt(), (target.cy + target.eyes * 0.3f - half).roundToInt(), 0, 0)
         box.right = box.left + half * 2; box.bottom = box.top + half * 2
         if (box.left < 0 || box.top < 0 || box.right > base.width || box.bottom > base.height) return null
@@ -1028,7 +1107,7 @@ object EaselTools {
         }
         val under = crop(base, box)
         Canvas(layer).apply { drawBitmap(under, 0f, 0f, null); drawBitmap(ref, m, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)) }
-        return pasteMasked(base, colorMatch(layer, under, 0.9f), box, ovalMask(half * 2, half * 2, 0.42f, 0.86f))
+        return pasteMasked(base, colorMatch(layer, under, 0.9f), box, ovalMask(half * 2, half * 2, if (withHair) 0.6f else 0.42f, if (withHair) 0.95f else 0.86f))
     }
 
     // ------------------------------------------------------------ img2img helpers

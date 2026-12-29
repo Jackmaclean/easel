@@ -296,6 +296,29 @@ object EaselHome {
             parseLook(text)
         } catch (e: Exception) { Log.w(TAG, "look failed: ${e.message}"); null }
     }
+    /** 2.33: the looks of the person in a picture as short picture words (hair, face, clothes with colours), read by the vision model. Null when it cannot answer. */
+    fun describePerson(c: Context, bmp: android.graphics.Bitmap): String? {
+        if (!enabled(c) || busy() || !detect(c)) return null
+        return try {
+            val ask = "Describe the person in this picture for a painter, as one line of short phrases separated by commas. Order: age group and sex, hair colour, length and style, eye colour, skin, " +
+                "marks on the face, then each piece of clothing with its colour. No background, no pose, no mood, no names. At most 35 words."
+            val content = JSONArray()
+                .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", pictureData(c, bmp))))
+                .put(JSONObject().put("type", "text").put("text", ask))
+            val req = JSONObject().put("model", "vision").put("temperature", 0.0).put("max_tokens", 90).put("stream", false)
+                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
+            val conn = URL(visionUrl(c) + "/v1/chat/completions").openConnection() as HttpURLConnection
+            conn.connectTimeout = 4000; conn.readTimeout = 120_000
+            conn.requestMethod = "POST"; conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            if (key(c).isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer " + key(c))
+            conn.outputStream.use { it.write(req.toString().toByteArray()) }
+            if (conn.responseCode !in 200..299) return null
+            cleanLooks(JSONObject(conn.inputStream.bufferedReader().readText()).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", ""))
+        } catch (e: Exception) { Log.w(TAG, "describe failed: ${e.message}"); null }
+    }
+    fun cleanLooks(text: String): String? = text.substringAfterLast("</think>").replace(Regex("[\\n\\r*\"`]+"), " ").replace(Regex("^\\s*(sure|here|the person|description)[^:]{0,40}:\\s*", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("\\s+"), " ").trim().trimEnd('.', ',').split(' ').take(40).joinToString(" ").takeIf { it.length > 8 && it.contains(',') }
     fun parseLook(text: String): String? = listOf("photo", "painting", "anime", "pixel").map { it to text.lowercase().indexOf(it) }.filter { it.second >= 0 }.minByOrNull { it.second }?.first
 
     fun locate(c: Context, bmp: android.graphics.Bitmap, instruction: String, target: String, adding: String = ""): FloatArray? {

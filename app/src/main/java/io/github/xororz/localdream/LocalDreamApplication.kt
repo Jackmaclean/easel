@@ -38,6 +38,7 @@ class LocalDreamApplication : Application() {
         }
         io.github.xororz.localdream.data.EaselFlags.load(this)
         io.github.xororz.localdream.data.EaselKeys.init(this)
+        io.github.xororz.localdream.service.EaselTools.app = this
         startMigration()
     }
 

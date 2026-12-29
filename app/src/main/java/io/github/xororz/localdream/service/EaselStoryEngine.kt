@@ -107,6 +107,8 @@ object EaselStoryEngine {
     const val NEGATIVE = "text, words, letters, watermark, signature, logo, frame, border, blurry, lowres, " +
         "deformed, disfigured, bad anatomy, extra limbs, extra fingers, mutated hands, ugly, duplicate, close-up, cropped head, out of frame"
     const val QUALITY = "detailed background, highly detailed"
+    /** 2.33: words for the detail pass: how, never what (a tile that hears about a person paints small people). */
+    const val DETAIL_WORDS = "highly detailed, fine texture, crisp edges, sharp focus"
 
     // ------------------------------------------------------------------ status
 
@@ -523,6 +525,7 @@ object EaselStoryEngine {
      */
     fun pickPeople(w: JSONObject, tags0: String, focus0: String = ""): Pair<LinkedHashMap<String, String>, String> {
         var tags = tags0.replace(Regex("\\s+"), " ").trim().trimEnd('.')
+        val maxP = w.optInt("max_people", EaselPeople.MAX).coerceIn(1, EaselPeople.MAX)   // 2.33: up to 4 (was 2)
         val looks = LinkedHashMap<String, String>()
         val heroLook = w.optString("hero_look")
         val heroName = w.optString("hero").takeIf { it.length > 2 && it.lowercase() !in setOf("you", "the player") }
@@ -540,12 +543,12 @@ object EaselStoryEngine {
             val rx = Regex("\\b${Regex.escape(name)}\\b", RegexOption.IGNORE_CASE)
             if (rx.containsMatchIn(tags)) {
                 tags = tags.replace(rx, "a person")
-                if (looks.size < 2) looks.putIfAbsent(name, cast.optString(name))
+                if (looks.size < maxP) looks.putIfAbsent(name, cast.optString(name))
             }
         }
         val heroRx = Regex("\\b(the hero|you|your" + (heroName?.let { "|" + Regex.escape(it) } ?: "") + ")\\b", RegexOption.IGNORE_CASE)
         val heroNamed = focusIsHero || heroRx.containsMatchIn(tags)
-        val showHero = heroLook.isNotBlank() && heroNamed && looks.size < 2 && when (heroMode) { "always" -> true; "never" -> false; else -> looks.isEmpty() }
+        val showHero = heroLook.isNotBlank() && heroNamed && looks.size < maxP && when (heroMode) { "always" -> true; "never" -> false; else -> looks.isEmpty() }
         if (showHero) {
             tags = tags.replace(heroRx, "a person")
             // "always": the player's character keeps the first place, as before
@@ -576,14 +579,14 @@ object EaselStoryEngine {
         val solo = looks.size == 1 && focus.isNotEmpty() && !focus.equals("scene", true)
         // 1.74: the text reader of the picture model takes about 75 word pieces and drops the rest. With two people the
         // scene came last and was dropped (no lamp, no smoke). So: fewer words per person, and with two people the scene goes first.
-        val scene = tags.split(' ').take(if (looks.isEmpty()) 36 else if (looks.size >= 2) 18 else 22).joinToString(" ").trimEnd(',', ';')
-        val perLook = if (looks.size >= 2) 9 else 16
+        val scene = tags.split(' ').take(if (looks.isEmpty()) 36 else if (looks.size >= 3) 14 else if (looks.size == 2) 18 else 22).joinToString(" ").trimEnd(',', ';')
+        val perLook = when (looks.size) { 0, 1 -> 16; 2 -> 9; 3 -> 7; else -> 5 }   // each person gets a full pass of their own later
         val people = looks.values.joinToString(", ") { it.replace(Regex("^\\s*looks?\\s*[:=]\\s*", RegexOption.IGNORE_CASE), "").split(' ').take(perLook).joinToString(" ").trimEnd(',', '.') }
         val extra = w.optString("extra_style").trim()
         val fr = w.optJSONObject("framing")
         val framing = when {
             solo -> fr?.optString("solo", null) ?: FRAME_SOLO
-            looks.size >= 2 -> "two people together, " + (fr?.optString("group", null) ?: FRAME_GROUP)   // 2.32: say how many, else one is often left out
+            looks.size >= 2 -> listOf("two", "three", "four")[looks.size - 2] + " people together, " + (fr?.optString("group", null) ?: FRAME_GROUP)   // 2.32: say how many, else one is often left out
             looks.isNotEmpty() -> fr?.optString("group", null) ?: FRAME_GROUP
             else -> fr?.optString("scene", null) ?: FRAME_SCENE
         }
@@ -672,6 +675,7 @@ object EaselStoryEngine {
         if (set.has("quality")) w.put("quality", set.optString("quality"))
         set.optJSONObject("styles")?.let { w.put("style_overrides", it) }
         set.optJSONObject("framing")?.let { w.put("framing", it) }
+        w.put("max_people", set.optInt("max_people", EaselPeople.MAX))
         if (!w.has("hero_pics")) w.put("hero_pics", set.optString("hero_pics", "auto"))
         val prompt0 = buildPrompt(w, tags, req.optString("focus"))
         progress("Starting the picture engine")
@@ -721,6 +725,7 @@ object EaselStoryEngine {
         val loraPoolFit = loraPool.filter { lookFits(storyLookNow, lookOf(it)) }
         val plan = EaselCards.plan(c, prompt0, pool, serving, loraPoolFit, 20, 7f, "dpm_karras")
             ?: throw IllegalStateException("Easel could not plan the picture.")
+        val approved = req.optJSONArray("approved")?.let { a -> (0 until a.length()).map { a.optString(it) }.toSet() } ?: emptySet()
         val maxLoras = set.optInt("max_loras", 2).coerceIn(0, 4)
         val kept = plan.loras.take(maxLoras)
         var prompt = prompt0
@@ -880,8 +885,9 @@ object EaselStoryEngine {
             }
             // Image to image: start from an earlier picture (same place, a redo with a strength, or the user's own picture)
             var preEdited: Bitmap? = null
+            val detailOnly = req.optBoolean("detail")
             val first = request(prompt, seed)
-            req.optString("init_file").takeIf { it.isNotBlank() }?.let { f ->
+            req.optString("init_file").takeIf { it.isNotBlank() && !detailOnly }?.let { f ->
                 android.graphics.BitmapFactory.decodeFile(File(picsDir(c), File(f).name).absolutePath)?.let { src ->
                     // centre-crop to the picture shape, then scale
                     val r = EaselTools.cropRectToAspect(src.width, src.height, width / height.toFloat())
@@ -933,7 +939,7 @@ object EaselStoryEngine {
                                     val patch = EaselTools.decodeB64(gen(request(zp, seed).put("width", 1024).put("height", 1024)
                                         .put("image", EaselTools.pngB64(crop)).put("mask", EaselTools.pngB64(m)).put("soft_inpaint", true)
                                         .put("denoise_strength", req.optDouble("clean_strength", 0.5).coerceIn(0.2, 0.8)), "Clean").getString("image"))
-                                    preEdited = EaselTools.pasteSoft(erased, Bitmap.createScaledBitmap(patch, side, side, true), r)
+                                    preEdited = EaselTools.pasteClean(erased, patch, r, EaselTools.featherMask(EaselTools.crop(found.mask, r), maxOf(2, side / 16)))
                                     editNote += " (spot cleaned with a gentle repaint)"
                                 }
                             }
@@ -969,9 +975,16 @@ object EaselStoryEngine {
                                         .apply { pose?.let { put("control_image", io.github.xororz.localdream.data.EaselPose.b64(it.image)).put("control_dir", it.dir)
                                             .put("control_scale", req.optDouble("pose_scale", it.scale.toDouble())).put("control_end", req.optDouble("pose_end", 1.0)) } }
                                         .put("denoise_strength", strength), "Edit")
-                                    val patch = EaselTools.decodeB64(patchRes.getString("image"))
+                                    var patch = EaselTools.decodeB64(patchRes.getString("image"))
+                                    // 2.33: look at the result: when almost nothing changed, try once more, stronger
+                                    if (set.optBoolean("check_edits", true) && !cancelled && EaselTools.changeIn(Bitmap.createScaledBitmap(EaselTools.crop(fitted, r), P, P, true), patch, m) < 7.0) {
+                                        progress("Almost nothing changed. Trying once more, stronger")
+                                        patch = EaselTools.decodeB64(gen(request(zp, seed + 7).put("width", P).put("height", P).put("image", EaselTools.pngB64(crop)).put("mask", EaselTools.pngB64(m)).put("soft_inpaint", true)
+                                            .put("denoise_strength", (strength + 0.2).coerceAtMost(1.0)), "Edit").getString("image"))
+                                        editNote += " (second, stronger try)"
+                                    }
                                     if (isSdxl && ep.op == "edit") editNote += " (pose: " + (patchRes.optString("pose").ifBlank { io.github.xororz.localdream.data.EaselPose.why }) + ")"
-                                    preEdited = EaselTools.pasteSoft(fitted, Bitmap.createScaledBitmap(patch, side, side, true), r)
+                                    preEdited = EaselTools.pasteClean(fitted, patch, r, EaselTools.featherMask(EaselTools.crop(found.mask, r), maxOf(2, side / 24)))
                                     editNote += " (found by the ${found.by}, repainted close up)"
                                 } else {
                                     val (ep2, _) = safety(if (found.outfit) "wearing " + ep.paint.ifBlank { editText } + ", full body, " + prompt else (ep.paint.ifBlank { editText }) + ", " + prompt, set)
@@ -1013,7 +1026,34 @@ object EaselStoryEngine {
                     }
                 }
             }
-            val firstRes = if (preEdited == null) gen(first, "Painting") else null
+            // 2.33: "More detail" on a finished picture: nothing is painted again, only the detail pass runs
+            if (detailOnly) preEdited = android.graphics.BitmapFactory.decodeFile(File(picsDir(c), File(req.optString("init_file")).name).absolutePath)
+            // 2.33: a group gets a skeleton per person before painting, so bodies do not merge. Settings: group_pose, people_check.
+            val wantN = if (preEdited == null && isSdxl && !req.has("edit")) runCatching { pickPeople(w, tags, req.optString("focus")).first.size }.getOrDefault(0) else 0
+            val group = wantN in 2..EaselPeople.MAX && !first.has("control_image") && !first.has("mask")
+            fun guideTo(g: JSONObject, firm: Boolean): Boolean {
+                if (!set.optBoolean("group_pose", true)) return false
+                val k = EaselPeople.guide(c, wantN, width, height, tags, firm) ?: return false
+                g.put("control_image", io.github.xororz.localdream.data.EaselPose.b64(k.image)).put("control_dir", k.dir).put("control_scale", k.scale.toDouble()).put("control_end", k.end.toDouble())
+                return true
+            }
+            if (group && guideTo(first, false)) editNote += " (skeletons for $wantN people)"
+            else if (group && !io.github.xororz.localdream.data.EaselPose.installed(c)) editNote += " (no skeletons: Keep pose is not installed. Easel: Edit, Keep pose)"
+            var firstRes = if (preEdited == null) gen(first, "Painting") else null
+            // 2.33: a person is missing: paint once more with another seed and a firmer skeleton, and use the picture with the better count
+            if (group && !cancelled && set.optBoolean("people_check", true)) runCatching {
+                val got = withContext(Dispatchers.IO) { EaselPeople.seen(c, backend, EaselTools.decodeB64(firstRes!!.getString("image"))) }
+                if (got != null && got < wantN) {
+                    progress("Only $got of $wantN people came out. Painting once more")
+                    val again = JSONObject(first.toString()).put("seed", seed + 104_729L)
+                    guideTo(again, true)
+                    if (again.has("image")) again.put("denoise_strength", 0.92)   // the earlier picture must not hold the wrong number of people
+                    val r2 = gen(again, "Painting")
+                    val got2 = withContext(Dispatchers.IO) { EaselPeople.seen(c, backend, EaselTools.decodeB64(r2.getString("image"))) } ?: 0
+                    if (EaselPeople.better(wantN, got, got2)) firstRes = r2
+                    editNote += " (people: $got of $wantN, second try $got2)"
+                }
+            }.onFailure { if (cancelled) throw it; Log.w("EaselStory", "people check skipped: ${it.message}") }
             firstRes?.optString("pose")?.takeIf { it.isNotBlank() }?.let { editNote += " (pose: $it)" }
             loraNote = firstRes?.optString("lora_note").orEmpty()
             if (loraNote.isNotBlank()) editNote += " ($loraNote)"
@@ -1028,7 +1068,7 @@ object EaselStoryEngine {
                     val P = io.github.xororz.localdream.data.EaselPose
                     val found = withContext(Dispatchers.IO) { P.find(c, backend, img) }
                         .filter { (it.box[3] - it.box[1]) > img.height * 0.25f }.sortedBy { (it.box[0] + it.box[2]) / 2 }
-                    if (found.size >= 2) {
+                    if (found.isNotEmpty()) {   // 2.33: also when one is missing: the ones that are there still get their own looks
                         val order = personOrder(w, tags, who.keys.toList())
                         val n = minOf(found.size, order.size)
                         val skey = w.optString("style")
@@ -1038,7 +1078,7 @@ object EaselStoryEngine {
                             if (cancelled) break
                             val pr = found[i]; val name = order[i]
                             placed[name] = android.graphics.RectF(pr.box[0], pr.box[1], pr.box[2], pr.box[3])
-                            val look = who[name].orEmpty().replace(Regex("^\\s*looks?\\s*[:=]\\s*", RegexOption.IGNORE_CASE), "").split(' ').take(24).joinToString(" ").trimEnd(',', '.')
+                            val look = who[name].orEmpty().replace(Regex("^\\s*looks?\\s*[:=]\\s*", RegexOption.IGNORE_CASE), "").split(' ').take(if (name in approved) 40 else 24).joinToString(" ").trimEnd(',', '.')
                             val bw = pr.box[2] - pr.box[0]; val bh = pr.box[3] - pr.box[1]
                             val side = (maxOf(bw, bh) * 1.12f).toInt().coerceIn(96, minOf(img.width, img.height))
                             val x0 = ((pr.box[0] + pr.box[2]) / 2 - side / 2f).toInt().coerceIn(0, img.width - side)
@@ -1057,7 +1097,9 @@ object EaselStoryEngine {
                                 .apply { pose?.let { put("control_image", P.b64(it.image)).put("control_dir", it.dir).put("control_scale", it.scale.toDouble()) } }
                                 .apply { if (optInt("guide_steps", 0) > 1) put("guide_steps", 1) }   // a short pass: one guided step is enough
                                 .put("denoise_strength", set.optDouble("per_person_strength", 0.6).coerceIn(0.3, 0.9)), "Person")
-                            img = EaselTools.pasteSoft(img, Bitmap.createScaledBitmap(EaselTools.decodeB64(res.getString("image")), side, side, true), r)
+                            // 2.33: pasted through the person's own outline. The round paste used before faded out at the top and bottom,
+                            // where the head is, so the old and the new face were mixed into one.
+                            img = EaselTools.pasteClean(img, EaselTools.decodeB64(res.getString("image")), r, EaselTools.featherMask(EaselTools.crop(pm, r), maxOf(2, side / 64)))
                         }
                     }
                 }
@@ -1081,7 +1123,7 @@ object EaselStoryEngine {
                     val key0 = w.optString("style")
                     val ov0 = set.optJSONObject("styles")?.optJSONObject(key0) ?: w.optJSONObject("style_overrides")?.optJSONObject(key0)
                     val (ft, fn) = facePrompt(prompt, listOf(ov0?.optString("words")?.takeIf { ov0.has("words") } ?: STYLES[key0] ?: "", eStyle?.optString("prefix").orEmpty()).filter { it.isNotBlank() }.joinToString(", "), negative)
-                    for ((who, pb) in placed.entries.take(2)) {
+                    for ((who, pb) in placed.entries.take(EaselPeople.MAX)) {
                         if (cancelled) break
                         val f = faces.filter { it.cx in pb.left..pb.right && it.cy in pb.top..(pb.top + pb.height() * 0.6f) }.maxByOrNull { it.eyes } ?: continue
                         val box = EaselTools.faceBoxAspect(f, img.width, img.height, 1f)
@@ -1100,7 +1142,7 @@ object EaselStoryEngine {
                         }
                         val rf = withContext(Dispatchers.IO) { EaselTools.faceSpots(c, backend, ref) }.firstOrNull() ?: EaselTools.findFaces(ref, 2).maxByOrNull { it.eyes } ?: continue
                         // 2.32: lined up by the eyes; heads that point another way keep the painted face
-                        val laid = EaselTools.alignFace(img, f, ref, rf)
+                        val laid = EaselTools.alignFace(img, f, ref, rf, hair = who in approved)
                         if (laid == null) { android.util.Log.i("EaselStory", "face lock skipped for $who: the heads do not match"); continue }
                         progress("Keeping " + (if (who == "hero") "your character's" else "$who's") + " face")
                         // light repaint so the face sits in the picture (light, edges, style). If the repaint loses the face, the painted picture stays as it was.
@@ -1114,7 +1156,7 @@ object EaselStoryEngine {
             // with a face-only prompt. SDXL draws faces well at 1024 and a second SDXL pass costs minutes: skipped there.
             // 1.60: the face fix runs on SDXL too. SDXL paints near faces well, so there only small or far-away faces are
             // repainted (each one costs a second pass); "face_all" in the settings repaints every face.
-            if (w.optBoolean("face", true) && set.optBoolean("face", true)) {
+            if (!detailOnly && w.optBoolean("face", true) && set.optBoolean("face", true)) {
                 val key = w.optString("style")
                 val ov = set.optJSONObject("styles")?.optJSONObject(key) ?: w.optJSONObject("style_overrides")?.optJSONObject(key)
                 val styleWords = ov?.optString("words")?.takeIf { ov.has("words") } ?: STYLES[key] ?: ""
@@ -1126,7 +1168,7 @@ object EaselStoryEngine {
                     .filter { !isSdxl || all || it.eyes <= img.width * 0.075f }
                     .map { it to EaselTools.faceBoxAspect(it, img.width, img.height, 1f) }
                     .filter { (_, b) -> lockedBoxes.none { android.graphics.Rect.intersects(it, b) } }
-                    .take(if (all) 4 else 2)
+                    .take(if (all) 4 else set.optInt("face_max", 3).coerceIn(1, 4))
                 for ((f, box) in spots) {
                     if (cancelled) break
                     progress("Fixing a face")
@@ -1195,6 +1237,29 @@ object EaselStoryEngine {
                     }
                 }.onFailure { Log.w("EaselStory", "character picture skipped", it); progress("Could not add the character picture: ${it.message}") }
             }
+            // 2.33: detail pass: the picture is made 1.5 times bigger and repainted lightly in overlapping tiles. "More detail" on a
+            // picture, or for every picture with the setting detail_every (off by default, about 10 minutes a picture).
+            if (isSdxl && !cancelled && (detailOnly || (set.optBoolean("detail_every", false) && !req.has("edit")))) {
+                val skey = w.optString("style")
+                val sov = set.optJSONObject("styles")?.optJSONObject(skey) ?: w.optJSONObject("style_overrides")?.optJSONObject(skey)
+                val words = listOf(sov?.optString("words")?.takeIf { sov.has("words") } ?: STYLES[skey] ?: "", eStyle?.optString("prefix").orEmpty(), DETAIL_WORDS).filter { it.isNotBlank() }.joinToString(", ")
+                val k = minOf(1.5f, 1920f / maxOf(img.width, img.height)).coerceAtLeast(1f)
+                val bw = maxOf(1024, (img.width * k).toInt() / 8 * 8); val bh = maxOf(1024, (img.height * k).toInt() / 8 * 8)
+                progress("Making the picture bigger")
+                val big = withContext(Dispatchers.IO) { runCatching { Bitmap.createScaledBitmap(EaselTools.upscale(c, backend, img), bw, bh, true) }.getOrElse { Bitmap.createScaledBitmap(img, bw, bh, true) } }
+                val xs = EaselTools.tileStarts(bw, 1024, 128); val ys = EaselTools.tileStarts(bh, 1024, 128)
+                val tiles = ArrayList<Triple<Bitmap, Int, Int>>(); var t = 0
+                for (y in ys) for (x in xs) {
+                    if (cancelled) throw IllegalStateException("cancelled")
+                    t++; progress("Adding detail (part $t of ${xs.size * ys.size})")
+                    val tile = Bitmap.createBitmap(big, x, y, 1024, 1024)
+                    val res = gen(request(words, seed + 61).put("width", 1024).put("height", 1024).put("guide_steps", 0).put("fast_encode", false).put("fast_decode", false)
+                        .put("image", EaselTools.pngB64(tile)).put("denoise_strength", set.optDouble("detail_strength", 0.3).coerceIn(0.15, 0.55)), "Detail")
+                    tiles.add(Triple(EaselTools.colorMatch(EaselTools.decodeB64(res.getString("image")), tile, 0.7f), x, y))
+                }
+                img = withContext(Dispatchers.Default) { EaselTools.blendTiles(bw, bh, tiles, 128) }
+                editNote += " (detail pass: ${bw}x$bh)"
+            }
             // where people and animals are, for living pictures (normalised boxes)
             peopleBoxes = runCatching { EaselTools.detect(c, backend, img) }.getOrElse { emptyList() }
                 .filter { (it.cls == 0 || it.cls in 14..23) && (it.y2 - it.y1) > img.height * 0.15f }
@@ -1204,7 +1269,7 @@ object EaselStoryEngine {
         }
         val name = req.optString("file").ifBlank { "pic_${System.currentTimeMillis()}" }.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".jpg"
         val out = File(picsDir(c), name)
-        FileOutputStream(out).use { img.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        FileOutputStream(out).use { img.compress(Bitmap.CompressFormat.JPEG, 94, it) }
         // 1.96: a depth map for the living motion (near parts move more than far parts). About a second on the phone.
         // Setting depth_motion (on by default). Saved next to the picture as <name>_d.png.
         val depthFile = if (!set.optBoolean("depth_motion", true)) null else runCatching {
