@@ -199,6 +199,36 @@ object EaselTools {
         return FloatArray(a.length()) { a.getDouble(it).toFloat() }
     }
 
+    /**
+     * 2.38: changes only the colour of a piece of clothing (see EaselRecolor). Null = no such clothing found, so the caller can go on another way.
+     */
+    fun recolorClothes(context: Context, backend: String, img: Bitmap, ask: io.github.xororz.localdream.data.EaselRecolor.Ask): Bitmap? {
+        val R = io.github.xororz.localdream.data.EaselRecolor; val B = io.github.xororz.localdream.data.EaselBody
+        val w = img.width; val h = img.height
+        val people = runCatching { io.github.xororz.localdream.data.EaselPose.find(context, backend, img) }.getOrElse { emptyList() }.sortedBy { (it.box[0] + it.box[2]) / 2 }
+        val one = when { people.isEmpty() -> null; ask.who == "left" -> people.first(); ask.who == "right" -> people.last(); ask.who == "middle" -> people[people.size / 2]
+            else -> people.maxByOrNull { (it.box[2] - it.box[0]) * (it.box[3] - it.box[1]) } }
+        // a close look at the one person gives sharper edges than the whole picture
+        val r = one?.box?.let { b -> val px = (b[2] - b[0]) * 0.12f + 8; val py = (b[3] - b[1]) * 0.06f + 8
+            Rect((b[0] - px).toInt().coerceIn(0, w - 1), (b[1] - py).toInt().coerceIn(0, h - 1), (b[2] + px).toInt().coerceIn(1, w), (b[3] + py).toInt().coerceIn(1, h)) }?.takeIf { it.width() > 40 && it.height() > 40 } ?: Rect(0, 0, w, h)
+        val small = Bitmap.createScaledBitmap(Bitmap.createBitmap(img, r.left, r.top, r.width(), r.height()), 768, 768, true)
+        val j = postJson(backend, "/clothes", JSONObject().put("image", pngB64(small)).put("model", assetModel(context, "clothes_seg.mnn").absolutePath).put("width", r.width()).put("height", r.height()))
+        val lm = decodeB64(j.getString("labels")); val lp = IntArray(r.width() * r.height()); lm.getPixels(lp, 0, r.width(), 0, 0, r.width(), r.height())
+        val labels = ByteArray(w * h)
+        // with more people: only the clothes within reach of this one
+        val far = if (people.size > 1 && one != null) B.reach(one.kp, w, h, true, one.box[3]) else null
+        for (y in 0 until r.height()) for (x in 0 until r.width()) { val i = (y + r.top) * w + x + r.left; if (far == null || far[i]) labels[i] = (lp[y * r.width() + x] and 255).toByte() }
+        val count = IntArray(18); for (l in labels) if (l in 0..17) count[l.toInt()]++
+        val person = (1..17).sumOf { count[it] }
+        val cls = ask.labels.firstOrNull { s -> s.sumOf { count[it] } >= maxOf(150, person / 200) }
+        if (cls == null) { EditLog.add("colour change: no ${ask.word} found (labels: ${count.withIndex().filter { it.value > 0 }.joinToString { "${it.index}=${it.value}" }})"); return null }
+        val px = IntArray(w * h); img.getPixels(px, 0, w, 0, 0, w, h)
+        val o = R.recolor(px, w, h, labels, cls, ask.rgb, ask.shade, ask.noPrint) ?: return null
+        EditLog.add("colour change: ${ask.word} -> ${ask.colour}, ${cls.sumOf { count[it] } * 100 / maxOf(1, person)}% of the person, ${"%.0f".format(o.area * 100)}% of the cloth changed (${if (o.plain) "plain cloth" else if (ask.noPrint) "print taken out" else "printed cloth, print kept"}); nothing was painted")
+        if (o.area < 0.12f) return null
+        return Bitmap.createBitmap(o.px, w, h, Bitmap.Config.ARGB_8888)
+    }
+
     /** Tap-select from a box (MobileSAM box prompt). */
     fun segmentBox(context: Context, backend: String, bmp: Bitmap, b: io.github.xororz.localdream.data.EaselWords.Box): Bitmap =
         segment(context, backend, bmp, listOf(Triple(b.x1, b.y1, 2), Triple(b.x2, b.y2, 3)))

@@ -1660,9 +1660,22 @@ fun EaselStudioScreen(
         doFix(pl.img, withHand ?: pl.mask, text, str, protect = protect, tight = true,
             done = "Done: \"$text\" painted on the ${e.label}. Tap Undo if you don't like it.")
     }
-    fun doWords(img: Bitmap, raw: String, paint: String? = null, askHome: Boolean = true) {
+    fun doWords(img: Bitmap, raw: String, paint: String? = null, askHome: Boolean = true, tryColour: Boolean = true) {
         if (running || wordsBusy) return
         if (askHome) homeSaid = ""
+        // 2.38: only a colour change ("make the shirt green"): the cloth is recoloured, nothing is painted. Seconds, not minutes.
+        val recolour = if (tryColour && paint.isNullOrBlank() && askHome) io.github.xororz.localdream.data.EaselRecolor.ask(raw, io.github.xororz.localdream.service.EaselEdit.COLORS) else null
+        if (recolour != null) {
+            wordsBusy = true; error = null; note = "Changing the color of the ${recolour.word}…"
+            scope.launch {
+                val r = withContext(Dispatchers.IO) { runCatching { io.github.xororz.localdream.service.EaselTools.recolorClothes(context, backendUrl, img, recolour) }
+                    .onFailure { io.github.xororz.localdream.service.EaselTools.EditLog.add("colour change failed: ${it.message}") }.getOrNull() }
+                wordsBusy = false
+                if (r != null) { record(r, null, true); note = "The ${recolour.word} is now ${recolour.colour}. Nothing else changed." + (if (recolour.noPrint) "" else " To take out a print too, say \"make the ${recolour.word} plain ${recolour.colour}\".") }
+                else doWords(img, raw, tryColour = false)
+            }
+            return
+        }
         if (paint.isNullOrBlank() && askHome && doIntent(img, raw)) { io.github.xororz.localdream.service.EaselTools.EditLog.add("\"${raw.take(80)}\" -> a ready tool on the phone did this; the home server was not needed"); return }
         val W = io.github.xororz.localdream.data.EaselWords
         val T = io.github.xororz.localdream.service.EaselTools

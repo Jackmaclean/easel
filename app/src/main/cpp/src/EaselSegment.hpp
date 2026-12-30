@@ -279,6 +279,39 @@ inline std::vector<float> embedImage(const std::string &b64, const std::string &
 }
 
 
+// ---------------------------------------------------------------- clothes labels (SegFormer-B2, Easel 2.38)
+// What every pixel of a person picture is: 0 background, 1 hat, 2 hair, 3 glasses, 4 top, 5 skirt, 6 trousers, 7 dress, 8 belt,
+// 9/10 shoes, 11 face, 12/13 legs, 14/15 arms, 16 bag, 17 scarf. The picture is squeezed to 512 x 512 as in training; the answer
+// (128 x 128 scores) is read back smoothly at ow x oh. Gray PNG (base64), value = label.
+inline std::string clothesPng(const std::string &b64, const std::string &model, int ow, int oh) {
+  int w = 0, h = 0;
+  std::vector<uint8_t> rgb = decodeRgb(b64, w, h);
+  const int S = 512, C = 18, Q = 128;
+  if (ow < 1 || oh < 1 || (int64_t)ow * oh > 16000000) throw std::invalid_argument("bad output size");
+  const float mean[3] = {0.485f, 0.456f, 0.406f}, sd[3] = {0.229f, 0.224f, 0.225f};
+  std::vector<float> in((size_t)3 * S * S), plane((size_t)w * h);
+  for (int ch = 0; ch < 3; ++ch) {
+    for (size_t i = 0; i < (size_t)w * h; ++i) plane[i] = rgb[i * 3 + ch] / 255.f;
+    for (int y = 0; y < S; ++y)
+      for (int x = 0; x < S; ++x)
+        in[(size_t)ch * S * S + (size_t)y * S + x] =
+            (sample(plane.data(), w, h, (x + 0.5f) * w / S - 0.5f, (y + 0.5f) * h / S - 0.5f) - mean[ch]) / sd[ch];
+  }
+  auto r = runModel(model, {{"pixel_values", {{1, 3, S, S}, in.data()}}}, {"logits"});
+  const auto &o = r[0];
+  if (o.size() < (size_t)C * Q * Q) throw std::runtime_error("clothes model gave a short answer");
+  std::vector<uint8_t> g((size_t)ow * oh);
+  for (int y = 0; y < oh; ++y)
+    for (int x = 0; x < ow; ++x) {
+      const float fx = (x + 0.5f) * Q / ow - 0.5f, fy = (y + 0.5f) * Q / oh - 0.5f;
+      int best = 0; float bv = -1e30f;
+      for (int k = 0; k < C; ++k) { float v = sample(o.data() + (size_t)k * Q * Q, Q, Q, fx, fy); if (v > bv) { bv = v; best = k; } }
+      g[(size_t)y * ow + x] = (uint8_t)best;
+    }
+  auto png = encodePNG(g, ow, oh, 1);
+  return base64_encode(std::string(png.begin(), png.end()));
+}
+
 // ---------------------------------------------------------------- Depth Anything V2 Small (Easel 1.96)
 // Relative depth of a picture for the Stories "living" motion: near = bright. The picture is squeezed to S x S
 // (a multiple of 14, as the model needs), the answer is scaled to 0..255, lightly blurred so edges do not tear

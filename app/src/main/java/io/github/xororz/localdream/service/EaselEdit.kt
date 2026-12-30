@@ -168,7 +168,7 @@ If almost everything is different (new people, new view), or nothing visible cha
         }
     }
 
-    private val COLORS = mapOf(
+    val COLORS = mapOf(
         "red" to 0xC62828, "crimson" to 0xB71C1C, "scarlet" to 0xD32F2F, "blue" to 0x1E56B8, "navy" to 0x1A237E, "green" to 0x2E8B3A, "yellow" to 0xE8C51C,
         "orange" to 0xE87A1C, "purple" to 0x7B2FA8, "violet" to 0x7B2FA8, "pink" to 0xE86FA5, "brown" to 0x6B4423, "black" to 0x1A1A1A, "white" to 0xF2F2F2,
         "grey" to 0x8A8A8A, "gray" to 0x8A8A8A, "silver" to 0xB8BCC2, "gold" to 0xD4A72C, "golden" to 0xD4A72C, "teal" to 0x1E8C8C, "cyan" to 0x28B8C8,
