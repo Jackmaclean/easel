@@ -199,14 +199,19 @@ object EaselTools {
         return FloatArray(a.length()) { a.getDouble(it).toFloat() }
     }
 
-    /**
-     * 2.38: changes only the colour of a piece of clothing (see EaselRecolor). Null = no such clothing found, so the caller can go on another way.
-     */
-    fun recolorClothes(context: Context, backend: String, img: Bitmap, ask: io.github.xororz.localdream.data.EaselRecolor.Ask): Bitmap? {
-        val R = io.github.xororz.localdream.data.EaselRecolor; val B = io.github.xororz.localdream.data.EaselBody
+    /** The clothes of one person in a picture: which label each pixel has (EaselRecolor), and the skeleton when there is one. */
+    class Clothes(val w: Int, val h: Int, val px: IntArray, val labels: ByteArray, val count: IntArray, val kp: Array<FloatArray>?) {
+        val person = (1..17).sumOf { count[it] }
+        fun pick(sets: List<Set<Int>>) = sets.firstOrNull { s -> s.sumOf { count[it] } >= maxOf(150, person / 200) }
+        fun share(cls: Set<Int>) = cls.sumOf { count[it] } * 100 / maxOf(1, person)
+        fun found() = count.withIndex().filter { it.value > 0 }.joinToString { "${it.index}=${it.value}" }
+    }
+
+    fun readClothes(context: Context, backend: String, img: Bitmap, who: String = ""): Clothes {
+        val B = io.github.xororz.localdream.data.EaselBody
         val w = img.width; val h = img.height
         val people = runCatching { io.github.xororz.localdream.data.EaselPose.find(context, backend, img) }.getOrElse { emptyList() }.sortedBy { (it.box[0] + it.box[2]) / 2 }
-        val one = when { people.isEmpty() -> null; ask.who == "left" -> people.first(); ask.who == "right" -> people.last(); ask.who == "middle" -> people[people.size / 2]
+        val one = when { people.isEmpty() -> null; who == "left" -> people.first(); who == "right" -> people.last(); who == "middle" -> people[people.size / 2]
             else -> people.maxByOrNull { (it.box[2] - it.box[0]) * (it.box[3] - it.box[1]) } }
         // a close look at the one person gives sharper edges than the whole picture
         val r = one?.box?.let { b -> val px = (b[2] - b[0]) * 0.12f + 8; val py = (b[3] - b[1]) * 0.06f + 8
@@ -219,14 +224,27 @@ object EaselTools {
         val far = if (people.size > 1 && one != null) B.reach(one.kp, w, h, true, one.box[3]) else null
         for (y in 0 until r.height()) for (x in 0 until r.width()) { val i = (y + r.top) * w + x + r.left; if (far == null || far[i]) labels[i] = (lp[y * r.width() + x] and 255).toByte() }
         val count = IntArray(18); for (l in labels) if (l in 0..17) count[l.toInt()]++
-        val person = (1..17).sumOf { count[it] }
-        val cls = ask.labels.firstOrNull { s -> s.sumOf { count[it] } >= maxOf(150, person / 200) }
-        if (cls == null) { EditLog.add("colour change: no ${ask.word} found (labels: ${count.withIndex().filter { it.value > 0 }.joinToString { "${it.index}=${it.value}" }})"); return null }
         val px = IntArray(w * h); img.getPixels(px, 0, w, 0, 0, w, h)
-        val o = R.recolor(px, w, h, labels, cls, ask.rgb, ask.shade, ask.noPrint) ?: return null
-        EditLog.add("colour change: ${ask.word} -> ${ask.colour}, ${cls.sumOf { count[it] } * 100 / maxOf(1, person)}% of the person, ${"%.0f".format(o.area * 100)}% of the cloth changed (${if (o.plain) "plain cloth" else if (ask.noPrint) "print taken out" else "printed cloth, print kept"}); nothing was painted")
+        return Clothes(w, h, px, labels, count, one?.kp)
+    }
+
+    /** 2.38: changes only the colour of a piece of clothing. Null = no such clothing found, so the caller can go on another way. */
+    fun recolorClothes(context: Context, backend: String, img: Bitmap, ask: io.github.xororz.localdream.data.EaselRecolor.Ask): Bitmap? {
+        val c = readClothes(context, backend, img, ask.who)
+        val cls = c.pick(ask.labels) ?: run { EditLog.add("colour change: no ${ask.word} found (labels: ${c.found()})"); return null }
+        val o = io.github.xororz.localdream.data.EaselRecolor.recolor(c.px, c.w, c.h, c.labels, cls, ask.rgb, ask.shade, ask.noPrint) ?: return null
+        EditLog.add("colour change: ${ask.word} -> ${ask.colour}, ${c.share(cls)}% of the person, ${"%.0f".format(o.area * 100)}% of the cloth changed (${if (o.plain) "plain cloth" else if (ask.noPrint) "print taken out" else "printed cloth, print kept"}); nothing was painted")
         if (o.area < 0.12f) return null
-        return Bitmap.createBitmap(o.px, w, h, Bitmap.Config.ARGB_8888)
+        return Bitmap.createBitmap(o.px, c.w, c.h, Bitmap.Config.ARGB_8888)
+    }
+
+    /** 2.39: a pattern or material on the same garment (EaselCloth). Null = no such clothing found. */
+    fun clothLook(context: Context, backend: String, img: Bitmap, ask: io.github.xororz.localdream.data.EaselCloth.Ask): Bitmap? {
+        val c = readClothes(context, backend, img, ask.who)
+        val cls = c.pick(ask.labels) ?: run { EditLog.add("new look: no ${ask.word} found (labels: ${c.found()})"); return null }
+        val o = io.github.xororz.localdream.data.EaselCloth.apply(c.px, c.w, c.h, c.labels, cls, ask.look, c.kp) ?: return null
+        EditLog.add("new look: ${ask.word} -> ${ask.name}, ${c.share(cls)}% of the person; same garment, nothing was painted")
+        return Bitmap.createBitmap(o, c.w, c.h, Bitmap.Config.ARGB_8888)
     }
 
     /** Tap-select from a box (MobileSAM box prompt). */

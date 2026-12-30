@@ -366,6 +366,7 @@ fun EaselStudioScreen(
     val recent = EaselShared.recent
     var wordPlan by remember { mutableStateOf<WordPlan?>(null) }
     var showBg by remember { mutableStateOf(false) }
+    var clothesFor by remember { mutableStateOf<io.github.xororz.localdream.data.EaselCloth.Ask?>(null) }
     var showRepairPick by remember { mutableStateOf(false) }
     var showStrength by remember { mutableStateOf(false) }
     var editStrength by remember { mutableFloatStateOf(prefs.getFloat("edit_strength", -1f)) }  // -1 = automatic
@@ -1676,6 +1677,20 @@ fun EaselStudioScreen(
             }
             return
         }
+        // 2.39: a pattern, a material or an own picture on the same garment
+        val look = if (tryColour && paint.isNullOrBlank() && askHome) io.github.xororz.localdream.data.EaselCloth.ask(raw, io.github.xororz.localdream.service.EaselEdit.COLORS) else null
+        if (look != null && look.picture) { clothesFor = look; note = "Pick your picture, then move it to the right place."; return }
+        if (look != null) {
+            wordsBusy = true; error = null; note = "Changing the look of the ${look.word}…"
+            scope.launch {
+                val r = withContext(Dispatchers.IO) { runCatching { io.github.xororz.localdream.service.EaselTools.clothLook(context, backendUrl, img, look) }
+                    .onFailure { io.github.xororz.localdream.service.EaselTools.EditLog.add("new look failed: ${it.message}") }.getOrNull() }
+                wordsBusy = false
+                if (r != null) { record(r, null, true); note = "The ${look.word} is now ${look.name}. Same garment, nothing else changed. For size and colors, open Clothes look." }
+                else doWords(img, raw, tryColour = false)
+            }
+            return
+        }
         if (paint.isNullOrBlank() && askHome && doIntent(img, raw)) { io.github.xororz.localdream.service.EaselTools.EditLog.add("\"${raw.take(80)}\" -> a ready tool on the phone did this; the home server was not needed"); return }
         val W = io.github.xororz.localdream.data.EaselWords
         val T = io.github.xororz.localdream.service.EaselTools
@@ -2787,6 +2802,9 @@ pictureForeign = true
             }
         }
     }
+    clothesFor?.let { a -> (result ?: source)?.let { pic ->
+        EaselClothesLook(pic, backendUrl, a, onClose = { clothesFor = null }) { bmp, what -> clothesFor = null; record(bmp, null, true); note = "$what Same garment, nothing else changed." }
+    } }
     if (showRepairPick) {
         val cur = EaselRepair.get(context)
         ModalBottomSheet(onDismissRequest = { showRepairPick = false }, containerColor = SCream) {
@@ -2998,6 +3016,7 @@ pictureForeign = true
                                     }
                                 } else note = "Pick a style, then press Restyle."
                             },
+                            EaselTool("Clothes look", "Color, pattern, material or your own logo on the same clothes", ok) { clothesFor = io.github.xororz.localdream.data.EaselCloth.Ask("", emptyList(), io.github.xororz.localdream.data.EaselCloth.Look(), "", "", false) },
                             EaselTool("Open a photo", "Edit a picture from your phone", !running) { picker.launch("image/*") },
                             EaselTool("Fix or remove", "Brush or tap a part, then repaint or remove it", ok) { fixMsg = null; fixPrefill = ""; fixing = true },
                             EaselTool("Fix face", "Repaint faces sharper, same person", ok) { result?.let { fixFaceTool(it) } },

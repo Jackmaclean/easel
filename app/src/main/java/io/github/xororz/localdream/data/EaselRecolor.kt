@@ -17,7 +17,7 @@ object EaselRecolor {
     class Ask(val word: String, val labels: List<Set<Int>>, val colour: String, val rgb: Int, val shade: Float, val who: String, val noPrint: Boolean = false)
 
     private val TOP = listOf(setOf(4), setOf(7)); private val DRESS = listOf(setOf(7), setOf(4, 5)); private val SKIRT = listOf(setOf(5), setOf(7)); private val LEGS = listOf(setOf(6), setOf(5))
-    private val THINGS: Map<String, List<Set<Int>>> = buildMap {
+    internal val THINGS: Map<String, List<Set<Int>>> = buildMap {
         for (x in "shirt tshirt t-shirt tee top blouse sweater jumper hoodie jacket coat blazer cardigan vest tunic polo scrubs sweatshirt pullover turtleneck".split(' ')) put(x, TOP)
         for (x in "dress gown sundress robe".split(' ')) put(x, DRESS)
         put("skirt", SKIRT)
@@ -28,11 +28,11 @@ object EaselRecolor {
         put("scarf", listOf(setOf(17))); put("belt", listOf(setOf(8)))
         for (x in "clothes outfit clothing".split(' ')) put(x, listOf(setOf(4, 5, 6, 7)))
     }
-    private val VERBS = "make change turn color colour recolor recolour paint dye set please can could you i want would like have be is".split(' ').toSet()
-    private val FILL = "the a an her his my their its this that to into in of colour color it all on from shade instead person".split(' ').toSet()
-    private val WHO = mapOf("left" to "left", "right" to "right", "middle" to "middle", "center" to "middle", "man" to "", "woman" to "", "boy" to "", "girl" to "", "guy" to "", "lady" to "", "man's" to "", "woman's" to "")
+    internal val VERBS = "make change turn color colour recolor recolour paint dye set please can could you i want would like have be is".split(' ').toSet()
+    internal val FILL = "the a an her his my their its this that to into in of colour color it all on from shade instead person".split(' ').toSet()
+    internal val WHO = mapOf("left" to "left", "right" to "right", "middle" to "middle", "center" to "middle", "man" to "", "woman" to "", "boy" to "", "girl" to "", "guy" to "", "lady" to "", "man's" to "", "woman's" to "")
     private val PLAIN = setOf("plain", "solid", "print", "pattern", "without", "no")
-    private val SHADES = mapOf("dark" to -14f, "deep" to -10f, "light" to 16f, "pale" to 22f, "bright" to 6f, "pastel" to 22f)
+    internal val SHADES = mapOf("dark" to -14f, "deep" to -10f, "light" to 16f, "pale" to 22f, "bright" to 6f, "pastel" to 22f)
 
     /** Reads the words. Null = not only a colour change (another garment, a pattern, a material, a word we do not know): the painter's job. */
     fun ask(raw: String, colours: Map<String, Int>): Ask? {
@@ -41,7 +41,7 @@ object EaselRecolor {
         val left = t.filter { it !in THINGS && it !in VERBS && it !in FILL && it !in WHO && it !in SHADES && it !in PLAIN && it !in colours }
         if (left.isNotEmpty()) return null
         val things = t.filter { it in THINGS }
-        if (things.isEmpty() || things.map { THINGS[it] }.distinct().size != 1) return null
+        if (things.isEmpty() || things.map { it.replace("tshirt", "shirt").replace("t-shirt", "shirt") }.distinct().size != 1) return null   // "the shirt into a jacket" is another garment
         val at = t.indexOfFirst { it in THINGS }
         val cols = t.withIndex().filter { it.value in colours }
         // one colour = the new one. Two = the old one before the thing, the new one after it ("turn the red shirt blue")
@@ -51,6 +51,9 @@ object EaselRecolor {
         val name = (if (shade != 0f) t[pick.index - 1] + " " else "") + pick.value
         return Ask(things[0], THINGS[things[0]]!!, name, colours[pick.value]!!, shade, t.firstNotNullOfOrNull { WHO[it]?.takeIf { w -> w.isNotEmpty() } } ?: "", t.any { it in PLAIN })
     }
+
+    /** The pieces a person can wear, for the clothes screen. */
+    val PIECES = listOf("Top" to TOP, "Dress" to listOf(setOf(7)), "Skirt" to listOf(setOf(5)), "Pants" to listOf(setOf(6)), "Shoes" to listOf(setOf(9, 10)), "Hat" to listOf(setOf(1)), "Bag" to listOf(setOf(16)), "Scarf" to listOf(setOf(17)))
 
     // ---------------------------------------------------------------- colour maths (CIE Lab)
     private val LIN = FloatArray(256) { val c = it / 255f; if (c <= .04045f) c / 12.92f else ((c + .055f) / 1.055f).pow(2.4f) }
@@ -66,15 +69,28 @@ object EaselRecolor {
         val fy = (l + 16) / 116; val x = fi(fy + a / 500) * .9505f; val y = fi(fy); val z = fi(fy - b / 200) * 1.089f
         return (0xFF shl 24) or (enc(3.2406f * x - 1.5372f * y - .4986f * z) shl 16) or (enc(-.9689f * x + 1.8758f * y + .0415f * z) shl 8) or enc(.0557f * x - .2040f * y + 1.0570f * z)
     }
-    private fun sm(x: Float, a: Float, b: Float): Float { val t = ((x - a) / (b - a)).coerceIn(0f, 1f); return t * t * (3 - 2 * t) }
+    internal fun sm(x: Float, a: Float, b: Float): Float { val t = ((x - a) / (b - a)).coerceIn(0f, 1f); return t * t * (3 - 2 * t) }
 
     /** [area] = pixels changed as a part of the cloth. */
     class Result(val px: IntArray, val area: Float, val plain: Boolean)
 
     /**
-     * [labels] = the clothes label of every pixel, [cls] = the labels to change, [target] = the new colour. Null = too little cloth.
+     * One piece of cloth, read from the picture: a box at (x1, y1) of cw x ch, its pixels [m], its soft outline [blur], a thin ring [dil],
+     * and its ground colour (gl, ga, gb in Lab). [like] = how much a colour is this cloth. Used for a new colour and for a new look (EaselCloth).
      */
-    fun recolor(px: IntArray, w: Int, h: Int, labels: ByteArray, cls: Set<Int>, target: Int, shade: Float = 0f, noPrint: Boolean = false): Result? {
+    class Cloth(val x1: Int, val y1: Int, val cw: Int, val ch: Int, val n: Int, val size: Int, val m: BooleanArray, val blur: FloatArray, val dil: BooleanArray,
+        val gl: Float, val ga: Float, val gb: Float, val gc: Float, val sL: Float, val plain: Boolean, val like: (Float, Float, Float, Boolean) -> Float)
+
+    /** The light on the cloth without its print: how much lighter or darker than the ground each place is. */
+    internal fun shadeOf(px: IntArray, w: Int, c: Cloth, lo: Float, hi: Float): FloatArray {
+        val wt = FloatArray(c.m.size); val wl = FloatArray(c.m.size); val v = FloatArray(3)
+        for (k in c.m.indices) if (c.m[k]) { lab(px[(c.y1 + k / c.cw) * w + c.x1 + k % c.cw], v); val x = c.like(v[0], v[1], v[2], true); wt[k] = x; wl[k] = x * (v[0] - c.gl) }
+        val r = max(2, c.size / 40); val bt = box(wt, c.cw, c.ch, r); val bl = box(wl, c.cw, c.ch, r); val bt2 = box(bt, c.cw, c.ch, r); val bl2 = box(bl, c.cw, c.ch, r)
+        return FloatArray(c.m.size) { if (bt2[it] > .002f) (bl2[it] / bt2[it]).coerceIn(lo, hi) else 0f }
+    }
+
+    /** [labels] = the clothes label of every pixel, [cls] = the labels of this piece. Null = too little cloth. */
+    fun read(px: IntArray, w: Int, h: Int, labels: ByteArray, cls: Set<Int>): Cloth? {
         var x1 = w; var y1 = h; var x2 = -1; var y2 = -1; var n = 0
         for (i in labels.indices) if (labels[i].toInt() in cls) { n++; val x = i % w; val y = i / w; if (x < x1) x1 = x; if (x > x2) x2 = x; if (y < y1) y1 = y; if (y > y2) y2 = y }
         if (n < 150) return null
@@ -129,15 +145,18 @@ object EaselRecolor {
         // 3. soft edge of the outline, and a thin ring around it where only pixels that are clearly this cloth count
         val mi = FloatArray(cw * ch) { if (m[it]) 1f else 0f }
         val blur = box(mi, cw, ch, soft); val dil = EaselMaskOps.dilate(m, cw, ch, ring)
+        return Cloth(x1, y1, cw, ch, n, size, m, blur, dil, gl, ga, gb, gc, sL, plain, ::like)
+    }
+
+    /** [target] = the new colour. Null = too little cloth. */
+    fun recolor(px: IntArray, w: Int, h: Int, labels: ByteArray, cls: Set<Int>, target: Int, shade: Float = 0f, noPrint: Boolean = false): Result? {
+        val c = read(px, w, h, labels, cls) ?: return null
+        val m = c.m; val cw = c.cw; val x1 = c.x1; val y1 = c.y1; val gl = c.gl; val gc = c.gc; val sL = c.sL; val plain = c.plain; val blur = c.blur; val dil = c.dil; val n = c.n; val like = c.like
+        val v = FloatArray(3)
         lab(target, v); val tl = (v[0] + shade).coerceIn(6f, 97f); val ta = v[1] * (if (shade > 10) .75f else 1f); val tb = v[2] * (if (shade > 10) .75f else 1f)
         val up = if (tl > gl) .9f else .75f; val room = min(1f, (98 - tl) / max(8f, 2 * sL))
         // "plain": where the print is, the light of the cloth around it is used, so the folds go on under it
-        val shadeL = if (!noPrint || plain) null else {
-            val wt = FloatArray(m.size); val wl = FloatArray(m.size)
-            for (k in m.indices) if (m[k]) { lab(at(k), v); val x = like(v[0], v[1], v[2], true); wt[k] = x; wl[k] = x * (v[0] - gl) }
-            val r = max(2, size / 40); val bt = box(wt, cw, ch, r); val bl = box(wl, cw, ch, r); val bt2 = box(bt, cw, ch, r); val bl2 = box(bl, cw, ch, r)
-            FloatArray(m.size) { if (bt2[it] > .002f) (bl2[it] / bt2[it]).coerceIn(-14f, 7f) else 0f }
-        }
+        val shadeL = if (!noPrint || plain) null else shadeOf(px, w, c, -14f, 7f)
         val out = px.copyOf(); var done = 0f
         for (k in m.indices) {
             val edge = sm(blur[k], .2f, .6f)
@@ -159,7 +178,7 @@ object EaselRecolor {
         return Result(out, done / n, plain)
     }
 
-    private fun box(a: FloatArray, w: Int, h: Int, r: Int): FloatArray {
+    internal fun box(a: FloatArray, w: Int, h: Int, r: Int): FloatArray {
         val t = FloatArray(a.size); val o = FloatArray(a.size); val n = 2 * r + 1
         for (y in 0 until h) { var s = 0f; for (x in -r..r) s += a[y * w + x.coerceIn(0, w - 1)]; for (x in 0 until w) { t[y * w + x] = s / n; s += a[y * w + min(w - 1, x + r + 1)] - a[y * w + max(0, x - r)] } }
         for (x in 0 until w) { var s = 0f; for (y in -r..r) s += t[y.coerceIn(0, h - 1) * w + x]; for (y in 0 until h) { o[y * w + x] = s / n; s += t[min(h - 1, y + r + 1) * w + x] - t[max(0, y - r) * w + x] } }
